@@ -623,7 +623,7 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
                   }`}
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold truncate">{m.name}</div>
+                    <div className="text-xs font-normal truncate">{m.name}</div>
                     <div className={`text-[11px] truncate ${mutedText}`}>
                       {m.description}
                     </div>

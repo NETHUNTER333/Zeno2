@@ -1,13 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { animate, motion } from 'motion/react';
 import { Player } from '@livliv-dev/player';
 import { BodyPlayer } from '@livliv-dev/player/body';
-import { VrmBody } from '@livliv-dev/player/vrm';
-import { PngBody } from '@livliv-dev/player/png';
 import { startFaceTracking } from '@livliv-dev/player/tracking';
 import { createSpeech, startLipSync, type Speech } from '@livliv-dev/player/voice';
-import type { HitaishiStageCharacter } from './hitaishiCatalog';
+import {
+  HITAISHI_WARDROBE_LOOKS,
+  type HitaishiActionId,
+  type HitaishiLoopMotionId,
+  type HitaishiStageCharacter,
+} from './hitaishiCatalog';
 import { Procedural3dBody } from './Procedural3dBody';
+import { Keshin2dLiveBody } from './Keshin2dLiveBody';
+import { VrmaEnhancedVrmBody } from './VrmaEnhancedVrmBody';
 
 export interface HitaishiSpeechClipRequest {
   seq: number;
@@ -41,6 +46,8 @@ const EXPRESSION_POSE_TARGETS: Record<string, Omit<ExpressionPoseOffsets, 'blink
   sad: mkPose(-0.48, -0.48, -5.5, -2.4, -0.08, -0.22, 0, -0.95),
 };
 
+const BUILTIN_LIVLIV_ACTIONS = new Set(['nod', 'shake', 'tilt', 'hop', 'shy']);
+
 const safeCall = (fn?: (() => void) | null) => {
   try { fn?.(); } catch {}
 };
@@ -48,16 +55,48 @@ const safeCall = (fn?: (() => void) | null) => {
 export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ character, speechClip, onTrackingStatusChange }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerRef = useRef<AnyLivLivPlayer | null>(null);
+  const keshinBodyRef = useRef<Keshin2dLiveBody | null>(null);
+  const vrmBodyRef = useRef<VrmaEnhancedVrmBody | null>(null);
   const speechRef = useRef<Speech | null>(null);
   const trackingStopRef = useRef<(() => void) | null>(null);
   const exprDriverStopRef = useRef<(() => void) | null>(null);
+  const motionDriverStopRef = useRef<(() => void) | null>(null);
   const exprAnimationRef = useRef<{ stop: () => void } | null>(null);
   const lastActionSeqRef = useRef(0);
   const lastSpeechSeqRef = useRef(0);
   const prevExpressionRef = useRef<string | null | undefined>(undefined);
   const exprPoseRef = useRef<ExpressionPoseOffsets>({ ...EXPRESSION_POSE_TARGETS.neutral, blinkDip: 0 });
+  const loopMotionRef = useRef<HitaishiLoopMotionId>(character.loopMotion || 'idle');
+  const activeGestureRef = useRef<{ id: HitaishiActionId; startedAt: number; durationMs: number } | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState('');
+
+  const activeLook = useMemo(
+    () => HITAISHI_WARDROBE_LOOKS.find((l) => l.id === (character.wardrobeLook || 'original')) || HITAISHI_WARDROBE_LOOKS[0],
+    [character.wardrobeLook]
+  );
+
+  useEffect(() => {
+    loopMotionRef.current = character.loopMotion || 'idle';
+    vrmBodyRef.current?.setLoopMotion(character.loopMotion || 'idle');
+  }, [character.loopMotion]);
+
+  useEffect(() => {
+    if (keshinBodyRef.current) {
+      if (character.keshinConfig) keshinBodyRef.current.setRigConfig(character.keshinConfig);
+      keshinBodyRef.current.setRimColor(activeLook.id === 'original' ? character.captionColor || '#8B5CF6' : activeLook.rimColor);
+    }
+  }, [character.keshinConfig, character.captionColor, activeLook]);
+
+  useEffect(() => {
+    const vrmBody = vrmBodyRef.current;
+    if (!vrmBody || loadState !== 'ready') return;
+    if (character.loopMotion === 'vrma' && character.activeVrmaBlob) {
+      vrmBody.playVrmaBlob(character.activeVrmaBlob, character.activeVrmaName || 'custom-vrma');
+    } else if (character.loopMotion !== 'vrma') {
+      vrmBody.playVrmaBlob(null);
+    }
+  }, [loadState, character.loopMotion, character.activeVrmaBlob, character.activeVrmaName]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -66,19 +105,32 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
     setLoadState('loading');
     setErrorMsg('');
     prevExpressionRef.current = undefined;
+    keshinBodyRef.current = null;
+    vrmBodyRef.current = null;
     safeCall(trackingStopRef.current); trackingStopRef.current = null;
     safeCall(exprDriverStopRef.current); exprDriverStopRef.current = null;
+    safeCall(motionDriverStopRef.current); motionDriverStopRef.current = null;
     safeCall(() => speechRef.current?.dispose()); speechRef.current = null;
 
     let player: AnyLivLivPlayer;
     try {
-      player = character.format === '3d-procedural'
-        ? new BodyPlayer(canvas, new Procedural3dBody(character.proceduralPreset || 'nova'))
-        : character.format === 'vrm'
-        ? new BodyPlayer(canvas, new VrmBody())
-        : character.format === 'png'
-        ? new BodyPlayer(canvas, new PngBody())
-        : new Player(canvas);
+      if (character.format === '3d-procedural') {
+        player = new BodyPlayer(canvas, new Procedural3dBody(character.proceduralPreset || 'nova'));
+      } else if (character.format === 'vrm') {
+        const vrmBody = new VrmaEnhancedVrmBody();
+        vrmBodyRef.current = vrmBody;
+        player = new BodyPlayer(canvas, vrmBody);
+      } else if (character.format === 'keshin2d' || character.format === 'png') {
+        const keshinBody = new Keshin2dLiveBody({
+          imageUrl: character.modelUrl || character.avatarUrl,
+          rigConfig: character.keshinConfig,
+          rimColor: activeLook.id === 'original' ? character.captionColor || '#8B5CF6' : activeLook.rimColor,
+        });
+        keshinBodyRef.current = keshinBody;
+        player = new BodyPlayer(canvas, keshinBody);
+      } else {
+        player = new Player(canvas);
+      }
       playerRef.current = player;
 
       try {
@@ -86,8 +138,94 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
           order: 5,
           update(frame) {
             const p = exprPoseRef.current;
-            frame.add({ browLY: p.browLY, browRY: p.browRY, angleY: p.angleY, angleZ: p.angleZ, eyeBallX: p.eyeBallX, eyeBallY: p.eyeBallY, eyeLOpen: -p.blinkDip, eyeROpen: -p.blinkDip, bodyZ: p.bodyZ });
+            frame.add({
+              browLY: p.browLY, browRY: p.browRY, angleY: p.angleY, angleZ: p.angleZ,
+              eyeBallX: p.eyeBallX, eyeBallY: p.eyeBallY, eyeLOpen: -p.blinkDip, eyeROpen: -p.blinkDip, bodyZ: p.bodyZ,
+            });
             if (p.smile > 0.01) frame.params.smile = Math.max(frame.params.smile || 0, p.smile);
+          },
+        });
+      } catch {}
+
+      try {
+        motionDriverStopRef.current = player.use({
+          order: 6,
+          update(frame) {
+            const now = performance.now();
+            const t = now * 0.001;
+            const loop = loopMotionRef.current;
+
+            if (loop === 'groove') {
+              frame.add({
+                angleZ: Math.sin(t * 3.6) * 7.5,
+                angleY: Math.abs(Math.sin(t * 3.6)) * 4.5 - 2.0,
+                angleX: Math.sin(t * 1.8) * 6.0,
+                bodyZ: Math.sin(t * 3.6) * 6.5,
+              });
+            } else if (loop === 'think') {
+              frame.add({
+                angleZ: 8.5 + Math.sin(t * 1.2) * 1.6,
+                angleY: 3.5,
+                angleX: -5.0 + Math.sin(t * 0.7) * 2.0,
+                eyeBallX: 0.35,
+                eyeBallY: 0.28,
+                bodyZ: 2.2,
+              });
+            } else if (loop === 'wave') {
+              frame.add({
+                angleZ: Math.sin(t * 5.2) * 5.5,
+                angleX: Math.sin(t * 2.6) * 5.0,
+                bodyZ: Math.sin(t * 5.2) * 4.8,
+                browLY: 0.25,
+                browRY: 0.25,
+              });
+              frame.params.smile = Math.max(frame.params.smile || 0, 0.75);
+            }
+
+            const g = activeGestureRef.current;
+            if (g) {
+              const elapsed = now - g.startedAt;
+              if (elapsed >= g.durationMs) {
+                activeGestureRef.current = null;
+              } else {
+                const p = elapsed / g.durationMs;
+                const env = Math.sin(p * Math.PI);
+                if (g.id === 'wave') {
+                  frame.add({
+                    angleZ: Math.sin(p * Math.PI * 4) * 8.5 * env,
+                    bodyZ: Math.sin(p * Math.PI * 4) * 6.5 * env,
+                    angleY: 4.0 * env,
+                    browLY: 0.35 * env,
+                    browRY: 0.35 * env,
+                  });
+                  frame.params.smile = Math.max(frame.params.smile || 0, 0.85 * env);
+                } else if (g.id === 'cheer') {
+                  frame.add({
+                    angleY: (Math.abs(Math.sin(p * Math.PI * 3)) * 10 - 2) * env,
+                    angleZ: Math.sin(p * Math.PI * 3) * 7.5 * env,
+                    bodyZ: Math.sin(p * Math.PI * 3) * 6.0 * env,
+                    browLY: 0.45 * env,
+                    browRY: 0.45 * env,
+                  });
+                  frame.params.smile = Math.max(frame.params.smile || 0, 0.95 * env);
+                } else if (g.id === 'think') {
+                  frame.add({
+                    angleZ: 10.5 * env,
+                    angleX: -7.5 * env,
+                    angleY: 4.5 * env,
+                    eyeBallX: 0.45 * env,
+                    eyeBallY: 0.35 * env,
+                    bodyZ: 3.5 * env,
+                  });
+                } else if (g.id === 'groove') {
+                  frame.add({
+                    angleZ: Math.sin(p * Math.PI * 4) * 10 * env,
+                    bodyZ: Math.sin(p * Math.PI * 4) * 8 * env,
+                    angleY: Math.cos(p * Math.PI * 4) * 4 * env,
+                  });
+                }
+              }
+            }
           },
         });
       } catch {}
@@ -103,6 +241,8 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
       ? character.customFiles
       : character.format === '3d-procedural'
       ? new Map<string, Blob>([['model.json', new Blob([JSON.stringify({ preset: character.proceduralPreset || 'nova' })], { type: 'application/json' })]])
+      : character.format === 'keshin2d' || character.format === 'png'
+      ? new Map<string, Blob>([['portrait.txt', new Blob([character.modelUrl || character.avatarUrl || ''], { type: 'text/plain' })]])
       : character.modelUrl;
 
     player.load(source as any).then(() => {
@@ -122,10 +262,13 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
       cancelled = true;
       safeCall(() => exprAnimationRef.current?.stop()); exprAnimationRef.current = null;
       safeCall(exprDriverStopRef.current); exprDriverStopRef.current = null;
+      safeCall(motionDriverStopRef.current); motionDriverStopRef.current = null;
       safeCall(trackingStopRef.current); trackingStopRef.current = null;
       safeCall(() => speechRef.current?.dispose()); speechRef.current = null;
       safeCall(() => player.dispose({ release: true }));
       if (playerRef.current === player) playerRef.current = null;
+      keshinBodyRef.current = null;
+      vrmBodyRef.current = null;
     };
   }, [character.uid, character.format, character.modelUrl, character.proceduralPreset, character.customFiles]);
 
@@ -200,7 +343,19 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
     const player = playerRef.current;
     if (!player || loadState !== 'ready' || !character.activeAction || character.activeAction.seq === lastActionSeqRef.current) return;
     lastActionSeqRef.current = character.activeAction.seq;
-    safeCall(() => player.act(character.activeAction!.id));
+    const actId = character.activeAction.id;
+    vrmBodyRef.current?.triggerGesture(actId);
+    if (BUILTIN_LIVLIV_ACTIONS.has(actId)) {
+      safeCall(() => player.act(actId as any));
+    } else {
+      activeGestureRef.current = {
+        id: actId,
+        startedAt: performance.now(),
+        durationMs: actId === 'wave' || actId === 'cheer' || actId === 'groove' ? 1900 : 1450,
+      };
+      if (actId === 'cheer') safeCall(() => player.act('hop'));
+      else if (actId === 'wave') safeCall(() => player.act('tilt'));
+    }
   }, [loadState, character.activeAction]);
 
   useEffect(() => {
@@ -232,6 +387,16 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
     return () => { cancelled = true; safeCall(trackingStopRef.current); trackingStopRef.current = null; };
   }, [loadState, character.movementInput, character.uid]);
 
+  const combinedFilter = useMemo(() => {
+    const parts: string[] = [];
+    if (activeLook.filter && activeLook.filter !== 'none') parts.push(activeLook.filter);
+    if (character.shadow) parts.push('drop-shadow(0 18px 26px rgba(15, 23, 42, 0.36))');
+    return parts.length > 0 ? parts.join(' ') : undefined;
+  }, [activeLook.filter, character.shadow]);
+
+  const aura = character.wardrobeAura || 'none';
+  const auraColor = activeLook.id === 'original' ? character.captionColor || '#8B5CF6' : activeLook.rimColor;
+
   return (
     <motion.div
       key={character.uid}
@@ -239,11 +404,62 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
       animate={{ opacity: 1, scale: 1, scaleX: character.flipHorizontal ? -1 : 1 }}
       transition={{ type: 'spring', stiffness: 220, damping: 24 }}
       className="relative w-full h-full select-none"
-      style={{ filter: character.shadow ? 'drop-shadow(0 18px 26px rgba(15, 23, 42, 0.28))' : undefined }}
     >
-      <canvas ref={canvasRef} className="w-full h-full block pointer-events-none" />
+      {aura !== 'none' && (
+        <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
+          {aura === 'halo' && (
+            <motion.div
+              animate={{ scale: [1, 1.07, 1], opacity: [0.34, 0.5, 0.34] }}
+              transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
+              className="absolute top-[16%] left-1/2 -translate-x-1/2 w-[78%] aspect-square rounded-full blur-[72px]"
+              style={{ background: `radial-gradient(circle, ${auraColor}88 0%, transparent 72%)` }}
+            />
+          )}
+          {aura === 'neon-ring' && (
+            <motion.div
+              animate={{ rotate: 360 }}
+              transition={{ duration: 22, repeat: Infinity, ease: 'linear' }}
+              className="absolute top-[19%] left-1/2 -translate-x-1/2 w-[72%] aspect-square rounded-full"
+              style={{
+                border: `2px solid ${auraColor}70`,
+                boxShadow: `0 0 36px ${auraColor}55, inset 0 0 28px ${auraColor}30`,
+              }}
+            />
+          )}
+          {(aura === 'starlight' || aura === 'sakura') && (
+            <div className="absolute inset-0">
+              {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+                <motion.span
+                  key={idx}
+                  initial={{ y: aura === 'sakura' ? -20 : 10, opacity: 0 }}
+                  animate={
+                    aura === 'sakura'
+                      ? { y: ['0%', '105%'], x: [0, idx % 2 === 0 ? 22 : -22, 0], rotate: [0, 180], opacity: [0, 0.78, 0] }
+                      : { opacity: [0.15, 0.9, 0.15], scale: [0.7, 1.25, 0.7] }
+                  }
+                  transition={{ duration: aura === 'sakura' ? 6.5 + (idx % 3) * 1.6 : 2.6 + (idx % 4) * 0.7, repeat: Infinity, delay: idx * 0.55, ease: 'easeInOut' }}
+                  className={aura === 'sakura' ? 'absolute w-2.5 h-1.5 rounded-full bg-pink-300/80' : 'absolute w-1.5 h-1.5 rounded-full'}
+                  style={{
+                    left: `${12 + idx * 11}%`,
+                    top: aura === 'sakura' ? `${(idx * 9) % 35}%` : `${14 + ((idx * 17) % 64)}%`,
+                    backgroundColor: aura === 'sakura' ? undefined : auraColor,
+                    boxShadow: aura === 'starlight' ? `0 0 10px ${auraColor}` : undefined,
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <canvas
+        ref={canvasRef}
+        className="relative z-10 w-full h-full block pointer-events-none transition-[filter] duration-300"
+        style={{ filter: combinedFilter }}
+      />
+
       {loadState === 'loading' && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center pointer-events-none">
           <div className="relative w-20 h-20 rounded-full overflow-hidden border-2 border-white/80 shadow-md bg-white/70 backdrop-blur-sm">
             <img src={character.avatarUrl} alt={character.name} className="w-full h-full object-cover animate-pulse" />
           </div>
@@ -253,7 +469,7 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
         </div>
       )}
       {loadState === 'error' && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center p-3 text-center pointer-events-none">
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-3 text-center pointer-events-none">
           <img src={character.avatarUrl} alt={character.name} className="w-28 h-28 rounded-2xl object-cover border-2 border-white shadow-lg mb-2" />
           <span className="px-2.5 py-1 rounded-md bg-zinc-900/80 text-white text-[11px] font-medium">
             {character.name} ({errorMsg || 'Fallback Preview'})

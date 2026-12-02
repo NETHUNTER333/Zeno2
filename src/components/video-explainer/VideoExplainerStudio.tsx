@@ -793,7 +793,7 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
           </div>
 
           {/* Sleek Segmented Scene Scrub Timeline */}
-          <div className="flex gap-1 h-8 overflow-x-auto no-scrollbar">
+          <div className="flex gap-1 min-h-[34px] pb-1 overflow-x-auto study-slim-x-scroll">
             {sceneOffsets.map((o, idx) => {
               const isCurrent = activeSceneEntry?.scene.id === o.scene.id;
               const pct = (o.duration / totalDuration) * 100;
@@ -859,7 +859,7 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
                 {isGenerating ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Creating…</span>
+                    <span>Creating {Math.round(targetDurationSec / 60)}m…</span>
                   </>
                 ) : (
                   <span>Create</span>

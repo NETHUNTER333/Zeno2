@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import { zipSync, strToU8 } from 'fflate';
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
+import { callAgentLlm } from './agentFramework';
 
 const ANKI_CARD_SCHEMA = z.object({
   front: z.string().min(1).max(6000),
@@ -558,12 +559,6 @@ export function registerStudyMediaRoutes(app: Express) {
         parsed.data;
 
       const ai = getServerGeminiClient();
-      if (!ai) {
-        return res.status(503).json({
-          ok: false,
-          error: 'Gemini API key is not configured on the server. Set GEMINI_API_KEY in Settings > Secrets.',
-        });
-      }
 
       const hostA = hostAName.trim() || 'Alex';
       const hostB = hostBName.trim() || 'Maya';
@@ -610,62 +605,79 @@ ${focusPrompt ? `- Special user focus: ${focusPrompt}` : ''}
 Source Study Material:
 ${content.slice(0, 14000)}`;
 
-      // Step 1: Structured 2-host script via gemini-4-hydrogen
-      const scriptRes = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: scriptPrompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              episodeTitle: {
-                type: Type.STRING,
-                description: 'Catchy, clear podcast episode title.',
-              },
-              summary: {
-                type: Type.STRING,
-                description: 'One-sentence description of what listeners will learn.',
-              },
-              chapters: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    title: { type: Type.STRING },
-                    turnIndex: { type: Type.INTEGER },
+      // Step 1: Structured 2-host script via Gemini with automatic fallback to multi-provider LLM gateways
+      let rawJson = '';
+      if (ai) {
+        try {
+          const scriptRes = await ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: scriptPrompt,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  episodeTitle: {
+                    type: Type.STRING,
+                    description: 'Catchy, clear podcast episode title.',
                   },
-                  required: ['title', 'turnIndex'],
-                },
-              },
-              turns: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    speaker: {
-                      type: Type.STRING,
-                      description: 'Must be exactly "Alex" or "Maya".',
-                    },
-                    text: {
-                      type: Type.STRING,
-                      description: 'Clean spoken dialogue with no markdown symbols.',
-                    },
-                    cue: {
-                      type: Type.STRING,
-                      description: 'Short vocal delivery style, e.g. enthusiastic, curious, thoughtful.',
+                  summary: {
+                    type: Type.STRING,
+                    description: 'One-sentence description of what listeners will learn.',
+                  },
+                  chapters: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        title: { type: Type.STRING },
+                        turnIndex: { type: Type.INTEGER },
+                      },
+                      required: ['title', 'turnIndex'],
                     },
                   },
-                  required: ['speaker', 'text'],
+                  turns: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        speaker: {
+                          type: Type.STRING,
+                          description: 'Must be exactly "Alex" or "Maya".',
+                        },
+                        text: {
+                          type: Type.STRING,
+                          description: 'Clean spoken dialogue with no markdown symbols.',
+                        },
+                        cue: {
+                          type: Type.STRING,
+                          description: 'Short vocal delivery style, e.g. enthusiastic, curious, thoughtful.',
+                        },
+                      },
+                      required: ['speaker', 'text'],
+                    },
+                  },
                 },
+                required: ['episodeTitle', 'summary', 'turns'],
               },
             },
-            required: ['episodeTitle', 'summary', 'turns'],
-          },
-        },
-      });
+          });
+          rawJson = (scriptRes.text ?? '').trim();
+        } catch (gemErr: any) {
+          console.warn('[2-Host Podcast] Gemini script call failed, using fallback LLM:', gemErr?.message || gemErr);
+        }
+      }
 
-      const rawJson = (scriptRes.text ?? '').trim();
+      if (!rawJson) {
+        const fallbackLlm = await callAgentLlm({
+          systemPrompt:
+            'You are a podcast scriptwriter. Return ONLY valid JSON with keys "episodeTitle" (string), "summary" (string), "chapters" ([{ "title": string, "turnIndex": number }]), and "turns" ([{ "speaker": "Alex" | "Maya", "text": string, "cue": string }]).',
+          prompt: scriptPrompt,
+          responseMimeType: 'application/json',
+          timeoutMs: 24000,
+        });
+        rawJson = (fallbackLlm?.text || '').trim();
+      }
       let scriptData: {
         episodeTitle?: string;
         summary?: string;
@@ -735,6 +747,9 @@ ${content.slice(0, 14000)}`;
       let audioEngine = 'gemini-3.8-flash-tts';
 
       try {
+        if (!ai) {
+          throw new Error('Gemini TTS unavailable');
+        }
         for (let i = 0; i < cleanedTurns.length; i += BATCH_SIZE) {
           const batch = cleanedTurns.slice(i, i + BATCH_SIZE);
           const parts = batch.map((turn) => ({
@@ -787,9 +802,7 @@ ${content.slice(0, 14000)}`;
         }
       } catch (ttsErr: any) {
         console.warn('[2-Host Podcast] Multi-speaker TTS failed:', ttsErr?.message || ttsErr);
-        audioError =
-          ttsErr?.message ||
-          'Multi-speaker studio audio could not be synthesized right now. Browser dual-voice playback is ready.';
+        audioError = 'Browser dual-voice playback is ready.';
         audioEngine = 'browser-dual-voice-fallback';
       }
 

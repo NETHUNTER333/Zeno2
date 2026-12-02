@@ -35,7 +35,6 @@ import {
   Highlighter,
   Globe,
   Flag,
-  Sparkles,
   Bot,
   Link2,
   FolderOpen,
@@ -3195,7 +3194,7 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                         isDark ? 'bg-white/10 text-white' : 'bg-black/10 text-black'
                       }`}>
                         {card.agentId === 'sage' ? (
-                          <Sparkles className="w-3 h-3" />
+                          <FolderOpen className="w-3 h-3" />
                         ) : (
                           <Bot className="w-3 h-3" />
                         )}
@@ -3203,15 +3202,15 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                       <span className="text-xs font-medium">
                         {card.agentName}
                       </span>
-                      <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded font-normal border ${
-                          isDark
-                            ? 'bg-white/[0.04] border-white/10 text-neutral-400'
-                            : 'bg-black/[0.04] border-black/10 text-neutral-600'
-                        }`}
-                      >
-                        {card.agentRole}
-                      </span>
+                      {card.agentRole && (
+                        <span
+                          className={`text-[11px] font-normal ${
+                            isDark ? 'text-neutral-400' : 'text-neutral-500'
+                          }`}
+                        >
+                          · {card.agentRole}
+                        </span>
+                      )}
                     </div>
                     {card.subject && (
                       <span className={`inline-flex items-center gap-1 text-[11px] font-normal ${

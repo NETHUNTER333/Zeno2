@@ -272,12 +272,12 @@ export const GrokModelPicker: React.FC<GrokModelPickerProps> = ({
 
   const triggerCls =
     variant === 'header'
-      ? `flex items-center gap-1 h-7 sm:h-8 px-2.5 sm:px-3 rounded-full border transition-all cursor-pointer font-medium text-[11px] sm:text-xs select-none ${
+      ? `flex items-center gap-1 h-7 sm:h-8 px-2.5 sm:px-3 rounded-full border transition-all cursor-pointer font-light text-[11px] sm:text-xs select-none ${
           isDark
             ? 'bg-[#141416]/95 hover:bg-white/[0.08] border-white/[0.12] text-white'
             : 'bg-white/95 hover:bg-black/[0.03] border-black/[0.08] text-[#111111] shadow-[0_1px_4px_rgba(0,0,0,0.05)]'
         }`
-      : `flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+      : `flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-light transition-colors cursor-pointer ${
           isDark ? 'text-white/85 hover:text-white' : 'text-black/80 hover:text-black'
         }`;
 
@@ -346,7 +346,7 @@ export const GrokModelPicker: React.FC<GrokModelPickerProps> = ({
                 >
                   <div className="min-w-0 flex-1">
                     <div
-                      className={`text-[12px] sm:text-[12.5px] font-semibold leading-tight tracking-[-0.01em] truncate ${
+                      className={`text-[12px] sm:text-[12.5px] font-light leading-tight tracking-[-0.01em] truncate ${
                         isLocked
                           ? isDark
                             ? 'text-white/60'

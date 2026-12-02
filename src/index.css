@@ -170,6 +170,29 @@ html.light .ultra-slim-scrollbar::-webkit-scrollbar-thumb:hover {
   margin: 10px 0;
 }
 
+.study-slim-x-scroll {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.38) transparent;
+}
+.study-slim-x-scroll::-webkit-scrollbar {
+  height: 2px;
+  width: 2px;
+}
+.study-slim-x-scroll::-webkit-scrollbar-track {
+  background: rgba(128, 128, 128, 0.1);
+  border-radius: 9999px;
+  margin: 0 4px;
+}
+html.dark .study-slim-x-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.34);
+  border-radius: 9999px;
+}
+html.light .study-slim-x-scroll::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 9999px;
+}
+
 .scrollbar-none,
 .no-scrollbar {
   -ms-overflow-style: none;

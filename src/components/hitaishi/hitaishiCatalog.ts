@@ -1,18 +1,94 @@
 import type { Fit } from '@livliv-dev/player';
 
-export type HitaishiAvatarFormat = 'livliv' | '3d-procedural' | 'vrm' | 'png';
+export type HitaishiAvatarFormat = 'livliv' | '3d-procedural' | 'vrm' | 'png' | 'keshin2d';
 export type HitaishiControlMode = 'ai' | 'you' | 'display';
 export type HitaishiMovementInput = 'auto' | 'face' | 'face-replay' | 'mic' | 'mouse';
 export type HitaishiMovementRange = 'calm' | 'natural' | 'lively';
 export type HitaishiGazeMode = 'speaker' | 'camera' | 'around';
 export type HitaishiAspectRatio = '16:9' | '9:16' | '1:1' | '4:3';
 export type ProceduralPresetId = 'nova' | 'astra' | 'kuro' | 'lumi' | 'x402';
+export type HitaishiActionId =
+  | 'nod'
+  | 'shake'
+  | 'tilt'
+  | 'hop'
+  | 'shy'
+  | 'wave'
+  | 'cheer'
+  | 'think'
+  | 'groove';
+
+export type HitaishiWardrobeLookId =
+  | 'original'
+  | 'midnight-neon'
+  | 'golden-hour'
+  | 'pastel-dream'
+  | 'cyber-violet'
+  | 'sakura-glow'
+  | 'emerald-aura'
+  | 'noir-film';
+
+export type HitaishiWardrobeAuraId = 'none' | 'halo' | 'neon-ring' | 'starlight' | 'sakura';
+export type HitaishiLoopMotionId = 'idle' | 'groove' | 'think' | 'wave' | 'vrma';
+
+export interface Keshin2dRigConfig {
+  eyeLevel: number;
+  mouthLevel: number;
+  swayIntensity: number;
+  edgeFeather: number;
+}
+
+export interface HitaishiWardrobeLook {
+  id: HitaishiWardrobeLookId;
+  label: string;
+  filter: string;
+  rimColor: string;
+  swatch: string;
+}
+
+export interface HitaishiMotionPreset {
+  id: HitaishiActionId;
+  label: string;
+  hint: string;
+  loopable?: boolean;
+}
+
+export const HITAISHI_WARDROBE_LOOKS: HitaishiWardrobeLook[] = [
+  { id: 'original', label: 'Original', filter: 'none', rimColor: '#8B5CF6', swatch: 'linear-gradient(135deg,#e4e4e7,#71717a)' },
+  { id: 'midnight-neon', label: 'Midnight Neon', filter: 'contrast(1.08) saturate(1.22) hue-rotate(-10deg)', rimColor: '#38BDF8', swatch: 'linear-gradient(135deg,#0ea5e9,#6366f1)' },
+  { id: 'golden-hour', label: 'Golden Hour', filter: 'sepia(0.18) saturate(1.25) brightness(1.04) contrast(1.03)', rimColor: '#F59E0B', swatch: 'linear-gradient(135deg,#fbbf24,#f97316)' },
+  { id: 'pastel-dream', label: 'Pastel Dream', filter: 'brightness(1.07) saturate(0.92) contrast(0.96)', rimColor: '#F472B6', swatch: 'linear-gradient(135deg,#fbcfe8,#c4b5fd)' },
+  { id: 'cyber-violet', label: 'Cyber Violet', filter: 'contrast(1.1) saturate(1.28) hue-rotate(18deg)', rimColor: '#A855F7', swatch: 'linear-gradient(135deg,#a855f7,#ec4899)' },
+  { id: 'sakura-glow', label: 'Sakura Glow', filter: 'sepia(0.12) saturate(1.24) hue-rotate(-18deg) brightness(1.05)', rimColor: '#FB7185', swatch: 'linear-gradient(135deg,#fda4af,#f43f5e)' },
+  { id: 'emerald-aura', label: 'Emerald Mint', filter: 'saturate(1.16) hue-rotate(28deg) contrast(1.04)', rimColor: '#10B981', swatch: 'linear-gradient(135deg,#34d399,#06b6d4)' },
+  { id: 'noir-film', label: 'Noir Studio', filter: 'grayscale(0.72) contrast(1.18) brightness(0.98)', rimColor: '#E4E4E7', swatch: 'linear-gradient(135deg,#52525b,#18181b)' },
+];
+
+export const HITAISHI_WARDROBE_AURAS: Array<{ id: HitaishiWardrobeAuraId; label: string }> = [
+  { id: 'none', label: 'Clean' },
+  { id: 'halo', label: 'Soft Halo' },
+  { id: 'neon-ring', label: 'Neon Ring' },
+  { id: 'starlight', label: 'Starlight' },
+  { id: 'sakura', label: 'Sakura Drift' },
+];
+
+export const HITAISHI_MOTION_PRESETS: HitaishiMotionPreset[] = [
+  { id: 'wave', label: 'Wave', hint: 'Friendly greeting wave', loopable: true },
+  { id: 'cheer', label: 'Cheer', hint: 'Upbeat celebratory bounce' },
+  { id: 'nod', label: 'Nod', hint: 'Confident agreement' },
+  { id: 'tilt', label: 'Tilt', hint: 'Curious head tilt' },
+  { id: 'hop', label: 'Hop', hint: 'Playful stage hop' },
+  { id: 'shy', label: 'Shy', hint: 'Bashful blush & sway' },
+  { id: 'think', label: 'Think', hint: 'Thoughtful pause', loopable: true },
+  { id: 'groove', label: 'Groove', hint: 'Rhythmic music sway', loopable: true },
+  { id: 'shake', label: 'Shake', hint: 'Playful head shake' },
+];
 
 export interface HitaishiCatalogCharacter {
   id: string;
   name: string;
   tagline: string;
-  category: '2.5d-half' | '2.5d-full' | '3d-studio';
+  category: '2.5d-half' | '2.5d-full' | '3d-studio' | 'custom';
   format: HitaishiAvatarFormat;
   fullBody?: boolean;
   avatarUrl: string;
@@ -25,6 +101,9 @@ export interface HitaishiCatalogCharacter {
   greetingLines: string[];
   proceduralPreset?: ProceduralPresetId;
   buildNotes?: string[];
+  isCustom?: boolean;
+  voiceGender?: 'female' | 'male';
+  keshinConfig?: Keshin2dRigConfig;
 }
 
 export interface HitaishiStageCharacter {
@@ -49,6 +128,7 @@ export interface HitaishiStageCharacter {
   voiceSpeed: number;
   voiceVolume: number;
   voicePreset: string;
+  voiceGender?: 'female' | 'male';
   captionColor: string;
   showBubble: boolean;
   currentSubtitle: string;
@@ -68,10 +148,16 @@ export interface HitaishiStageCharacter {
   gazeMode: HitaishiGazeMode;
   expressionStrength: number;
   activeExpression: string | null;
-  activeAction: { id: 'nod' | 'shake' | 'tilt' | 'hop' | 'shy'; seq: number } | null;
+  activeAction: { id: HitaishiActionId; seq: number } | null;
   isAway: boolean;
   mouthOpen: number;
   voiceLanguage?: string;
+  wardrobeLook?: HitaishiWardrobeLookId;
+  wardrobeAura?: HitaishiWardrobeAuraId;
+  loopMotion?: HitaishiLoopMotionId;
+  activeVrmaBlob?: Blob | null;
+  activeVrmaName?: string | null;
+  keshinConfig?: Keshin2dRigConfig;
 }
 
 export interface HitaishiStageProp {
@@ -190,11 +276,14 @@ export function createStageCharacterFromCatalog(
     x: xCenter, y: isFull ? 0.96 : 1.0, w: isFull ? 0.22 : totalInCast >= 3 ? 0.34 : 0.38, h: isFull ? 0.86 : 0.72,
     zIndex: indexInCast + 1, locked: false, visible: true, controlMode: 'ai', muted: false,
     voiceSpeed: cat.voiceRate || 1.0, voiceVolume: 1.0, voicePreset: `Default (${cat.name.toLowerCase()}_v3.1)`,
+    voiceGender: cat.voiceGender,
     captionColor: cat.accentColor || HITAISHI_CAPTION_COLORS[indexInCast % HITAISHI_CAPTION_COLORS.length],
     showBubble: true, currentSubtitle: cat.greetingLines[0] || '', isSpeaking: indexInCast === 0,
     flipHorizontal: false, shadow: false, zoom: isFull ? 0.94 : 1.0, offsetX: 0, offsetY: isFull ? -0.02 : 0,
     fit: isFull ? 'knee' : 'frame', headFraming: false, persona: cat.persona, speakingStyle: cat.style,
     movementInput: 'auto', idleMotion: true, movementRange: 'natural', gazeMode: 'speaker',
     expressionStrength: 1.0, activeExpression: null, activeAction: null, isAway: false, mouthOpen: 0, voiceLanguage: 'english',
+    wardrobeLook: 'original', wardrobeAura: 'none', loopMotion: 'idle', activeVrmaBlob: null, activeVrmaName: null,
+    keshinConfig: cat.keshinConfig || { eyeLevel: 0.34, mouthLevel: 0.48, swayIntensity: 1.0, edgeFeather: 0.52 },
   };
 }

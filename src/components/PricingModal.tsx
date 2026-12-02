@@ -218,7 +218,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose, ini
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           {!embedded && (
-            <button type="button" onClick={onClose} className={`size-9 rounded-xl flex items-center justify-center border transition-colors cursor-pointer ${isDark ? 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-white' : 'bg-white hover:bg-zinc-100 border-zinc-200 text-zinc-900'}`} title="Back" aria-label="Back">
+            <button type="button" onClick={onClose} className={`size-9 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${isDark ? 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-white' : 'bg-white hover:bg-zinc-100 border-zinc-200 text-zinc-900'}`} title="Back" aria-label="Back">
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
@@ -276,7 +276,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose, ini
         </div>
 
         {paidPlans.map((p) => (
-          <div key={p.id} className={`rounded-[24px] border p-5 flex flex-col justify-between transition-all ${p.cardCls}`}>
+          <div key={p.id} className={`rounded-2xl border p-5 flex flex-col justify-between transition-all ${p.cardCls}`}>
             <div>
               <div className="flex items-center justify-between gap-2 mb-3">
                 <h2 className="text-lg font-bold tracking-tight">{p.title}</h2>
@@ -301,7 +301,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose, ini
 
       <div className={`rounded-2xl border p-4 ${isDark ? 'bg-zinc-900/60 border-zinc-800' : 'bg-white border-zinc-200'}`}>
         <div className="flex items-center justify-between gap-2 mb-3">
-          <span className={`text-xs font-semibold ${isDark ? 'text-zinc-300' : 'text-zinc-700'}`}>Daily Usage ({currentPlan === 'fire' ? 'FIRE · UNLIMITED' : currentPlan.toUpperCase()})</span>
+          <span className={`text-xs font-semibold ${isDark ? 'text-zinc-300' : 'text-zinc-700'}`}>Daily Usage · {currentPlan === 'fire' ? 'Fire Unlimited' : currentPlan.charAt(0).toUpperCase() + currentPlan.slice(1)}</span>
           <button type="button" onClick={handleManualSyncQuota} className={`text-[11px] inline-flex items-center gap-1 cursor-pointer ${isDark ? 'text-zinc-400 hover:text-white' : 'text-zinc-500 hover:text-zinc-900'}`} title="Sync usage">
             <RefreshCw className={`w-3 h-3 ${isSyncingQuota ? 'animate-spin' : ''}`} /><span>Sync</span>
           </button>

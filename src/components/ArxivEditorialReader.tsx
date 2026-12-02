@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   ArrowLeft, BookOpen, List, Search, X, Highlighter, MessageSquare, Trash2,
-  ExternalLink, Loader2, Check, Sparkles, FileText, ChevronRight, Type, RefreshCw,
+  ExternalLink, Loader2, Check, FileText, ChevronRight, Type, RefreshCw,
 } from 'lucide-react';
 import { apiFetch } from '../lib/apiBase';
 
@@ -437,7 +437,7 @@ export const ArxivEditorialReader: React.FC<{
                                   <div className="mt-3 flex items-center justify-between gap-2">
                                     {onAskTutor ? (
                                       <button type="button" onClick={() => onAskTutor(`Explain this highlighted excerpt from arXiv:${paper.arxivId}:\n"${pendingSelection.quote}"${pendingSelection.noteDraft.trim() ? `\nMy note/question: ${pendingSelection.noteDraft.trim()}` : ''}`, paper.title.slice(0, 64))} className={`h-8 px-3 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer ${surfaceControl}`}>
-                                        <Sparkles className="w-3 h-3" /><span>Ask Tutor</span>
+                                        <MessageSquare className="w-3 h-3" /><span>Ask Tutor</span>
                                       </button>
                                     ) : <span />}
                                     <div className="flex items-center gap-1.5">

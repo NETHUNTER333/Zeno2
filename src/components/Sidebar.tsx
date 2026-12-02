@@ -17,7 +17,6 @@ import {
   User,
   Brain,
   FolderOpen,
-  Sparkles,
   ChevronRight,
   Pin,
   BookOpen,
@@ -889,9 +888,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 );
                 return (
                   <div
-                    className={`p-2 rounded-lg border transition-all ${
+                    className={`p-2 rounded-lg border transition-colors ${
                       isExceeded
-                        ? 'bg-[#FC4C01]/10 border-[#FC4C01]/60 shadow-[0_0_14px_-3px_rgba(252,76,1,0.4)]'
+                        ? 'bg-[#FC4C01]/[0.07] border-[#FC4C01]/45'
                         : isDark
                         ? 'bg-white/[0.02] border-white/[0.06]'
                         : 'bg-white border-black/[0.06]'
@@ -904,8 +903,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         Daily Goal
                       </span>
                       {isExceeded && (
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-[#FC4C01]">
-                          Level Up
+                        <span className="text-[10px] font-medium text-[#FC4C01]">
+                          Bonus
                         </span>
                       )}
                     </div>
@@ -923,11 +922,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }`}
                     >
                       <div
-                        className={`h-full transition-all duration-300 ${
-                          isExceeded
-                            ? 'bg-gradient-to-r from-[#FC4C01] to-amber-400'
-                            : 'bg-[#FC4C01]'
-                        }`}
+                        className="h-full bg-[#FC4C01] transition-all duration-300"
                         style={{ width: `${cappedPct}%` }}
                       />
                     </div>

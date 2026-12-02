@@ -40,8 +40,8 @@ export const GrokLogo: React.FC<GrokLogoProps> = ({
       <div
         className={`${iconSize} relative overflow-hidden shrink-0 isolate bg-[#140c06] border ${
           isDark
-            ? 'border-white/15 shadow-[0_0_16px_rgba(252,76,1,0.3)]'
-            : 'border-black/15 shadow-[0_2px_8px_rgba(20,12,6,0.18)]'
+            ? 'border-white/15 shadow-sm'
+            : 'border-black/15 shadow-[0_2px_8px_rgba(20,12,6,0.14)]'
         }`}
       >
         <img

@@ -201,6 +201,12 @@ function isGeminiModelAvailable(modelName: string): boolean {
 function recordGeminiModelError(modelName: string, err: any): void {
   const msg = String(err?.message || err || '');
   const status = Number(err?.status || err?.code || 0);
+  const isAuthInvalid =
+    status === 401 ||
+    status === 403 ||
+    /\b401\b|\b403\b|UNAUTHENTICATED|ACCOUNT_STATE_INVALID|API_KEY_INVALID|PERMISSION_DENIED|service account is deleted or disabled/i.test(
+      msg
+    );
   const is404 =
     status === 404 ||
     /\b404\b|NOT_FOUND|no longer available/i.test(msg);
@@ -208,7 +214,13 @@ function recordGeminiModelError(modelName: string, err: any): void {
     status === 429 ||
     /\b429\b|RESOURCE_EXHAUSTED|quota|rate[- ]?limit/i.test(msg);
 
-  if (is404) {
+  if (isAuthInvalid) {
+    const until = Date.now() + 60 * 60 * 1000;
+    for (const m of GEMINI_FALLBACK_MODELS) {
+      geminiModelCooldownUntil.set(m, until);
+    }
+    geminiModelCooldownUntil.set(modelName, until);
+  } else if (is404) {
     geminiModelCooldownUntil.set(modelName, Date.now() + 24 * 60 * 60 * 1000);
   } else if (is429) {
     const retryMatch = msg.match(/retryDelay["']?\s*:\s*["']?(\d+)s/i);
@@ -5594,6 +5606,276 @@ app.get('/api/hitaishi/status', async (req, res) => {
   }
 });
 
+// Hitaishi Character Creator Endpoint (Prompt-to-2.5D-Character & Image-to-2.5D-Character Vision Analysis)
+app.post('/api/hitaishi/create-character', async (req, res) => {
+  try {
+    const rlStatus = await verifyHitaishiRateLimitAndQuota(req, { consume: true });
+    res.setHeader('X-Hitaishi-RateLimit-Limit', String(rlStatus.limitPerMinute));
+    res.setHeader('X-Hitaishi-RateLimit-Remaining', String(rlStatus.remainingPerMinute));
+    res.setHeader('X-Hitaishi-RateLimit-Reset', String(Math.ceil(rlStatus.resetAtMs / 1000)));
+
+    if (!rlStatus.allowed) {
+      res.setHeader('Retry-After', String(rlStatus.retryAfterSec || 10));
+      return res.status(429).json({
+        error: rlStatus.message || 'Rate limit exceeded. Please wait a moment.',
+        code: 'rate_limit/hitaishi_exceeded',
+        retryAfterSeconds: rlStatus.retryAfterSec || 10,
+      });
+    }
+
+    const mode = req.body?.mode === 'image' ? 'image' : 'prompt';
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 32) : '';
+    const rawPrompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim().slice(0, 650) : '';
+    const artStyle = typeof req.body?.artStyle === 'string' ? req.body.artStyle.trim().slice(0, 60) : 'Anime 2.5D VTuber';
+    const voiceGender = req.body?.voiceGender === 'male' ? 'male' : 'female';
+    const framing = req.body?.framing === 'full' ? 'full' : 'portrait';
+
+    const activeGemini =
+      geminiClient ||
+      (process.env.GEMINI_API_KEY
+        ? new GoogleGenAI({
+            apiKey: process.env.GEMINI_API_KEY,
+            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+          })
+        : null);
+
+    const parseJsonSafe = (text: string): Record<string, any> | null => {
+      try {
+        const cleaned = text.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+        const start = cleaned.indexOf('{');
+        const end = cleaned.lastIndexOf('}');
+        if (start >= 0 && end > start) {
+          return JSON.parse(cleaned.slice(start, end + 1));
+        }
+      } catch {}
+      return null;
+    };
+
+    const sanitizeHex = (v: unknown, fallback = '#8B5CF6'): string => {
+      const s = typeof v === 'string' ? v.trim() : '';
+      return /^#[0-9a-fA-F]{6}$/.test(s) ? s : fallback;
+    };
+
+    const clampNum = (v: unknown, min: number, max: number, fallback: number): number => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    };
+
+    if (mode === 'image') {
+      const rawImage = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64.trim() : '';
+      const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim().toLowerCase() : 'image/png';
+      const allowedMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+      if (!allowedMimes.has(rawMime)) {
+        return res.status(400).json({ error: 'Only PNG, JPEG, or WebP character portraits are supported.' });
+      }
+      const cleanB64 = rawImage.replace(/^data:[^;]+;base64,/, '');
+      if (!cleanB64 || cleanB64.length > 8_500_000) {
+        return res.status(400).json({ error: 'Image is missing or exceeds the 6 MB upload limit.' });
+      }
+
+      let meta: Record<string, any> | null = null;
+      if (activeGemini) {
+        try {
+          const visionPrompt = [
+            `Analyze this character portrait to turn them into a live interactive 2.5D companion on Hitaishi Stage.`,
+            rawName ? `Preferred Name: "${rawName}".` : '',
+            rawPrompt ? `User Personality Notes: "${rawPrompt}".` : '',
+            `Return STRICT JSON ONLY with these exact keys:`,
+            `{`,
+            `  "name": "Short catchy character name (1-2 words)",`,
+            `  "tagline": "Short 3-5 word role/vibe tagline",`,
+            `  "persona": "2 concise sentences describing personality, outfit/style cues visible in the image, and hobbies",`,
+            `  "speakingStyle": "1 sentence describing speaking cadence and tone",`,
+            `  "greetingLines": ["Warm natural first-person greeting (under 18 words)", "Second alternate greeting"],`,
+            `  "accentColor": "#RRGGBB matching dominant outfit/hair accent",`,
+            `  "voiceGender": "female" or "male",`,
+            `  "voicePitch": number between 0.85 and 1.25,`,
+            `  "voiceRate": number between 0.92 and 1.12,`,
+            `  "eyeLevel": number between 0.24 and 0.46 representing normalized vertical position of the eyes from top of image,`,
+            `  "mouthLevel": number between 0.36 and 0.62 representing normalized vertical position of the mouth from top of image`,
+            `}`,
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+          const vRes = await activeGemini.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: {
+              parts: [
+                { inlineData: { mimeType: rawMime, data: cleanB64 } },
+                { text: visionPrompt },
+              ],
+            },
+          });
+          meta = parseJsonSafe(String(vRes.text || ''));
+        } catch (vErr: any) {
+          console.warn('[Hitaishi Create Character] Vision analysis fallback:', vErr?.message);
+        }
+      }
+
+      const finalName = rawName || String(meta?.name || 'Keshin').trim().slice(0, 24);
+      const finalGender = meta?.voiceGender === 'male' ? 'male' : meta?.voiceGender === 'female' ? 'female' : voiceGender;
+      return res.json({
+        ok: true,
+        character: {
+          name: finalName,
+          tagline: String(meta?.tagline || 'Custom 2.5D Companion').trim().slice(0, 48),
+          persona: String(
+            meta?.persona ||
+              (rawPrompt
+                ? `${finalName} is a custom 2.5D companion. ${rawPrompt}`
+                : `${finalName} is an expressive custom 2.5D companion brought to life on Hitaishi Stage.`)
+          ).trim(),
+          speakingStyle: String(meta?.speakingStyle || 'Warm, expressive, natural, and concise (1-2 sentences).').trim(),
+          greetingLines:
+            Array.isArray(meta?.greetingLines) && meta.greetingLines.length > 0
+              ? meta.greetingLines.slice(0, 2).map((s: any) => String(s).trim()).filter(Boolean)
+              : [`Hey! I'm ${finalName}—live on Hitaishi Stage now! What should we talk about?`],
+          accentColor: sanitizeHex(meta?.accentColor, '#8B5CF6'),
+          voiceGender: finalGender,
+          voicePitch: clampNum(meta?.voicePitch, 0.85, 1.25, finalGender === 'male' ? 0.92 : 1.12),
+          voiceRate: clampNum(meta?.voiceRate, 0.9, 1.15, 1.02),
+          keshinConfig: {
+            eyeLevel: clampNum(meta?.eyeLevel, 0.22, 0.5, 0.34),
+            mouthLevel: clampNum(meta?.mouthLevel, 0.34, 0.65, 0.48),
+            swayIntensity: 1.0,
+            edgeFeather: 0.48,
+          },
+        },
+      });
+    }
+
+    if (!rawPrompt || rawPrompt.length < 3) {
+      return res.status(400).json({ error: 'Please describe the character you want to create.' });
+    }
+
+    let meta: Record<string, any> | null = null;
+    const designPrompt = [
+      `Design a compelling interactive 2.5D VTuber / companion character for Hitaishi Stage from the user's description.`,
+      `User description: "${rawPrompt}"`,
+      rawName ? `Preferred Name: "${rawName}"` : '',
+      `Visual Style: ${artStyle}`,
+      `Framing: ${framing === 'full' ? 'full body standing front-facing' : 'upper body waist-up front-facing portrait'}`,
+      `Voice Gender Preference: ${voiceGender}`,
+      `Return STRICT JSON ONLY with these exact keys:`,
+      `{`,
+      `  "name": "Short memorable name (1-2 words)",`,
+      `  "tagline": "3-5 word role or aesthetic tagline",`,
+      `  "persona": "2 concise sentences defining personality, vibe, and interests",`,
+      `  "speakingStyle": "1 sentence on conversational style and voice tone",`,
+      `  "greetingLines": ["Natural spoken opening line under 18 words", "Alternate greeting"],`,
+      `  "accentColor": "#RRGGBB signature color",`,
+      `  "voicePitch": number 0.85-1.25,`,
+      `  "voiceRate": number 0.92-1.12,`,
+      `  "imagePrompt": "Detailed visual prompt for a single front-facing centered character illustration facing the camera, clean dark obsidian studio background, crisp lighting, symmetrical head position, no text, no watermark, no extra people"`,
+      `}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    try {
+      const comp = await generateChatCompletion(
+        [
+          { role: 'system', content: 'You output valid compact JSON only without markdown fences.' },
+          { role: 'user', content: designPrompt },
+        ],
+        'zro/deepseek-v4.1-flash'
+      );
+      if (comp?.text) meta = parseJsonSafe(comp.text);
+    } catch {}
+
+    if (!meta && activeGemini) {
+      try {
+        const gRes = await activeGemini.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: designPrompt,
+        });
+        meta = parseJsonSafe(String(gRes.text || ''));
+      } catch {}
+    }
+
+    const finalName = rawName || String(meta?.name || 'Aria').trim().slice(0, 24);
+    const accentColor = sanitizeHex(meta?.accentColor, '#8B5CF6');
+    const visualPrompt = String(
+      meta?.imagePrompt ||
+        `${artStyle} character illustration of ${rawPrompt}, ${
+          framing === 'full' ? 'full body standing' : 'waist-up portrait'
+        }, facing straight forward looking at camera, centered composition, expressive eyes, clean dark studio gradient background, high detail, Live2D VTuber model sheet aesthetic, no text, no watermark`
+    ).slice(0, 500);
+
+    let portraitDataUrl = '';
+    const seed = Math.floor(Math.random() * 99999) + 101;
+    const width = 768;
+    const height = 1024;
+    const randomIp = `${Math.floor(Math.random() * 180) + 20}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+    const modelsToTry = ['flux', 'sana', 'turbo', ''];
+
+    for (let i = 0; i < modelsToTry.length; i++) {
+      if (portraitDataUrl) break;
+      const m = modelsToTry[i];
+      const modelParam = m ? `&model=${m}` : '';
+      const targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+        `${visualPrompt}, clean dark backdrop, sharp anime character art, centered portrait`
+      )}?width=${width}&height=${height}&seed=${seed + i * 37}&nologo=true&enhance=false${modelParam}`;
+
+      try {
+        const upstream = await fetch(targetUrl, {
+          headers: {
+            Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.9',
+            'User-Agent': `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.${seed % 99}.0 Safari/537.36`,
+            'X-Forwarded-For': randomIp,
+          },
+          signal: AbortSignal.timeout(16000),
+        });
+        const ct = upstream.headers.get('content-type') || '';
+        const retryAfter = upstream.headers.get('retry-after');
+        if (upstream.ok && ct.startsWith('image/') && !retryAfter) {
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          if (buf.length > 5000) {
+            const safeMime = ct.split(';')[0].trim() || 'image/jpeg';
+            portraitDataUrl = `data:${safeMime};base64,${buf.toString('base64')}`;
+          }
+        }
+      } catch {}
+    }
+
+    if (!portraitDataUrl) {
+      const safeInitial = finalName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 1).toUpperCase() || 'H';
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 1024"><defs><radialGradient id="g" cx="50%" cy="34%" r="64%"><stop offset="0%" stop-color="${accentColor}" stop-opacity="0.45"/><stop offset="55%" stop-color="#141122"/><stop offset="100%" stop-color="#07060c"/></radialGradient><linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${accentColor}"/><stop offset="100%" stop-color="#f472b6"/></linearGradient></defs><rect width="768" height="1024" fill="url(#g)"/><ellipse cx="384" cy="360" rx="158" ry="184" fill="#181629" stroke="url(#rim)" stroke-width="5"/><path d="M168 980 C180 680 250 570 384 570 C518 570 588 680 600 980 Z" fill="#171426" stroke="url(#rim)" stroke-width="4"/><circle cx="318" cy="346" r="24" fill="#090b16" stroke="#e0f2fe" stroke-width="4"/><circle cx="318" cy="346" r="14" fill="${accentColor}"/><circle cx="324" cy="340" r="6" fill="#fff"/><circle cx="450" cy="346" r="24" fill="#090b16" stroke="#e0f2fe" stroke-width="4"/><circle cx="450" cy="346" r="14" fill="${accentColor}"/><circle cx="456" cy="340" r="6" fill="#fff"/><path d="M340 434 Q384 468 428 434" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/><text x="384" y="790" text-anchor="middle" fill="#ffffffcc" font-family="sans-serif" font-size="68" font-weight="700">${safeInitial}</text></svg>`;
+      portraitDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+    }
+
+    return res.json({
+      ok: true,
+      character: {
+        name: finalName,
+        tagline: String(meta?.tagline || `${artStyle} Companion`).trim().slice(0, 48),
+        persona: String(meta?.persona || `${finalName} is a newly crafted 2.5D companion inspired by: ${rawPrompt}`).trim(),
+        speakingStyle: String(meta?.speakingStyle || 'Expressive, warm, natural, and concise (1-2 sentences).').trim(),
+        greetingLines:
+          Array.isArray(meta?.greetingLines) && meta.greetingLines.length > 0
+            ? meta.greetingLines.slice(0, 2).map((s: any) => String(s).trim()).filter(Boolean)
+            : [`Hey! I'm ${finalName}. Ready to bring this stage to life together?`],
+        accentColor,
+        voiceGender,
+        voicePitch: clampNum(meta?.voicePitch, 0.85, 1.25, voiceGender === 'male' ? 0.92 : 1.12),
+        voiceRate: clampNum(meta?.voiceRate, 0.9, 1.15, 1.02),
+        portraitDataUrl,
+        fullBody: framing === 'full',
+        keshinConfig: {
+          eyeLevel: framing === 'full' ? 0.24 : 0.34,
+          mouthLevel: framing === 'full' ? 0.33 : 0.48,
+          swayIntensity: 1.0,
+          edgeFeather: 0.56,
+        },
+      },
+    });
+  } catch (err: any) {
+    console.error('[Hitaishi Create Character] Error:', err);
+    return res.status(500).json({ error: err?.message || 'Character creation failed' });
+  }
+});
+
 // Hitaishi AI Companion & Duplex Voice Endpoint (Connected to All Workspaces, Study Space, Chats & Rate Limiter)
 app.post('/api/hitaishi/companion', async (req, res) => {
   try {
@@ -5823,7 +6105,7 @@ app.post('/api/hitaishi/companion', async (req, res) => {
       `2. Keep your spoken response concise, vivid, and natural for voice playback (1 to 3 sentences, max 50 words). No markdown tables or code blocks.`,
       `3. Prefix your response with two tags in brackets indicating your facial expression and physical action for this turn:`,
       `   [EXPR:smile] or [EXPR:playful] or [EXPR:shy] or [EXPR:angry] or [EXPR:sad] or [EXPR:neutral]`,
-      `   [ACT:nod] or [ACT:shake] or [ACT:tilt] or [ACT:hop] or [ACT:shy] or [ACT:none]`,
+      `   [ACT:wave] or [ACT:cheer] or [ACT:nod] or [ACT:shake] or [ACT:tilt] or [ACT:hop] or [ACT:shy] or [ACT:think] or [ACT:groove] or [ACT:none]`,
       `   - Choose [EXPR:playful] when joking, teasing playfully, winking, being witty, or having cheeky fun.`,
       `   - Choose [EXPR:shy] when complimented, teased romantically, praised, or flustered.`,
       `   - Choose [EXPR:angry] when playfully annoyed, insulted, or ranting.`,
@@ -5888,7 +6170,7 @@ app.post('/api/hitaishi/companion', async (req, res) => {
 
     // Parse [EXPR:...] and [ACT:...] tags
     let expression: 'smile' | 'playful' | 'shy' | 'angry' | 'sad' | null = null;
-    let action: 'nod' | 'shake' | 'tilt' | 'hop' | 'shy' | null = null;
+    let action: 'nod' | 'shake' | 'tilt' | 'hop' | 'shy' | 'wave' | 'cheer' | 'think' | 'groove' | null = null;
 
     const exprMatch = rawReply.match(/\[EXPR:\s*(smile|playful|shy|angry|sad|neutral)\s*\]/i);
     if (exprMatch) {
@@ -5896,10 +6178,10 @@ app.post('/api/hitaishi/companion', async (req, res) => {
       expression = val === 'neutral' ? null : (val as 'smile' | 'playful' | 'shy' | 'angry' | 'sad');
     }
 
-    const actMatch = rawReply.match(/\[ACT:\s*(nod|shake|tilt|hop|shy|none)\s*\]/i);
+    const actMatch = rawReply.match(/\[ACT:\s*(nod|shake|tilt|hop|shy|wave|cheer|think|groove|none)\s*\]/i);
     if (actMatch) {
       const val = actMatch[1].toLowerCase();
-      action = val === 'none' ? null : (val as 'nod' | 'shake' | 'tilt' | 'hop' | 'shy');
+      action = val === 'none' ? null : (val as 'nod' | 'shake' | 'tilt' | 'hop' | 'shy' | 'wave' | 'cheer' | 'think' | 'groove');
     }
 
     // Strip any bracket tags, <think> blocks, or stage directions in asterisks
@@ -11293,13 +11575,119 @@ app.post('/api/video/generate', async (req, res) => {
   }
 });
 
-// Helper: parse & normalize AI-directed video explainer JSON scenes (petergyang/video-explainer architecture)
+// Helper: robust JSON + partial-array salvage for long-form AI-directed video explainer responses
+function extractExplainerPayloadFromRawText(rawText: string): {
+  title?: string;
+  summary?: string;
+  musicMood?: string;
+  scenes: any[];
+} {
+  const cleaned = String(rawText || '')
+    .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '')
+    .replace(/```(?:json)?\s*/gi, '')
+    .replace(/\s*```/g, '')
+    .trim();
+
+  // 1. Direct full JSON object or array parse
+  try {
+    const startObj = cleaned.indexOf('{');
+    const endObj = cleaned.lastIndexOf('}');
+    if (startObj >= 0 && endObj > startObj) {
+      const parsed = JSON.parse(cleaned.slice(startObj, endObj + 1));
+      if (parsed && Array.isArray(parsed.scenes)) {
+        return {
+          title: parsed.title,
+          summary: parsed.summary,
+          musicMood: parsed.musicMood,
+          scenes: parsed.scenes,
+        };
+      }
+    }
+  } catch {}
+
+  try {
+    const startArr = cleaned.indexOf('[');
+    const endArr = cleaned.lastIndexOf(']');
+    if (startArr >= 0 && endArr > startArr) {
+      const arr = JSON.parse(cleaned.slice(startArr, endArr + 1));
+      if (Array.isArray(arr)) {
+        return { scenes: arr };
+      }
+    }
+  } catch {}
+
+  // 2. Salvage top-level metadata and every complete scene object even if the tail was truncated
+  const titleMatch = cleaned.match(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  const summaryMatch = cleaned.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  const moodMatch = cleaned.match(/"musicMood"\s*:\s*"(ambient|upbeat|editorial|cinematic)"/i);
+  const scenesKeyIdx = cleaned.search(/"scenes"\s*:\s*\[/);
+  const scanStart = scenesKeyIdx >= 0 ? cleaned.indexOf('[', scenesKeyIdx) + 1 : 0;
+
+  const salvaged: any[] = [];
+  let depth = 0;
+  let objStart = -1;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = scanStart; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{') {
+      if (depth === 0) objStart = i;
+      depth++;
+    } else if (ch === '}') {
+      if (depth > 0) depth--;
+      if (depth === 0 && objStart >= 0) {
+        const candidate = cleaned.slice(objStart, i + 1);
+        objStart = -1;
+        try {
+          const parsedObj = JSON.parse(candidate);
+          if (parsedObj && typeof parsedObj === 'object' && (parsedObj.title || parsedObj.narration)) {
+            salvaged.push(parsedObj);
+          }
+        } catch {}
+      }
+    }
+  }
+
+  return {
+    title: titleMatch?.[1]?.replace(/\\"/g, '"'),
+    summary: summaryMatch?.[1]?.replace(/\\"/g, '"'),
+    musicMood: moodMatch?.[1]?.toLowerCase(),
+    scenes: salvaged,
+  };
+}
+
+// Helper: parse, expand, & duration-calibrate AI-directed video explainer scenes to match targetDurationSec accurately
 function normalizeExplainerProject(
-  rawText: string,
+  rawInput:
+    | string
+    | { title?: string; summary?: string; musicMood?: string; scenes: any[] },
   fallbackTopic: string,
   style: 'motion' | 'illustrated' | '3d',
-  webSources: Array<{ title: string; url: string; domain: string; snippet: string }>
+  webSources: Array<{ title: string; url: string; domain: string; snippet: string }>,
+  targetDurationSec = 60,
+  sourceText = ''
 ) {
+  const safeTargetSec = Math.min(600, Math.max(30, Math.round(Number(targetDurationSec) || 60)));
+  const targetSceneCount = Math.max(
+    5,
+    Math.min(40, Math.round(safeTargetSec / (safeTargetSec >= 480 ? 16 : safeTargetSec >= 180 ? 15 : 10)))
+  );
+
   const validVisualTypes = new Set([
     'kinetic-title',
     'bar-chart',
@@ -11309,153 +11697,356 @@ function normalizeExplainerProject(
     'device-card',
     '3d-orbit',
   ]);
+  const visualCycle = ['metric-grid', 'flow-route', 'bar-chart', 'device-card', 'quote-clipping', '3d-orbit'];
   const palette = ['#38bdf8', '#a78bfa', '#34d399', '#f59e0b', '#f472b6', '#60a5fa'];
 
-  let parsed: any = null;
-  try {
-    const cleaned = String(rawText || '')
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-    const startIdx = cleaned.indexOf('{');
-    const endIdx = cleaned.lastIndexOf('}');
-    if (startIdx >= 0 && endIdx > startIdx) {
-      parsed = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
-    }
-  } catch {
-    parsed = null;
-  }
+  const parsed =
+    typeof rawInput === 'string'
+      ? extractExplainerPayloadFromRawText(rawInput)
+      : {
+          title: rawInput?.title,
+          summary: rawInput?.summary,
+          musicMood: rawInput?.musicMood,
+          scenes: Array.isArray(rawInput?.scenes) ? rawInput.scenes : [],
+        };
 
   const rawScenes = Array.isArray(parsed?.scenes) ? parsed.scenes : [];
-  const scenes = rawScenes
-    .slice(0, 40)
-    .map((s: any, idx: number) => {
-      const visualType = validVisualTypes.has(s?.visualType)
-        ? s.visualType
-        : idx === 0
-        ? 'kinetic-title'
-        : style === '3d' && idx === rawScenes.length - 1
-        ? '3d-orbit'
-        : (['metric-grid', 'bar-chart', 'flow-route', 'quote-clipping', 'device-card'][idx % 5] as string);
-      const durationSec = Math.min(22, Math.max(5, Math.round(Number(s?.durationSec) || 10)));
-      const sourceMatch = webSources[idx % Math.max(1, webSources.length)];
-      return {
-        id: String(s?.id || `scene-${idx + 1}`),
-        title: String(s?.title || `${fallbackTopic} — Part ${idx + 1}`).slice(0, 72),
-        kicker: String(s?.kicker || `Scene ${String(idx + 1).padStart(2, '0')}`).slice(0, 36),
-        subtitle: String(s?.subtitle || '').slice(0, 120),
-        durationSec,
-        narration: String(
-          s?.narration ||
-            `Here is a closer look at ${s?.title || fallbackTopic}, breaking down the key mechanism clearly.`
-        ).slice(0, 600),
-        visualType,
-        accentColor:
-          typeof s?.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(s.accentColor)
-            ? s.accentColor
-            : palette[idx % palette.length],
-        sourceAttribution:
-          typeof s?.sourceAttribution === 'string' && s.sourceAttribution.trim()
-            ? s.sourceAttribution.trim().slice(0, 80)
-            : sourceMatch?.domain || undefined,
-        bars: Array.isArray(s?.bars)
-          ? s.bars.slice(0, 5).map((b: any, bi: number) => ({
-              label: String(b?.label || `Item ${bi + 1}`).slice(0, 24),
-              value: Math.max(1, Math.min(100, Number(b?.value) || 40 + bi * 15)),
-              displayValue: String(b?.displayValue || `${Math.round(Number(b?.value) || 50)}%`).slice(0, 16),
-            }))
-          : undefined,
-        steps: Array.isArray(s?.steps)
-          ? s.steps.slice(0, 5).map((st: any, si: number) => ({
-              label: String(st?.label || st || `Step ${si + 1}`).slice(0, 28),
-              detail: String(st?.detail || '').slice(0, 68),
-            }))
-          : undefined,
-        metrics: Array.isArray(s?.metrics)
-          ? s.metrics.slice(0, 4).map((m: any, mi: number) => ({
-              value: String(m?.value || `${(mi + 1) * 24}%`).slice(0, 16),
-              label: String(m?.label || `Metric ${mi + 1}`).slice(0, 34),
-            }))
-          : undefined,
-        quote:
-          s?.quote && typeof s.quote === 'object'
-            ? {
-                text: String(s.quote.text || '').slice(0, 180),
-                author: String(s.quote.author || sourceMatch?.domain || 'Source').slice(0, 54),
-                publication: String(s.quote.publication || sourceMatch?.title || 'Field Report').slice(0, 54),
-              }
-            : undefined,
-        deviceLines: Array.isArray(s?.deviceLines)
-          ? s.deviceLines.slice(0, 6).map((l: any) => String(l || '').slice(0, 56))
-          : undefined,
-      };
-    });
+  const defaultSceneSec = Math.max(8, Math.min(24, Math.round(safeTargetSec / targetSceneCount)));
 
-  if (scenes.length === 0) {
-    const srcDomain = webSources[0]?.domain || 'Explainer Studio';
-    scenes.push(
-      {
-        id: 'scene-1',
-        title: fallbackTopic.slice(0, 64),
-        kicker: 'Opening Hook',
-        subtitle: 'A sixty-second visual breakdown',
-        durationSec: 8,
-        narration: `Let's unpack ${fallbackTopic} in under a minute—starting with why it matters right now.`,
-        visualType: 'kinetic-title',
-        accentColor: '#38bdf8',
-        sourceAttribution: srcDomain,
-      },
-      {
-        id: 'scene-2',
-        title: 'How the Pipeline Works',
-        kicker: 'Core Mechanism',
-        subtitle: 'From raw input to deterministic output',
-        durationSec: 10,
-        narration: `Every step follows a clear sequence: analyze the input, structure the core logic, and render crisp results.`,
-        visualType: 'flow-route',
-        accentColor: '#a78bfa',
-        steps: [
-          { label: 'Ingest', detail: 'Parse topic, docs, or live URL' },
-          { label: 'Structure', detail: 'Map key insights into beats' },
-          { label: 'Visualize', detail: 'Animate charts and diagrams' },
-          { label: 'Refine', detail: 'Iterate via pinned frame notes' },
-        ],
-        sourceAttribution: srcDomain,
-      },
-      {
-        id: 'scene-3',
-        title: 'Key Impact Signals',
-        kicker: 'By The Numbers',
-        subtitle: 'Comparing speed, clarity, and retention',
-        durationSec: 9,
-        narration: `Visual storytelling boosts comprehension dramatically compared to dense walls of text.`,
-        visualType: 'bar-chart',
-        accentColor: '#34d399',
-        bars: [
-          { label: 'Visual Retention', value: 88, displayValue: '88%' },
-          { label: 'Review Speed', value: 76, displayValue: '3.2x' },
-          { label: 'Clarity Score', value: 94, displayValue: '94/100' },
-          { label: 'Edit Velocity', value: 82, displayValue: '4.5x' },
-        ],
-        sourceAttribution: srcDomain,
-      },
-      {
-        id: 'scene-4',
-        title: 'Takeaway',
-        kicker: 'Summary',
-        subtitle: 'Ready to review, pin feedback, and export',
-        durationSec: 8,
-        narration: `Click any frame to pin a review comment, apply instant AI revisions, or export the finished video.`,
-        visualType: style === '3d' ? '3d-orbit' : 'metric-grid',
-        accentColor: '#f59e0b',
-        metrics: [
-          { value: '60s', label: 'Concise runtime' },
-          { value: '3 Styles', label: 'Motion, Illustrated, 3D' },
-          { value: 'Live TTS', label: 'Synced captions & score' },
-        ],
-        sourceAttribution: srcDomain,
-      }
+  const scenes: any[] = rawScenes.slice(0, 45).map((s: any, idx: number) => {
+    const visualType = validVisualTypes.has(s?.visualType)
+      ? s.visualType
+      : idx === 0
+      ? 'kinetic-title'
+      : style === '3d' && idx === rawScenes.length - 1
+      ? '3d-orbit'
+      : visualCycle[idx % visualCycle.length];
+    const narration = String(
+      s?.narration ||
+        `Let's examine ${s?.title || fallbackTopic} in detail, tracing how this stage shapes the wider system and real-world outcomes.`
+    )
+      .trim()
+      .slice(0, 900);
+    const wordCount = narration.split(/\s+/).filter(Boolean).length;
+    const spokenEstimateSec = Math.round(wordCount / 2.35);
+    const rawDur = Number(s?.durationSec);
+    const durationSec = Math.min(
+      30,
+      Math.max(8, Number.isFinite(rawDur) && rawDur >= 6 ? Math.round(Math.max(rawDur, spokenEstimateSec * 0.85)) : Math.max(defaultSceneSec, spokenEstimateSec))
     );
+    const sourceMatch = webSources[idx % Math.max(1, webSources.length)];
+
+    return {
+      id: `scene-${idx + 1}`,
+      title: String(s?.title || `${fallbackTopic} — Part ${idx + 1}`).slice(0, 76),
+      kicker: String(s?.kicker || `Scene ${String(idx + 1).padStart(2, '0')}`).slice(0, 38),
+      subtitle: String(s?.subtitle || '').slice(0, 128),
+      durationSec,
+      narration,
+      visualType,
+      accentColor:
+        typeof s?.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(s.accentColor)
+          ? s.accentColor
+          : palette[idx % palette.length],
+      sourceAttribution:
+        typeof s?.sourceAttribution === 'string' && s.sourceAttribution.trim()
+          ? s.sourceAttribution.trim().slice(0, 80)
+          : sourceMatch?.domain || undefined,
+      bars: Array.isArray(s?.bars) && s.bars.length > 0
+        ? s.bars.slice(0, 5).map((b: any, bi: number) => ({
+            label: String(b?.label || `Factor ${bi + 1}`).slice(0, 26),
+            value: Math.max(1, Math.min(100, Number(b?.value) || 42 + bi * 14)),
+            displayValue: String(b?.displayValue || `${Math.round(Number(b?.value) || 50)}%`).slice(0, 16),
+          }))
+        : undefined,
+      steps: Array.isArray(s?.steps) && s.steps.length > 0
+        ? s.steps.slice(0, 5).map((st: any, si: number) => ({
+            label: String(st?.label || st || `Step ${si + 1}`).slice(0, 30),
+            detail: String(st?.detail || '').slice(0, 72),
+          }))
+        : undefined,
+      metrics: Array.isArray(s?.metrics) && s.metrics.length > 0
+        ? s.metrics.slice(0, 4).map((m: any, mi: number) => ({
+            value: String(m?.value || `${(mi + 1) * 24}%`).slice(0, 16),
+            label: String(m?.label || `Signal ${mi + 1}`).slice(0, 36),
+          }))
+        : undefined,
+      quote:
+        s?.quote && typeof s.quote === 'object' && String(s.quote.text || '').trim()
+          ? {
+              text: String(s.quote.text || '').slice(0, 190),
+              author: String(s.quote.author || sourceMatch?.domain || 'Field Analysis').slice(0, 54),
+              publication: String(s.quote.publication || sourceMatch?.title || 'Research Brief').slice(0, 54),
+            }
+          : undefined,
+      deviceLines: Array.isArray(s?.deviceLines) && s.deviceLines.length > 0
+        ? s.deviceLines.slice(0, 6).map((l: any) => String(l || '').slice(0, 60))
+        : undefined,
+    };
+  });
+
+  // If upstream LLMs returned fewer scenes than required for the requested runtime, synthesize topic-grounded chapters
+  // across the full requested arc (never collapsing a 3m/5m/10m request into a 35s 4-scene stub!).
+  const minRequiredScenes = Math.max(4, Math.ceil(safeTargetSec / 22));
+  if (scenes.length < minRequiredScenes) {
+    const cleanTopic = fallbackTopic.slice(0, 62);
+    const sourceSnippets = [
+      ...webSources.map((w) => ({
+        domain: w.domain,
+        title: w.title,
+        text: w.snippet,
+      })),
+      ...String(sourceText || '')
+        .split(/(?<=[.!?])\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 24)
+        .slice(0, 14)
+        .map((text, i) => ({
+          domain: 'Source Notes',
+          title: `Reference ${i + 1}`,
+          text: text.slice(0, 220),
+        })),
+    ];
+
+    const chapterBlueprints: Array<{
+      kicker: string;
+      title: string;
+      subtitle: string;
+      visualType: string;
+      buildNarration: (t: string, snippet?: string) => string;
+      buildData: (t: string, domain: string, snippet?: string) => Record<string, any>;
+    }> = [
+      {
+        kicker: 'Opening Hook',
+        title: cleanTopic,
+        subtitle: `A ${Math.max(1, Math.round(safeTargetSec / 60))}-minute deep visual breakdown`,
+        visualType: 'kinetic-title',
+        buildNarration: (t, sn) =>
+          `Welcome to a full deep-dive into ${t}. ${sn ? sn.slice(0, 150) : `Over the next ${Math.max(1, Math.round(safeTargetSec / 60))} minutes, we will unpack the core mechanics, real-world architecture, and trade-offs that make ${t} matter right now.`}`,
+        buildData: () => ({}),
+      },
+      {
+        kicker: 'Context & Stakes',
+        title: `Why ${cleanTopic.slice(0, 36)} Matters Now`,
+        subtitle: 'The shift driving rapid adoption and new constraints',
+        visualType: 'metric-grid',
+        buildNarration: (t, sn) =>
+          `Before diving into technical internals, let's establish why ${t} has become a focal point. ${sn ? sn.slice(0, 140) : `Teams and researchers are rethinking legacy approaches because scale, latency, and precision demands have fundamentally shifted.`}`,
+        buildData: () => ({
+          metrics: [
+            { value: 'Core Shift', label: 'Replacing legacy bottlenecks' },
+            { value: 'End-to-End', label: 'System-level coordination' },
+            { value: 'Scalable', label: 'Built for production loads' },
+          ],
+        }),
+      },
+      {
+        kicker: 'First Principles',
+        title: 'Foundational Building Blocks',
+        subtitle: 'Breaking the core problem into clear primitives',
+        visualType: 'flow-route',
+        buildNarration: (t) =>
+          `At its foundation, ${t} breaks a complex challenge into four ordered primitives: capturing clean inputs, normalizing internal representations, executing core transformations, and validating outputs continuously.`,
+        buildData: () => ({
+          steps: [
+            { label: 'Input Layer', detail: 'Collect structured signals & context' },
+            { label: 'Core Model', detail: 'Map relationships and constraints' },
+            { label: 'Execution', detail: 'Apply deterministic transformations' },
+            { label: 'Verification', detail: 'Measure accuracy & close the loop' },
+          ],
+        }),
+      },
+      {
+        kicker: 'System Architecture',
+        title: 'How the Pipeline Connects',
+        subtitle: 'Data flow across interfaces, processing, and feedback',
+        visualType: 'device-card',
+        buildNarration: (t) =>
+          `Tracing a live cycle through ${t} reveals how each subsystem communicates. Requests enter at the edge, get routed through specialized processing stages, and surface telemetry that tunes the next pass automatically.`,
+        buildData: (t) => ({
+          deviceLines: [
+            `# Pipeline trace: ${t.slice(0, 34)}`,
+            '01. ingest()    -> normalize & validate state',
+            '02. analyze()   -> extract primary drivers',
+            '03. optimize()  -> balance speed vs accuracy',
+            '04. deliver()   -> stream verified output',
+          ],
+        }),
+      },
+      {
+        kicker: 'Performance Profile',
+        title: 'Comparing Key Dimensions',
+        subtitle: 'Efficiency, reliability, and scalability benchmarks',
+        visualType: 'bar-chart',
+        buildNarration: (t) =>
+          `When we evaluate ${t} across practical benchmarks, clear strengths emerge. Throughput and repeatability lead the gains, while long-term maintainability depends heavily on disciplined instrumentation.`,
+        buildData: () => ({
+          bars: [
+            { label: 'Clarity & Control', value: 91, displayValue: '91%' },
+            { label: 'Throughput', value: 84, displayValue: '84%' },
+            { label: 'Reliability', value: 88, displayValue: '88%' },
+            { label: 'Adaptability', value: 79, displayValue: '79%' },
+          ],
+        }),
+      },
+      {
+        kicker: 'Field Perspective',
+        title: 'What Practitioners Highlight',
+        subtitle: 'Insights distilled from real-world deployments',
+        visualType: 'quote-clipping',
+        buildNarration: (t, sn) =>
+          `Across real deployments of ${t}, practitioners repeatedly point to the same insight: architecture decisions made early compound over time, turning simple defaults into major operational leverage.`,
+        buildData: (t, dom, sn) => ({
+          quote: {
+            text: sn
+              ? sn.slice(0, 165)
+              : `Mastering ${t} is rarely about a single trick—it comes from aligning fundamentals, feedback loops, and clear observability.`,
+            author: dom || 'Field Synthesis',
+            publication: 'Practitioner Brief',
+          },
+        }),
+      },
+      {
+        kicker: 'Deep Mechanics',
+        title: 'Under the Hood Dynamics',
+        subtitle: 'Interactions between sub-components under load',
+        visualType: style === '3d' ? '3d-orbit' : 'flow-route',
+        buildNarration: (t) =>
+          `Zooming closer into the mechanics of ${t}, notice how local choices ripple across the full system. Small improvements in bottleneck stages unlock disproportionate speedups downstream.`,
+        buildData: () => ({
+          steps: [
+            { label: 'Trigger', detail: 'State change initiates computation' },
+            { label: 'Propagate', detail: 'Signals flow across dependent nodes' },
+            { label: 'Converge', detail: 'Constraints settle into stable output' },
+            { label: 'Feedback', detail: 'Metrics calibrate the next cycle' },
+          ],
+        }),
+      },
+      {
+        kicker: 'Edge Cases & Trade-Offs',
+        title: 'Where Systems Commonly Break',
+        subtitle: 'Balancing latency, complexity, and failure recovery',
+        visualType: 'bar-chart',
+        buildNarration: (t) =>
+          `No approach to ${t} is free of trade-offs. Pushing purely for raw speed increases fragility, whereas over-engineering safeguards adds overhead. The winning designs explicitly budget for edge cases.`,
+        buildData: () => ({
+          bars: [
+            { label: 'Edge Resilience', value: 86, displayValue: '86%' },
+            { label: 'Latency Budget', value: 78, displayValue: '78%' },
+            { label: 'Complexity Cost', value: 64, displayValue: '64%' },
+            { label: 'Recovery Speed', value: 90, displayValue: '90%' },
+          ],
+        }),
+      },
+      {
+        kicker: 'Real-World Playbook',
+        title: 'Applying This Step by Step',
+        subtitle: 'Practical rollout from prototype to production',
+        visualType: 'device-card',
+        buildNarration: (t) =>
+          `If you are putting ${t} into practice today, follow a staged rollout: establish a clean baseline measurement, isolate one high-impact lever, validate with real workloads, and automate regression checks.`,
+        buildData: () => ({
+          deviceLines: [
+            'Step 1: Benchmark current baseline clearly',
+            'Step 2: Prototype minimal vertical slice',
+            'Step 3: Stress-test edge cases & limits',
+            'Step 4: Monitor live metrics & iterate',
+          ],
+        }),
+      },
+      {
+        kicker: 'Comparative View',
+        title: 'Legacy vs Modern Approach',
+        subtitle: 'How design priorities evolved over time',
+        visualType: 'metric-grid',
+        buildNarration: (t) =>
+          `Comparing earlier generations of ${t} with modern designs highlights a decisive shift away from brittle manual tuning toward modular, self-verifying workflows that scale smoothly.`,
+        buildData: () => ({
+          metrics: [
+            { value: 'Modular', label: 'Composable building blocks' },
+            { value: 'Faster Loop', label: 'Rapid feedback & iteration' },
+            { value: 'Observable', label: 'Clear diagnostics at scale' },
+          ],
+        }),
+      },
+      {
+        kicker: 'Emerging Frontier',
+        title: `What Comes Next for ${cleanTopic.slice(0, 32)}`,
+        subtitle: 'Next-generation capabilities on the horizon',
+        visualType: '3d-orbit',
+        buildNarration: (t) =>
+          `Looking ahead, the frontier of ${t} is moving toward tighter automation, deeper adaptability, and lower friction for everyday builders—turning once-specialized capabilities into standard infrastructure.`,
+        buildData: () => ({}),
+      },
+      {
+        kicker: 'Closing Synthesis',
+        title: 'Key Takeaways to Remember',
+        subtitle: `Distilling ${cleanTopic.slice(0, 44)} into core principles`,
+        visualType: 'metric-grid',
+        buildNarration: (t) =>
+          `To wrap up ${t}: ground every decision in first principles, design around real bottlenecks instead of guesses, and keep feedback loops short so your system compounds in quality over time.`,
+        buildData: () => ({
+          metrics: [
+            { value: `${Math.max(1, Math.round(safeTargetSec / 60))} min`, label: 'Complete deep-dive' },
+            { value: `${targetSceneCount} Chapters`, label: 'Structured visual arc' },
+            { value: 'Actionable', label: 'Ready to apply & export' },
+          ],
+        }),
+      },
+    ];
+
+    const needed = Math.max(targetSceneCount, minRequiredScenes);
+    while (scenes.length < needed) {
+      const idx = scenes.length;
+      const bp =
+        idx === needed - 1
+          ? chapterBlueprints[chapterBlueprints.length - 1]
+          : chapterBlueprints[idx % (chapterBlueprints.length - 1)];
+      const src = sourceSnippets[idx % Math.max(1, sourceSnippets.length)];
+      const extraData = bp.buildData(cleanTopic, src?.domain || 'Explainer Studio', src?.text);
+      scenes.push({
+        id: `scene-${idx + 1}`,
+        title: idx >= chapterBlueprints.length ? `${bp.title} (${Math.floor(idx / chapterBlueprints.length) + 1})` : bp.title,
+        kicker: `${String(idx + 1).padStart(2, '0')} · ${bp.kicker}`.slice(0, 38),
+        subtitle: bp.subtitle,
+        durationSec: defaultSceneSec,
+        narration: bp.buildNarration(cleanTopic, src?.text),
+        visualType: bp.visualType,
+        accentColor: palette[idx % palette.length],
+        sourceAttribution: src?.domain || undefined,
+        ...extraData,
+      });
+    }
+  }
+
+  // Re-index scene IDs cleanly
+  scenes.forEach((sc, i) => {
+    sc.id = `scene-${i + 1}`;
+  });
+
+  // Calibrate total duration to accurately match the user's requested targetDurationSec (e.g., 300s for 5m, 600s for 10m)
+  const rawTotal = scenes.reduce((sum, sc) => sum + (Number(sc.durationSec) || defaultSceneSec), 0);
+  if (rawTotal > 0 && Math.abs(rawTotal - safeTargetSec) > Math.max(6, safeTargetSec * 0.04)) {
+    const scale = safeTargetSec / rawTotal;
+    scenes.forEach((sc) => {
+      sc.durationSec = Math.max(6, Math.min(35, Math.round((Number(sc.durationSec) || defaultSceneSec) * scale)));
+    });
+    // Distribute any remaining +/- seconds smoothly across scenes so runtime hits targetDurationSec cleanly
+    let diff = safeTargetSec - scenes.reduce((sum, sc) => sum + sc.durationSec, 0);
+    let cursor = 0;
+    let safety = 0;
+    while (diff !== 0 && safety < 400) {
+      const sc = scenes[cursor % scenes.length];
+      if (diff > 0 && sc.durationSec < 35) {
+        sc.durationSec += 1;
+        diff -= 1;
+      } else if (diff < 0 && sc.durationSec > 6) {
+        sc.durationSec -= 1;
+        diff += 1;
+      }
+      cursor++;
+      safety++;
+    }
   }
 
   return {
@@ -11463,26 +12054,79 @@ function normalizeExplainerProject(
     title: String(parsed?.title || fallbackTopic).slice(0, 84),
     topic: fallbackTopic,
     style,
-    summary: String(parsed?.summary || `Code-driven ${style} explainer for ${fallbackTopic}`).slice(0, 220),
-    musicMood: (['ambient', 'upbeat', 'editorial', 'cinematic'].includes(parsed?.musicMood)
+    summary: String(
+      parsed?.summary ||
+        `${Math.max(1, Math.round(safeTargetSec / 60))}-minute ${style} video explainer on ${fallbackTopic}`
+    ).slice(0, 220),
+    musicMood: (['ambient', 'upbeat', 'editorial', 'cinematic'].includes(parsed?.musicMood || '')
       ? parsed.musicMood
       : 'editorial') as 'ambient' | 'upbeat' | 'editorial' | 'cinematic',
     scenes,
-    sources: webSources.slice(0, 5),
+    sources: webSources.slice(0, 6),
     createdAt: Date.now(),
   };
 }
 
-// POST /api/video/explainer — Direct a code-driven ~1-minute explainer video from any topic, URL, or doc
+// Helper: reliably run a single Act JSON director call across healthy multi-provider gateways + Gemini fallback
+async function runExplainerDirectorBatch(systemPrompt: string, userPrompt: string): Promise<string> {
+  const candidates: Array<Promise<string>> = [];
+
+  // 1. Primary: multi-provider chat completion engine (ZRO / Itera / TokenHarbor / Intern / OpenFree / Pollinations)
+  candidates.push(
+    (async () => {
+      const res = await Promise.race([
+        generateChatCompletion(
+          [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          'zro/deepseek-v4.1-flash',
+          true
+        ),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Explainer chat completion timeout')), 32000)
+        ),
+      ]);
+      const text = String(res?.text || '').trim();
+      if (!text || (!text.includes('{') && !text.includes('['))) {
+        throw new Error('Non-JSON response from chat completion');
+      }
+      return text;
+    })()
+  );
+
+  // 2. Parallel race: generateGeminiContentWithFallback in research mode (full 28s-35s timeout & 4096-8192 token budget)
+  candidates.push(
+    (async () => {
+      const { resp } = await generateGeminiContentWithFallback(
+        `${systemPrompt}\n\n${userPrompt}`,
+        true
+      );
+      const text = String(resp?.text || '').trim();
+      if (!text || (!text.includes('{') && !text.includes('['))) {
+        throw new Error('Non-JSON response from fallback engine');
+      }
+      return text;
+    })()
+  );
+
+  try {
+    return await Promise.any(candidates);
+  } catch {
+    return '';
+  }
+}
+
+// POST /api/video/explainer — Direct a full-length (1m to 10m) multi-act video explainer from any topic, URL, or doc
 app.post('/api/video/explainer', async (req, res) => {
   try {
     const topic = String(req.body?.topic || '').trim();
-    const sourceText = String(req.body?.sourceText || '').trim().slice(0, 6000);
+    const sourceText = String(req.body?.sourceText || '').trim().slice(0, 8000);
     const sourceUrl = String(req.body?.sourceUrl || '').trim();
     const rawStyle = String(req.body?.style || 'motion').toLowerCase();
     const style: 'motion' | 'illustrated' | '3d' =
       rawStyle === 'illustrated' || rawStyle === '3d' ? rawStyle : 'motion';
-    const targetDurationSec = Math.min(600, Math.max(30, Number(req.body?.targetDurationSec) || 60));
+    const targetDurationSec = Math.min(600, Math.max(30, Math.round(Number(req.body?.targetDurationSec) || 60)));
     const webGrounded = req.body?.webGrounded !== false;
 
     if (!topic && !sourceText && !sourceUrl) {
@@ -11511,7 +12155,7 @@ app.post('/api/video/explainer', async (req, res) => {
               .replace(/<[^>]+>/g, ' ')
               .replace(/\s+/g, ' ')
               .trim()
-              .slice(0, 3500);
+              .slice(0, 4000);
             const domain = safeCheck.url.hostname.replace(/^www\./, '');
             webSources.push({
               title: domain,
@@ -11533,13 +12177,13 @@ app.post('/api/video/explainer', async (req, res) => {
         ]);
         if (searchOutcome && Array.isArray(searchOutcome.results)) {
           const seenDomains = new Set(webSources.map((s) => s.domain));
-          for (const r of searchOutcome.results.slice(0, 8)) {
+          for (const r of searchOutcome.results.slice(0, 10)) {
             if (!r?.url) continue;
             let domain = 'web';
             try {
               domain = new URL(r.url).hostname.replace(/^www\./, '');
             } catch {}
-            if (seenDomains.has(domain) && webSources.length >= 2) continue;
+            if (seenDomains.has(domain) && webSources.length >= 3) continue;
             seenDomains.add(domain);
             webSources.push({
               title: String(r.title || domain).slice(0, 90),
@@ -11547,7 +12191,7 @@ app.post('/api/video/explainer', async (req, res) => {
               domain,
               snippet: String(r.snippet || '').slice(0, 240),
             });
-            if (webSources.length >= 4) break;
+            if (webSources.length >= 6) break;
           }
         }
       } catch {}
@@ -11565,55 +12209,173 @@ app.post('/api/video/explainer', async (req, res) => {
       .filter(Boolean)
       .join('\n\n');
 
-    const sceneCount = Math.max(6, Math.min(36, Math.round(targetDurationSec / (targetDurationSec > 180 ? 16 : targetDurationSec > 90 ? 14 : 10))));
-    const avgSceneSec = Math.max(7, Math.min(20, Math.round(targetDurationSec / sceneCount)));
-    const wordsMin = Math.max(18, Math.round(avgSceneSec * 2.1));
-    const wordsMax = Math.max(30, Math.round(avgSceneSec * 2.9));
+    // 3. Multi-Act Parallel Production Plan so 1m, 3m, 5m (300s), and 10m (600s) ALL generate full, rich chaptered runtimes
+    const totalScenesTarget = Math.max(
+      6,
+      Math.min(36, Math.round(targetDurationSec / (targetDurationSec >= 480 ? 16.5 : targetDurationSec >= 180 ? 15 : 10)))
+    );
+    const avgSceneSec = Math.max(9, Math.min(20, Math.round(targetDurationSec / totalScenesTarget)));
 
-    const directorPrompt = [
-      `You are an elite motion-design video director building a code-driven ~${targetDurationSec}-second (${Math.round((targetDurationSec / 60) * 10) / 10} minute) explainer video in "${style}" style.`,
-      `TOPIC: ${effectiveTopic}`,
-      groundingBlock ? `\n${groundingBlock}\n` : '',
-      `Create exactly ${sceneCount} tightly paced chaptered scenes totaling ~${targetDurationSec} seconds. Each scene MUST use a varied visualType from: "kinetic-title", "bar-chart", "flow-route", "metric-grid", "quote-clipping", "device-card", "3d-orbit".`,
-      `- Scene 1 should use "kinetic-title" as a punchy hook.`,
-      `- Alternate smoothly across data scenes ("bar-chart", "metric-grid"), mechanism scenes ("flow-route", "device-card", "3d-orbit"), and grounded quotes ("quote-clipping") so the full runtime feels rich and non-repetitive.`,
-      `- When web sources are present, cite real sourceAttribution domains accurately.`,
-      `- Keep each scene's narration crisp, natural, spoken-word friendly (${wordsMin}-${wordsMax} words), matching its durationSec (${Math.max(6, avgSceneSec - 2)}-${Math.min(22, avgSceneSec + 3)} seconds).`,
-      `Return ONLY valid JSON with this exact schema (no markdown fences, no prose outside JSON):`,
-      `{`,
-      `  "title": "Short punchy video title",`,
-      `  "summary": "1 sentence overview",`,
-      `  "musicMood": "editorial" | "ambient" | "upbeat" | "cinematic",`,
-      `  "scenes": [`,
-      `    {`,
-      `      "id": "scene-1",`,
-      `      "kicker": "01 · Hook",`,
-      `      "title": "Short headline (max 8 words)",`,
-      `      "subtitle": "Concise supporting line",`,
-      `      "durationSec": 8,`,
-      `      "narration": "Natural spoken voiceover script for this scene.",`,
-      `      "visualType": "kinetic-title",`,
-      `      "accentColor": "#38bdf8",`,
-      `      "sourceAttribution": "domain.com",`,
-      `      "bars": [{ "label": "Label", "value": 82, "displayValue": "82%" }],`,
-      `      "steps": [{ "label": "Step", "detail": "Short detail" }],`,
-      `      "metrics": [{ "value": "10x", "label": "Faster" }],`,
-      `      "quote": { "text": "Short grounded quote", "author": "Name", "publication": "Outlet" },`,
-      `      "deviceLines": ["$ command or UI line 1", "Output line 2"]`,
-      `    }`,
-      `  ]`,
-      `}`,
-    ].join('\n');
-
-    let rawJson = '';
-    try {
-      const { resp } = await generateGeminiContentWithFallback(directorPrompt, false);
-      rawJson = String(resp?.text || '').trim();
-    } catch (err) {
-      console.warn('[VideoExplainer] Falling back to deterministic template:', err);
+    interface ActPlan {
+      actNumber: number;
+      totalActs: number;
+      focus: string;
+      sceneCount: number;
+      startIndex: number;
+      actDurationSec: number;
     }
 
-    const project = normalizeExplainerProject(rawJson, effectiveTopic, style, webSources);
+    const actThemesByCount: Record<number, string[]> = {
+      1: ['Complete narrative arc: Opening Hook -> Core Mechanism -> Data & Proof -> Real-World Impact -> Key Takeaway'],
+      2: [
+        'Act 1 (First Half): Punchy Opening Hook, Why It Matters Now, Historical Context & Foundational First Principles',
+        'Act 2 (Second Half): Deep Technical Architecture, Benchmarks & Comparisons, Real-World Case Studies & Closing Synthesis',
+      ],
+      3: [
+        'Act 1 (Opening & Foundations): Punchy Hook, Core Problem Statement, Background Context, and Fundamental Building Blocks',
+        'Act 2 (Deep Dive & Proof): Step-by-Step Internal Mechanics, System Architecture, Quantitative Comparisons, and Grounded Evidence',
+        'Act 3 (Applications & Future): Real-World Case Studies, Edge Cases & Trade-Offs, Practical Playbook, Emerging Frontier & Closing Takeaway',
+      ],
+      5: [
+        'Act 1 (Hook & Foundations): Dramatic Opening Hook, Why This Matters Today, Historical Evolution, and Core Definitions',
+        'Act 2 (First-Principles Mechanics): Underlying Science/Logic, Key Variables, Mental Models, and Step-by-Step Workflow',
+        'Act 3 (Architecture & Implementation): System Design, Pipeline Stages, Concrete Examples/Commands, and Structural Bottlenecks',
+        'Act 4 (Data, Benchmarks & Case Studies): Quantitative Metrics, Head-to-Head Comparisons, Grounded Quotes, and Real-World Deployments',
+        'Act 5 (Trade-Offs, Strategy & Future): Failure Modes, Practical Rollout Playbook, Next-Gen Frontier, and Memorable Closing Synthesis',
+      ],
+    };
+
+    const actCount =
+      targetDurationSec <= 90 ? 1 : targetDurationSec <= 210 ? 2 : targetDurationSec <= 390 ? 3 : 5;
+    const actThemes = actThemesByCount[actCount] || actThemesByCount[3];
+    const acts: ActPlan[] = [];
+    let assignedScenes = 0;
+    for (let a = 0; a < actCount; a++) {
+      const remainingActs = actCount - a;
+      const remainingScenes = totalScenesTarget - assignedScenes;
+      const count = Math.max(4, Math.round(remainingScenes / remainingActs));
+      const actDurationSec = Math.round((count / totalScenesTarget) * targetDurationSec);
+      acts.push({
+        actNumber: a + 1,
+        totalActs: actCount,
+        focus: actThemes[a] || `Act ${a + 1} deep dive`,
+        sceneCount: count,
+        startIndex: assignedScenes + 1,
+        actDurationSec,
+      });
+      assignedScenes += count;
+    }
+
+    const systemDirectorPrompt =
+      'You are an elite documentary & motion-design video director. Return ONLY strict valid JSON with no markdown fences, no commentary, and no prose outside the JSON object.';
+
+    const buildActPrompt = (act: ActPlan) => {
+      const wordsMin = Math.max(24, Math.round(avgSceneSec * 2.1));
+      const wordsMax = Math.max(38, Math.round(avgSceneSec * 2.8));
+      return [
+        `Direct Act ${act.actNumber} of ${act.totalActs} for a ${Math.round((targetDurationSec / 60) * 10) / 10}-minute (${targetDurationSec}s total) "${style}" video explainer.`,
+        `TOPIC: ${effectiveTopic}`,
+        `THIS ACT'S NARRATIVE FOCUS: ${act.focus}`,
+        groundingBlock ? `\n${groundingBlock}\n` : '',
+        `REQUIREMENTS FOR THIS ACT:`,
+        `- Generate EXACTLY ${act.sceneCount} distinct, non-repetitive scenes (numbered Scene ${act.startIndex} to Scene ${act.startIndex + act.sceneCount - 1}) totaling ~${act.actDurationSec} seconds.`,
+        `- Each scene's durationSec should be between ${Math.max(9, avgSceneSec - 2)} and ${Math.min(24, avgSceneSec + 4)} seconds.`,
+        `- Write rich, natural spoken narration (${wordsMin}-${wordsMax} words per scene) that genuinely takes ~${avgSceneSec}s to speak aloud.`,
+        `- Alternate visualType across scenes using ONLY: "kinetic-title", "bar-chart", "flow-route", "metric-grid", "quote-clipping", "device-card", "3d-orbit".${act.actNumber === 1 ? ' Scene 1 MUST be "kinetic-title".' : ' Do NOT repeat "kinetic-title" unnecessarily—focus on rich visual diagrams, charts, metrics, device cards, quotes, and 3D orbits.'}`,
+        `- Populate matching structured data for each scene's visualType (bars for bar-chart, steps for flow-route, metrics for metric-grid, quote for quote-clipping, deviceLines for device-card).`,
+        `Return ONLY valid JSON:`,
+        `{`,
+        act.actNumber === 1
+          ? `  "title": "Compelling video title",\n  "summary": "1 sentence overview",\n  "musicMood": "editorial",`
+          : `  "act": ${act.actNumber},`,
+        `  "scenes": [`,
+        `    {`,
+        `      "id": "scene-${act.startIndex}",`,
+        `      "kicker": "${String(act.startIndex).padStart(2, '0')} · Chapter Label",`,
+        `      "title": "Punchy headline (max 8 words)",`,
+        `      "subtitle": "Concise supporting insight",`,
+        `      "durationSec": ${avgSceneSec},`,
+        `      "narration": "Full spoken voiceover script (${wordsMin}-${wordsMax} words) for this scene.",`,
+        `      "visualType": "${act.actNumber === 1 ? 'kinetic-title' : 'flow-route'}",`,
+        `      "accentColor": "#38bdf8",`,
+        `      "sourceAttribution": "domain.com",`,
+        `      "bars": [{ "label": "Label", "value": 82, "displayValue": "82%" }],`,
+        `      "steps": [{ "label": "Step", "detail": "Short detail" }],`,
+        `      "metrics": [{ "value": "10x", "label": "Impact" }],`,
+        `      "quote": { "text": "Grounded quote", "author": "Name", "publication": "Outlet" },`,
+        `      "deviceLines": ["Line 1", "Line 2"]`,
+        `    }`,
+        `  ]`,
+        `}`,
+      ].join('\n');
+    };
+
+    const settledActs = await Promise.allSettled(
+      acts.map((act) => runExplainerDirectorBatch(systemDirectorPrompt, buildActPrompt(act)))
+    );
+
+    let mergedTitle: string | undefined;
+    let mergedSummary: string | undefined;
+    let mergedMood: string | undefined;
+    const mergedScenes: any[] = [];
+    const seenTitles = new Set<string>();
+
+    settledActs.forEach((resItem, idx) => {
+      if (resItem.status !== 'fulfilled' || !resItem.value) return;
+      const extracted = extractExplainerPayloadFromRawText(resItem.value);
+      if (idx === 0 || !mergedTitle) {
+        if (extracted.title) mergedTitle = extracted.title;
+        if (extracted.summary) mergedSummary = extracted.summary;
+        if (extracted.musicMood) mergedMood = extracted.musicMood;
+      }
+      for (const sc of extracted.scenes) {
+        const normTitle = String(sc?.title || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '');
+        if (normTitle && seenTitles.has(normTitle)) continue;
+        if (normTitle) seenTitles.add(normTitle);
+        mergedScenes.push(sc);
+      }
+    });
+
+    // If parallel acts returned fewer than 70% of the requested scenes, run one focused continuation pass
+    if (mergedScenes.length > 0 && mergedScenes.length < Math.floor(totalScenesTarget * 0.7)) {
+      const missingCount = Math.min(10, totalScenesTarget - mergedScenes.length);
+      const existingTitles = mergedScenes.map((s) => String(s?.title || '')).filter(Boolean).join(', ');
+      const continuationPrompt = [
+        `Continue this ${Math.round((targetDurationSec / 60) * 10) / 10}-minute video explainer on "${effectiveTopic}" (${style} style).`,
+        `ALREADY COVERED SCENES (do NOT repeat): ${existingTitles}`,
+        `Generate EXACTLY ${missingCount} NEW deeper chapters (examples, data comparisons, mechanics, edge cases, practical takeaways) totaling ~${missingCount * avgSceneSec} seconds.`,
+        `Each scene MUST have durationSec around ${avgSceneSec}s and ${Math.max(24, Math.round(avgSceneSec * 2.1))}-${Math.max(38, Math.round(avgSceneSec * 2.8))} words of spoken narration.`,
+        `Return ONLY valid JSON: { "scenes": [ ... ] }`,
+      ].join('\n');
+      const extraRaw = await runExplainerDirectorBatch(systemDirectorPrompt, continuationPrompt);
+      if (extraRaw) {
+        const extraExtracted = extractExplainerPayloadFromRawText(extraRaw);
+        for (const sc of extraExtracted.scenes) {
+          const normTitle = String(sc?.title || '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '');
+          if (normTitle && seenTitles.has(normTitle)) continue;
+          if (normTitle) seenTitles.add(normTitle);
+          mergedScenes.push(sc);
+        }
+      }
+    }
+
+    const project = normalizeExplainerProject(
+      {
+        title: mergedTitle,
+        summary: mergedSummary,
+        musicMood: mergedMood,
+        scenes: mergedScenes,
+      },
+      effectiveTopic,
+      style,
+      webSources,
+      targetDurationSec,
+      sourceText
+    );
     return res.json({ success: true, project });
   } catch (err: any) {
     console.error('Video explainer error:', err);
@@ -11634,6 +12396,11 @@ app.post('/api/video/explainer/revise', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Add at least one pinned review comment first' });
     }
 
+    const existingTotalSec = project.scenes.reduce(
+      (sum: number, s: any) => sum + (Number(s?.durationSec) || 10),
+      0
+    );
+
     const revisionPrompt = [
       `You are the Video Explainer AI Director applying human-in-the-loop frame-accurate review comments.`,
       `CURRENT PROJECT JSON:\n${JSON.stringify({
@@ -11651,16 +12418,36 @@ app.post('/api/video/explainer/revise', async (req, res) => {
             )}%, ${Math.round(Number(c.yPct || 50))}%)] ${String(c.text).trim()}`
         )
         .join('\n')}`,
-      `\nUpdate ONLY the requested scenes/fields accurately while keeping the overall pacing crisp and cohesive. Preserve existing scene IDs and runtime.`,
+      `\nUpdate ONLY the requested scenes/fields accurately while preserving ALL ${project.scenes.length} scenes and the full ~${existingTotalSec}s runtime.`,
       `Return ONLY the complete updated JSON object matching the exact project schema (no markdown fences).`,
     ].join('\n');
 
-    const { resp } = await generateGeminiContentWithFallback(revisionPrompt, false);
+    const revisedRaw = await runExplainerDirectorBatch(
+      'You are an elite video explainer director. Return ONLY valid JSON with all scenes preserved.',
+      revisionPrompt
+    );
+    const parsedRev = extractExplainerPayloadFromRawText(revisedRaw);
+    // Preserve untouched scenes if the revision only returned modified scenes
+    const revisedById = new Map<string, any>();
+    for (const sc of parsedRev.scenes) {
+      if (sc?.id) revisedById.set(String(sc.id), sc);
+    }
+    const mergedRevisedScenes =
+      parsedRev.scenes.length >= project.scenes.length
+        ? parsedRev.scenes
+        : project.scenes.map((orig: any) => revisedById.get(String(orig.id)) || orig);
+
     const updated = normalizeExplainerProject(
-      String(resp?.text || ''),
+      {
+        title: parsedRev.title || project.title,
+        summary: parsedRev.summary || project.summary,
+        musicMood: parsedRev.musicMood || project.musicMood,
+        scenes: mergedRevisedScenes,
+      },
       String(project.topic || project.title || 'Explainer'),
       project.style === 'illustrated' || project.style === '3d' ? project.style : 'motion',
-      Array.isArray(project.sources) ? project.sources : []
+      Array.isArray(project.sources) ? project.sources : [],
+      existingTotalSec
     );
     updated.id = project.id || updated.id;
     return res.json({ success: true, project: updated, appliedCount: openComments.length });

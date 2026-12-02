@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Star, GitFork, ExternalLink, Code2, Download, Copy, Check, Terminal, Shield, Sparkles, ChevronDown } from 'lucide-react';
+import { Star, GitFork, ExternalLink, Code2, Download, Copy, Check, Terminal, Shield, ChevronDown } from 'lucide-react';
 import { GithubRepo } from '../types';
 import GitHubActivity, { extractGitHubUsername } from './ui/github-activity';
 

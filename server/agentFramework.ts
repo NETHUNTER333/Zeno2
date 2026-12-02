@@ -344,7 +344,19 @@ function isAgentGeminiModelAvailable(modelName: string): boolean {
 function recordAgentGeminiError(modelName: string, err: any): void {
   const msg = String(err?.message || err || '');
   const status = Number(err?.status || err?.code || 0);
-  if (status === 404 || /\b404\b|NOT_FOUND|no longer available/i.test(msg)) {
+  if (
+    status === 401 ||
+    status === 403 ||
+    /\b401\b|\b403\b|UNAUTHENTICATED|ACCOUNT_STATE_INVALID|API_KEY_INVALID|PERMISSION_DENIED|service account is deleted or disabled/i.test(
+      msg
+    )
+  ) {
+    const until = Date.now() + 60 * 60 * 1000;
+    for (const m of AGENT_GEMINI_MODELS) {
+      agentGeminiCooldownUntil.set(m, until);
+    }
+    agentGeminiCooldownUntil.set(modelName, until);
+  } else if (status === 404 || /\b404\b|NOT_FOUND|no longer available/i.test(msg)) {
     agentGeminiCooldownUntil.set(modelName, Date.now() + 24 * 60 * 60 * 1000);
   } else if (status === 429 || /\b429\b|RESOURCE_EXHAUSTED|quota|rate[- ]?limit/i.test(msg)) {
     const retryMatch = msg.match(/retryDelay["']?\s*:\s*["']?(\d+)s/i);

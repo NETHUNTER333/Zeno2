@@ -10,7 +10,6 @@ import {
   ChevronRight,
   ExternalLink,
   Loader2,
-  Sparkles,
 } from 'lucide-react';
 import { ChatMessage, PublicArtifact } from '../types';
 import { publishSharedThreadToFirestore } from '../lib/firebase';
@@ -300,11 +299,11 @@ export const ShareExportStudioModal: React.FC<ShareExportStudioModalProps> = ({
               {/* Model Header */}
               <div className="flex items-center gap-2 pt-0.5">
                 <span
-                  className={`size-5 rounded-full flex items-center justify-center border ${
+                  className={`size-5 rounded-full flex items-center justify-center border text-[10px] font-semibold ${
                     isDark ? 'border-white/15 bg-white/5 text-white/85' : 'border-black/15 bg-black/5 text-black/80'
                   }`}
                 >
-                  <Sparkles className="w-3 h-3" />
+                  {(responseModelName || 'K').charAt(0).toUpperCase()}
                 </span>
                 <span className="text-[13px] font-semibold opacity-90">{responseModelName}</span>
               </div>
@@ -363,11 +362,11 @@ export const ShareExportStudioModal: React.FC<ShareExportStudioModalProps> = ({
                   <div key={m.id} className="space-y-1.5 py-0.5">
                     <div className="flex items-center gap-2">
                       <span
-                        className={`size-5 rounded-full flex items-center justify-center border ${
+                        className={`size-5 rounded-full flex items-center justify-center border text-[10px] font-semibold ${
                           isDark ? 'border-white/15 bg-white/5 text-white/85' : 'border-black/15 bg-black/5 text-black/80'
                         }`}
                       >
-                        <Sparkles className="w-3 h-3" />
+                        {(m.modelUsed || 'K').charAt(0).toUpperCase()}
                       </span>
                       <span className="text-[13px] font-semibold opacity-90">
                         {m.modelUsed || 'DeepSeek V4.1 Flash'}

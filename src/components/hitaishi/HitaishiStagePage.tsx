@@ -3,13 +3,29 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown,
   Layers, MessageSquare, Mic, MicOff, Settings, ShieldAlert,
-  Square, Upload, Volume2, VolumeX, X,
+  Shirt, Square, Upload, Volume2, VolumeX, Wand2, X,
 } from 'lucide-react';
 import {
   HITAISHI_BACKGROUNDS, HITAISHI_CATALOG,
-  createStageCharacterFromCatalog, type HitaishiCatalogCharacter, type HitaishiStageCharacter,
+  createStageCharacterFromCatalog,
+  type HitaishiActionId, type HitaishiCatalogCharacter, type HitaishiStageCharacter,
 } from './hitaishiCatalog';
 import { HitaishiAvatarCanvas, type HitaishiSpeechClipRequest } from './HitaishiAvatarCanvas';
+import { HitaishiWardrobeModal, type WardrobeTabId } from './HitaishiWardrobeModal';
+import {
+  compressPortraitToDataUrl,
+  deleteCustomCharacter,
+  deleteCustomVrmaClip,
+  loadAllWardrobePrefs,
+  loadCustomCharacters,
+  loadCustomVrmaClips,
+  saveCustomCharacter,
+  saveCustomVrmaClip,
+  saveWardrobePrefsForCharacter,
+  storedCustomToCatalog,
+  type StoredCustomCharacter,
+  type StoredVrmaClip,
+} from './hitaishiCustomStore';
 import {
   buildHitaishiWorkspaceContextPayload, getSavedHitaishiHistory, getSavedHitaishiScope,
   saveHitaishiHistory, setSavedHitaishiScope, syncHitaishiTurnAcrossWorkspaces, type HitaishiWorkspaceScope,
@@ -112,11 +128,39 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
   });
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [speechClip, setSpeechClip] = useState<HitaishiSpeechClipRequest | null>(null);
-  const updateCharacter = useCallback((patch: Partial<HitaishiStageCharacter>) => setCharacter((p) => ({ ...p, ...patch })), []);
+  const updateCharacter = useCallback((patch: Partial<HitaishiStageCharacter>) => {
+    setCharacter((p) => {
+      const next = { ...p, ...patch };
+      if (
+        patch.wardrobeLook !== undefined ||
+        patch.wardrobeAura !== undefined ||
+        patch.zoom !== undefined ||
+        patch.fit !== undefined ||
+        patch.shadow !== undefined ||
+        patch.flipHorizontal !== undefined ||
+        patch.keshinConfig !== undefined
+      ) {
+        saveWardrobePrefsForCharacter(next.catalogId, {
+          look: next.wardrobeLook || 'original',
+          aura: next.wardrobeAura || 'none',
+          zoom: next.zoom,
+          fit: next.fit === 'frame' || next.fit === 'knee' || next.fit === 'whole' ? next.fit : undefined,
+          shadow: next.shadow,
+          flipHorizontal: next.flipHorizontal,
+          keshinConfig: next.keshinConfig,
+        });
+      }
+      return next;
+    });
+  }, []);
 
   const [charDropdownOpen, setCharDropdownOpen] = useState(false);
-  const [selectorCategory, setSelectorCategory] = useState<'all' | '2.5d-half' | '2.5d-full' | '3d-studio'>('all');
+  const [selectorCategory, setSelectorCategory] = useState<'all' | 'custom' | '2.5d-half' | '2.5d-full' | '3d-studio'>('all');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [wardrobeOpen, setWardrobeOpen] = useState(false);
+  const [wardrobeInitialTab, setWardrobeInitialTab] = useState<WardrobeTabId>('wardrobe');
+  const [customCharacters, setCustomCharacters] = useState<StoredCustomCharacter[]>([]);
+  const [vrmaClips, setVrmaClips] = useState<StoredVrmaClip[]>([]);
   const [drawerSection, setDrawerSection] = useState<'workspaces' | 'voice' | 'stage'>('workspaces');
 
   const [backgroundId, setBackgroundId] = useState<string>(() => (character.catalogId === 'x402' ? 'obsidian' : 'cozy-twilight'));
@@ -175,6 +219,59 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     let cancelled = false;
     (async () => {
       try {
+        const [savedChars, savedVrmas] = await Promise.all([loadCustomCharacters(), loadCustomVrmaClips()]);
+        if (cancelled) return;
+        setCustomCharacters(savedChars);
+        setVrmaClips(savedVrmas);
+
+        const savedId = typeof window !== 'undefined' ? localStorage.getItem('hitaishi_active_char_id') : null;
+        const prefsMap = loadAllWardrobePrefs();
+
+        if (savedId) {
+          const customRec = savedChars.find((c) => c.id === savedId);
+          if (customRec) {
+            const cat = storedCustomToCatalog(customRec);
+            const ch = createStageCharacterFromCatalog(cat, 0.5, 1, 0);
+            ch.isSpeaking = false;
+            ch.activeExpression = null;
+            if (customRec.modelBlob && (customRec.format === 'vrm' || customRec.format === 'livliv')) {
+              ch.customFiles = new Map<string, Blob>([[customRec.modelFileName || `${customRec.name}.${customRec.format}`, customRec.modelBlob]]);
+            }
+            const pref = prefsMap[cat.id];
+            if (pref) {
+              ch.wardrobeLook = pref.look;
+              ch.wardrobeAura = pref.aura;
+              if (pref.zoom !== undefined) ch.zoom = pref.zoom;
+              if (pref.fit) ch.fit = pref.fit;
+              if (pref.shadow !== undefined) ch.shadow = pref.shadow;
+              if (pref.flipHorizontal !== undefined) ch.flipHorizontal = pref.flipHorizontal;
+              if (pref.keshinConfig) ch.keshinConfig = pref.keshinConfig;
+            }
+            setCharacter(ch);
+          } else {
+            const pref = prefsMap[savedId];
+            if (pref) {
+              setCharacter((p) => (p.catalogId === savedId ? {
+                ...p,
+                wardrobeLook: pref.look,
+                wardrobeAura: pref.aura,
+                zoom: pref.zoom ?? p.zoom,
+                fit: pref.fit ?? p.fit,
+                shadow: pref.shadow ?? p.shadow,
+                flipHorizontal: pref.flipHorizontal ?? p.flipHorizontal,
+              } : p));
+            }
+          }
+        }
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
         const res = await fetch('/api/hitaishi/status', { headers: await getAuthHeaders() });
         if (res.ok && !cancelled) { const d = await res.json(); if (d?.rateLimit) setRateLimitInfo(d.rateLimit); }
       } catch {}
@@ -225,7 +322,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     }, 45);
   }, [audioMuted, character.catalogId, character.muted, character.voiceLanguage, character.voiceSpeed, character.voiceVolume]);
 
-  const speakLine = useCallback(async (lineText: string, expressionOverride?: string | null, actionOverride?: 'nod' | 'shake' | 'tilt' | 'hop' | 'shy' | null) => {
+  const speakLine = useCallback(async (lineText: string, expressionOverride?: string | null, actionOverride?: HitaishiActionId | null) => {
     if (lipSyncTimerRef.current) { window.clearInterval(lipSyncTimerRef.current); lipSyncTimerRef.current = null; }
     try { window.speechSynthesis?.cancel(); } catch {}
     const normalizedExpr = expressionOverride === undefined ? character.activeExpression : expressionOverride === 'neutral' ? null : expressionOverride;
@@ -236,10 +333,11 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     }));
     if (audioMuted || character.muted || character.voiceVolume <= 0.01) { speakWithFallbackSynth(lineText); return; }
     try {
+      const resolvedGender = character.voiceGender || (MALE_CHARACTER_IDS.has(character.catalogId) ? 'male' : 'female');
       const res = await fetch('/api/tts', {
         method: 'POST',
         headers: { ...(await getAuthHeaders()), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: lineText, gender: MALE_CHARACTER_IDS.has(character.catalogId) ? 'male' : 'female', language: character.voiceLanguage || 'english' }),
+        body: JSON.stringify({ text: lineText, gender: resolvedGender, language: character.voiceLanguage || 'english' }),
       });
       if (res.ok) {
         const audioBlob = await res.blob();
@@ -253,7 +351,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       }
     } catch {}
     speakWithFallbackSynth(lineText);
-  }, [audioMuted, character.activeExpression, character.catalogId, character.muted, character.voiceLanguage, character.voiceVolume, speakWithFallbackSynth]);
+  }, [audioMuted, character.activeExpression, character.catalogId, character.muted, character.voiceGender, character.voiceLanguage, character.voiceVolume, speakWithFallbackSynth]);
 
   const triggerAiResponse = useCallback(async (userPromptText?: string, audioPayload?: { base64: string; mimeType: string }) => {
     if (isGeneratingTurnRef.current || cooldownSeconds > 0) return;
@@ -284,7 +382,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
         const replyText = String(data.reply || '').trim();
         const apiExpr = data.expression === 'neutral' || data.expression === null ? null : ['smile', 'shy', 'playful', 'angry', 'sad'].includes(data.expression) ? data.expression : null;
         const expr = apiExpr ?? inferAutoEmotionFromText(replyText) ?? 'smile';
-        const act = (['nod', 'shake', 'tilt', 'hop', 'shy'].includes(data.action) ? data.action : null) as any;
+        const act = (['nod', 'shake', 'tilt', 'hop', 'shy', 'wave', 'cheer', 'think', 'groove'].includes(data.action) ? data.action : null) as HitaishiActionId | null;
         const actualUserText = String(data.userTranscript || userPromptText || '').trim();
         if (actualUserText || replyText) {
           setChatHistory((prev) => {
@@ -549,16 +647,63 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     }
   }, [interimTranscript, liveDuplexActive, startDuplexListening, stopDuplexListening, triggerAiResponse]);
 
-  const handleSelectCatalogCharacter = useCallback((cat: HitaishiCatalogCharacter) => {
+  const handleSelectCatalogCharacter = useCallback((cat: HitaishiCatalogCharacter, stored?: StoredCustomCharacter) => {
     stopCurrentSpeech();
     const nextChar = createStageCharacterFromCatalog(cat, 0.5, 1, 0);
+    nextChar.isSpeaking = false;
     nextChar.activeExpression = null;
     nextChar.currentSubtitle = cat.greetingLines[0] || `Hi, I'm ${cat.name}. Ask me anything!`;
+    if (stored?.modelBlob && (stored.format === 'vrm' || stored.format === 'livliv')) {
+      nextChar.customFiles = new Map<string, Blob>([[stored.modelFileName || `${stored.name}.${stored.format}`, stored.modelBlob]]);
+    }
+    const pref = loadAllWardrobePrefs()[cat.id];
+    if (pref) {
+      nextChar.wardrobeLook = pref.look;
+      nextChar.wardrobeAura = pref.aura;
+      if (pref.zoom !== undefined) nextChar.zoom = pref.zoom;
+      if (pref.fit) nextChar.fit = pref.fit;
+      if (pref.shadow !== undefined) nextChar.shadow = pref.shadow;
+      if (pref.flipHorizontal !== undefined) nextChar.flipHorizontal = pref.flipHorizontal;
+      if (pref.keshinConfig) nextChar.keshinConfig = pref.keshinConfig;
+    }
     setCharacter(nextChar);
     if (cat.id === 'x402' || cat.proceduralPreset === 'x402') setBackgroundId('obsidian');
     setCharDropdownOpen(false);
     try { localStorage.setItem('hitaishi_active_char_id', cat.id); window.dispatchEvent(new Event('hitaishi-char-changed')); } catch {}
   }, [stopCurrentSpeech]);
+
+  const handleCreatedCustomCharacter = useCallback((record: StoredCustomCharacter) => {
+    saveCustomCharacter(record);
+    setCustomCharacters((prev) => [record, ...prev.filter((c) => c.id !== record.id)]);
+    const cat = storedCustomToCatalog(record);
+    handleSelectCatalogCharacter(cat, record);
+  }, [handleSelectCatalogCharacter]);
+
+  const handleDeleteCustomCharacter = useCallback((id: string) => {
+    deleteCustomCharacter(id);
+    setCustomCharacters((prev) => prev.filter((c) => c.id !== id));
+    if (character.catalogId === id) {
+      const fallback = HITAISHI_CATALOG.find((c) => c.id === 'n01') || HITAISHI_CATALOG[0];
+      handleSelectCatalogCharacter(fallback);
+    }
+  }, [character.catalogId, handleSelectCatalogCharacter]);
+
+  const handleSaveVrmaClip = useCallback((clip: StoredVrmaClip) => {
+    saveCustomVrmaClip(clip);
+    setVrmaClips((prev) => [clip, ...prev.filter((v) => v.id !== clip.id)]);
+  }, []);
+
+  const handleDeleteVrmaClip = useCallback((id: string) => {
+    deleteCustomVrmaClip(id);
+    setVrmaClips((prev) => prev.filter((v) => v.id !== id));
+  }, []);
+
+  const handleTriggerGesture = useCallback((actionId: HitaishiActionId) => {
+    updateCharacter({
+      activeExpression: actionId === 'shy' ? 'shy' : actionId === 'cheer' || actionId === 'wave' ? 'smile' : character.activeExpression,
+      activeAction: { id: actionId, seq: Date.now() },
+    });
+  }, [character.activeExpression, updateCharacter]);
 
   useEffect(() => () => { stopCurrentSpeech(); stopDuplexListening(); }, [stopCurrentSpeech, stopDuplexListening]);
 
@@ -575,27 +720,64 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     return () => window.removeEventListener('keydown', onKey);
   }, [updateCharacter]);
 
-  const handleCustomAvatarFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCustomAvatarFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const lower = file.name.toLowerCase(), baseName = file.name.replace(/\.[^.]+$/, ''), customMap = new Map<string, Blob>([[file.name, file]]);
-    const format: HitaishiStageCharacter['format'] = lower.endsWith('.vrm') ? 'vrm' : lower.endsWith('.png') || lower.endsWith('.webp') ? 'png' : 'livliv';
-    const blobUrl = URL.createObjectURL(file);
-    const stageChar = createStageCharacterFromCatalog({
-      id: `custom-${Date.now()}`, name: baseName.slice(0, 18) || 'Custom Avatar', tagline: `Imported ${format.toUpperCase()}`,
-      category: format === 'vrm' ? '3d-studio' : '2.5d-half', format, fullBody: format === 'vrm',
-      avatarUrl: format === 'png' ? blobUrl : '/hitaishi-assets/characters/n01/avatar.webp', modelUrl: blobUrl, accentColor: '#6366F1',
-      voicePitch: 1.05, voiceRate: 1.0, persona: `${baseName} is a custom ${format.toUpperCase()} AI companion.`, style: 'Friendly, expressive, interactive.', greetingLines: [`Custom ${format.toUpperCase()} avatar loaded!`],
-    }, 0.5, 1, 0);
-    stageChar.activeExpression = null;
-    if (format !== 'png') stageChar.customFiles = customMap;
-    setCharacter(stageChar); setCharDropdownOpen(false); setSettingsOpen(false); e.target.value = '';
+    const lower = file.name.toLowerCase(), baseName = file.name.replace(/\.[^.]+$/, '');
+    if (lower.endsWith('.vrma')) {
+      const clip: StoredVrmaClip = { id: `vrma-${Date.now()}`, name: baseName.slice(0, 24) || 'VRMA Motion', blob: file, createdAt: Date.now() };
+      handleSaveVrmaClip(clip);
+      updateCharacter({ loopMotion: character.format === 'vrm' ? 'vrma' : 'groove', activeVrmaBlob: file, activeVrmaName: clip.name });
+      e.target.value = '';
+      return;
+    }
+    if (lower.endsWith('.png') || lower.endsWith('.webp') || lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+      try {
+        const dataUrl = await compressPortraitToDataUrl(file, 1024);
+        handleCreatedCustomCharacter({
+          id: `custom-img-${Date.now()}`, name: baseName.slice(0, 20) || 'Custom Avatar', tagline: 'Live 2.5D Portrait',
+          format: 'keshin2d', fullBody: false, avatarDataUrl: dataUrl, modelDataUrl: dataUrl,
+          accentColor: '#8B5CF6', voicePitch: 1.08, voiceRate: 1.0, voiceGender: 'female',
+          persona: `${baseName || 'This character'} is a custom live 2.5D companion on Hitaishi Stage.`,
+          style: 'Friendly, expressive, interactive.', greetingLines: [`Hey! I'm ${baseName || 'your new companion'}—live in 2.5D!`],
+          createdAt: Date.now(), source: 'image',
+        });
+      } catch {}
+      setCharDropdownOpen(false); setSettingsOpen(false); e.target.value = '';
+      return;
+    }
+    const format: HitaishiStageCharacter['format'] = lower.endsWith('.vrm') ? 'vrm' : 'livliv';
+    handleCreatedCustomCharacter({
+      id: `custom-${format}-${Date.now()}`, name: baseName.slice(0, 18) || 'Custom Avatar', tagline: format === 'vrm' ? '3D VRM · VRMA Ready' : 'Imported 2.5D Rig',
+      format, fullBody: format === 'vrm', avatarDataUrl: '/hitaishi-assets/characters/n01/avatar.webp',
+      modelBlob: file, modelFileName: file.name, accentColor: '#6366F1', voicePitch: 1.05, voiceRate: 1.0, voiceGender: 'female',
+      persona: `${baseName} is a custom ${format.toUpperCase()} AI companion.`, style: 'Friendly, expressive, interactive.',
+      greetingLines: [`Custom ${format.toUpperCase()} avatar loaded!`], createdAt: Date.now(), source: format,
+    });
+    setCharDropdownOpen(false); setSettingsOpen(false); e.target.value = '';
   };
 
   const handleSendMessage = (e?: React.FormEvent) => { e?.preventDefault(); const t = chatInput.trim(); if (!t) return; setChatInput(''); triggerAiResponse(t); };
   const handleChangeWorkspaceScope = (s: HitaishiWorkspaceScope) => { setWorkspaceScope(s); setSavedHitaishiScope(s); setWorkspaceSnapshot(buildHitaishiWorkspaceContextPayload(s)); };
-  const filteredCatalog = useMemo(() => (selectorCategory === 'all' ? HITAISHI_CATALOG : HITAISHI_CATALOG.filter((c) => c.category === selectorCategory)), [selectorCategory]);
-  const activeCatalogMeta = useMemo(() => HITAISHI_CATALOG.find((c) => c.id === character.catalogId), [character.catalogId]);
+
+  const customCatalogEntries = useMemo(() => customCharacters.map((rec) => ({ rec, cat: storedCustomToCatalog(rec) })), [customCharacters]);
+  const filteredCatalog = useMemo(() => {
+    if (selectorCategory === 'custom') return customCatalogEntries;
+    const builtIn = HITAISHI_CATALOG.map((cat) => ({ cat, rec: undefined as StoredCustomCharacter | undefined }));
+    if (selectorCategory === 'all') return [...customCatalogEntries, ...builtIn];
+    return builtIn.filter((c) => c.cat.category === selectorCategory);
+  }, [selectorCategory, customCatalogEntries]);
+  const activeCatalogMeta = useMemo(
+    () => customCatalogEntries.find((c) => c.cat.id === character.catalogId)?.cat || HITAISHI_CATALOG.find((c) => c.id === character.catalogId),
+    [character.catalogId, customCatalogEntries]
+  );
+
+  const openWardrobe = (tab: WardrobeTabId = 'wardrobe') => {
+    setCharDropdownOpen(false);
+    setSettingsOpen(false);
+    setWardrobeInitialTab(tab);
+    setWardrobeOpen(true);
+  };
 
   const stageBg = activeBackground.type === 'solid' || activeBackground.type === 'gradient' || activeBackground.type === 'greenscreen' ? activeBackground.value
     : activeBackground.id === 'cozy-twilight' ? 'radial-gradient(circle at 50% 26%, #291D3F 0%, #151122 58%, #09080F 100%)'
@@ -604,7 +786,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#07060A] text-white select-none overflow-hidden font-sans">
-      <input ref={fileInputRef} type="file" accept=".vrm,.png,.webp,.json,.livliv" onChange={handleCustomAvatarFileUpload} className="hidden" />
+      <input ref={fileInputRef} type="file" accept=".vrm,.vrma,.png,.jpg,.jpeg,.webp,.json,.livliv" onChange={handleCustomAvatarFileUpload} className="hidden" />
 
       <div className="relative w-full h-full sm:max-w-[490px] sm:aspect-[9/16] sm:max-h-[96dvh] sm:rounded-[36px] sm:border sm:border-white/12 sm:shadow-[0_30px_100px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col" style={{ background: stageBg }}>
         {(activeBackground.id === 'cozy-twilight' || activeBackground.id === 'cozy-night-room') && (
@@ -615,21 +797,30 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
           </div>
         )}
 
-        <header className="relative z-30 h-16 px-5 pt-3 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5">
+        <header className="relative z-30 h-16 px-4 sm:px-5 pt-3 flex items-center justify-between shrink-0 gap-2">
+          <div className="flex items-center gap-2">
             <button type="button" onClick={onBack} className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/18 backdrop-blur-2xl border border-white/15 text-white flex items-center justify-center transition-all shadow-sm cursor-pointer" title="Back">
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <button type="button" onClick={() => { setCharDropdownOpen(false); setSettingsOpen(true); }} className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/18 backdrop-blur-2xl border border-white/15 text-white flex items-center justify-center transition-all shadow-sm cursor-pointer" title="Companion & Workspace Settings">
+            <button type="button" onClick={() => { setCharDropdownOpen(false); setWardrobeOpen(false); setSettingsOpen(true); }} className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/18 backdrop-blur-2xl border border-white/15 text-white flex items-center justify-center transition-all shadow-sm cursor-pointer" title="Companion & Workspace Settings">
               <Settings className="w-4 h-4" />
             </button>
           </div>
 
-          <span className={`text-[18px] font-bold tracking-wider font-['Outfit'] ${isLightBackground ? 'text-zinc-900' : 'text-transparent bg-clip-text bg-gradient-to-r from-white via-white/95 to-white/70'}`}>
+          <span className={`text-[17px] font-bold tracking-wider font-['Outfit'] ${isLightBackground ? 'text-zinc-900' : 'text-white/95'}`}>
             hitaishi
           </span>
 
-          <div className="flex items-center gap-2.5 relative">
+          <div className="flex items-center gap-2 relative">
+            <button
+              type="button"
+              onClick={() => openWardrobe('wardrobe')}
+              className={`w-10 h-10 rounded-full backdrop-blur-2xl border flex items-center justify-center transition-all shadow-sm cursor-pointer ${wardrobeOpen ? 'bg-white text-zinc-950 border-white' : 'bg-white/10 hover:bg-white/18 border-white/15 text-white/90'}`}
+              title="Wardrobe, Motions & Character Studio"
+              aria-label="Open Wardrobe Studio"
+            >
+              <Shirt className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => { const next = !audioMuted; setAudioMuted(next); if (next) stopCurrentSpeech(); }}
@@ -646,27 +837,32 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
               {charDropdownOpen && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setCharDropdownOpen(false)} />
-                  <motion.div initial={{ opacity: 0, y: -10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.95 }} transition={{ type: 'spring', stiffness: 340, damping: 26 }} className="absolute right-0 top-12 z-50 w-76 sm:w-84 max-h-[70dvh] rounded-3xl bg-zinc-950/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden text-white">
-                    <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
-                      <span className="text-xs font-semibold tracking-wide text-white/80">Select Companion</span>
-                      <button type="button" onClick={() => fileInputRef.current?.click()} className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-300 hover:text-sky-200 cursor-pointer">
-                        <Upload className="w-3 h-3" /><span>Import</span>
-                      </button>
+                  <motion.div initial={{ opacity: 0, y: -10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.95 }} transition={{ type: 'spring', stiffness: 340, damping: 26 }} className="absolute right-0 top-12 z-50 w-76 sm:w-84 max-h-[72dvh] rounded-3xl bg-zinc-950/95 backdrop-blur-3xl border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden text-white">
+                    <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold tracking-wide text-white/85">Select Companion</span>
+                      <div className="flex items-center gap-1.5">
+                        <button type="button" onClick={() => openWardrobe('create')} className="px-2.5 py-1 rounded-full bg-white text-zinc-950 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-zinc-200 transition-colors">
+                          <Wand2 className="w-3 h-3" /><span>Create</span>
+                        </button>
+                        <button type="button" onClick={() => openWardrobe('upload')} className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/18 border border-white/15 text-[11px] font-medium text-white inline-flex items-center gap-1 cursor-pointer transition-colors">
+                          <Upload className="w-3 h-3" /><span>Upload</span>
+                        </button>
+                      </div>
                     </div>
                     <div className="p-2.5 pb-1">
-                      <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-white/6 border border-white/10">
-                        {([{ id: 'all', label: 'All' }, { id: '3d-studio', label: 'x402 / 3D' }, { id: '2.5d-half', label: 'Upper' }, { id: '2.5d-full', label: 'Full' }] as const).map((tab) => (
-                          <button key={tab.id} type="button" onClick={() => setSelectorCategory(tab.id)} className={`py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer ${selectorCategory === tab.id ? 'bg-white text-zinc-950 font-semibold shadow-xs' : 'text-white/70 hover:text-white'}`}>
+                      <div className="grid grid-cols-5 gap-1 p-1 rounded-full bg-white/6 border border-white/10">
+                        {([{ id: 'all', label: 'All' }, { id: 'custom', label: 'Mine' }, { id: '3d-studio', label: '3D' }, { id: '2.5d-half', label: 'Upper' }, { id: '2.5d-full', label: 'Full' }] as const).map((tab) => (
+                          <button key={tab.id} type="button" onClick={() => setSelectorCategory(tab.id)} className={`py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer ${selectorCategory === tab.id ? 'bg-white text-zinc-950 font-semibold shadow-xs' : 'text-white/70 hover:text-white'}`}>
                             {tab.label}
                           </button>
                         ))}
                       </div>
                     </div>
                     <div className="p-3 overflow-y-auto grid grid-cols-3 gap-2.5">
-                      {filteredCatalog.map((item) => {
+                      {filteredCatalog.map(({ cat: item, rec }) => {
                         const selected = character.catalogId === item.id;
                         return (
-                          <button key={item.id} type="button" onClick={() => handleSelectCatalogCharacter(item)} className={`group flex flex-col items-center p-2 rounded-2xl border transition-all cursor-pointer ${selected ? 'bg-white/15 border-white/50 shadow-md ring-1 ring-white/40' : 'bg-white/5 border-white/8 hover:bg-white/10'}`}>
+                          <button key={item.id} type="button" onClick={() => handleSelectCatalogCharacter(item, rec)} className={`group flex flex-col items-center p-2 rounded-2xl border transition-all cursor-pointer ${selected ? 'bg-white/15 border-white/50 shadow-md ring-1 ring-white/40' : 'bg-white/5 border-white/8 hover:bg-white/10'}`}>
                             <div className="relative w-14 h-14 rounded-full overflow-hidden mb-1.5 border border-white/15 shadow-inner bg-black">
                               <img src={item.avatarUrl} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                               {selected && <span className="absolute inset-0 bg-black/35 flex items-center justify-center"><Check className="w-4 h-4 text-white" /></span>}
@@ -709,7 +905,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
                       {[0, 1, 2, 3].map((bar) => (
                         <motion.span
                           key={bar}
-                          className="w-[3px] rounded-full bg-gradient-to-t from-sky-400 via-violet-400 to-fuchsia-300"
+                          className="w-[3px] rounded-full bg-white/90"
                           animate={{ height: ['5px', '14px', '6px', '12px', '5px'], opacity: [0.55, 1, 0.7, 1, 0.55] }}
                           transition={{ duration: 1.05, repeat: Infinity, ease: 'easeInOut', delay: bar * 0.14 }}
                         />
@@ -970,8 +1166,8 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
                           {chatHistory.length > 0 && <button type="button" onClick={() => { setChatHistory([]); saveHitaishiHistory([]); }} className="text-[11px] text-rose-400 hover:underline cursor-pointer">Clear Memory</button>}
                         </div>
                         <textarea rows={3} value={character.persona} onChange={(e) => updateCharacter({ persona: e.target.value })} className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] p-3 text-xs text-zinc-200 focus:outline-none focus:border-white/35 leading-relaxed resize-none" />
-                        <button type="button" onClick={() => fileInputRef.current?.click()} className="w-full min-h-[40px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-white flex items-center justify-center gap-2 cursor-pointer transition-colors">
-                          <Upload className="w-3.5 h-3.5 text-zinc-300" /><span>Import Custom .VRM / .LIVLIV</span>
+                        <button type="button" onClick={() => openWardrobe('upload')} className="w-full min-h-[40px] rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-white flex items-center justify-center gap-2 cursor-pointer transition-colors">
+                          <Upload className="w-3.5 h-3.5 text-zinc-300" /><span>Upload Image / .VRM / .VRMA</span>
                         </button>
                       </div>
                     </div>
@@ -981,6 +1177,24 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
             </>
           )}
         </AnimatePresence>
+
+        <HitaishiWardrobeModal
+          open={wardrobeOpen}
+          initialTab={wardrobeInitialTab}
+          onClose={() => setWardrobeOpen(false)}
+          character={character}
+          backgroundId={backgroundId}
+          onChangeBackground={setBackgroundId}
+          customCharacters={customCharacters}
+          vrmaClips={vrmaClips}
+          onSelectCharacter={handleSelectCatalogCharacter}
+          onDeleteCustomCharacter={handleDeleteCustomCharacter}
+          onCreatedCustomCharacter={handleCreatedCustomCharacter}
+          onUpdateCharacter={updateCharacter}
+          onSaveVrmaClip={handleSaveVrmaClip}
+          onDeleteVrmaClip={handleDeleteVrmaClip}
+          onTriggerGesture={handleTriggerGesture}
+        />
       </div>
     </div>
   );

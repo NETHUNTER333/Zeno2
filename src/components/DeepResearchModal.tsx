@@ -15,7 +15,7 @@ import {
   X,
   Download,
   Edit3,
-  Sparkles,
+  MessageSquare,
   Bookmark,
   FolderOpen,
   Link2,
@@ -1919,7 +1919,7 @@ STRICT RULES:
                     : 'bg-neutral-900 text-white hover:bg-neutral-800 border-neutral-900'
                 }`}
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <MessageSquare className="w-3.5 h-3.5" />
                 <span>Chat</span>
               </button>
             )}
@@ -1946,7 +1946,7 @@ STRICT RULES:
                 <div className="flex items-center justify-between mb-2.5 px-1">
                   <div className="flex items-center gap-2">
                     <Clock className="w-3.5 h-3.5 opacity-70" />
-                    <span className="text-[11px] font-semibold tracking-wider uppercase opacity-70">
+                    <span className="text-xs font-medium opacity-70">
                       Recent Research
                     </span>
                   </div>
@@ -2348,10 +2348,10 @@ STRICT RULES:
                           return (
                             <div
                               key={`quote-${turn.id}-${bIdx}`}
-                              className={`my-3 pl-3.5 border-l-2 text-[13px] sm:text-[13.5px] leading-relaxed transition-colors ${
+                              className={`my-3 pl-3.5 border-l text-[13px] sm:text-[13.5px] leading-relaxed transition-colors ${
                                 isDark
-                                  ? 'border-white/30 text-neutral-300'
-                                  : 'border-neutral-400 text-neutral-700'
+                                  ? 'border-white/20 text-neutral-300'
+                                  : 'border-neutral-300 text-neutral-700'
                               }`}
                             >
                               <div className="space-y-1">
@@ -2775,9 +2775,9 @@ STRICT RULES:
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                        <span className="inline-flex items-center gap-1.5 font-bold text-[#FC4C01]">
-                          <Sparkles className="w-3.5 h-3.5" />
-                          Sage (Vault Organizer)
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#FC4C01]">
+                          <Bookmark className="w-3.5 h-3.5" />
+                          Sage · Vault Organizer
                         </span>
                         <span className="inline-flex items-center gap-1 font-medium text-[#FC4C01]">
                           <FolderOpen className="w-3.5 h-3.5" />

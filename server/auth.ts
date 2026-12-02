@@ -69,6 +69,7 @@ export const OPTIONAL_AUTH_API_ROUTES = [
   '/chat',
   '/hitaishi/companion',
   '/hitaishi/status',
+  '/hitaishi/create-character',
   '/summarize',
   '/tts',
   '/smallest/stt',

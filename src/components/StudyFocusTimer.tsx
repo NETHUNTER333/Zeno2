@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Pause, Play, RotateCcw, Timer, Volume2, VolumeX } from 'lucide-react';
 
 interface StudyFocusTimerProps {
@@ -83,18 +84,45 @@ export const StudyFocusTimer: React.FC<StudyFocusTimerProps> = ({ isDark }) => {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [stats, setStats] = useState<DailyFocusStats>(() => loadDailyStats());
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null);
 
   const activePreset = FOCUS_PRESETS.find((p) => p.id === presetId) || FOCUS_PRESETS[0];
 
   useEffect(() => {
     if (!open) return;
+    const updatePosition = () => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const popoverW = 288;
+      const clampedLeft = Math.max(
+        10,
+        Math.min(window.innerWidth - popoverW - 10, rect.right - popoverW)
+      );
+      setPopoverPos({
+        top: Math.min(window.innerHeight - 280, rect.bottom + 8),
+        left: clampedLeft,
+      });
+    };
+    updatePosition();
     const handleOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        (!popoverRef.current || !popoverRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -171,14 +199,19 @@ export const StudyFocusTimer: React.FC<StudyFocusTimerProps> = ({ isDark }) => {
         </span>
       </button>
 
-      {open && (
-        <div
-          className={`absolute right-0 top-full mt-2 w-72 rounded-2xl border p-4 z-50 shadow-2xl space-y-4 ${
-            isDark
-              ? 'bg-[#141418] border-white/[0.12] text-neutral-100'
-              : 'bg-white border-black/[0.12] text-neutral-900'
-          }`}
-        >
+      {open &&
+        popoverPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={{ top: popoverPos.top, left: popoverPos.left }}
+            className={`fixed w-72 rounded-2xl border p-4 z-[90] shadow-2xl space-y-4 ${
+              isDark
+                ? 'bg-[#141418] border-white/[0.12] text-neutral-100'
+                : 'bg-white border-black/[0.12] text-neutral-900'
+            }`}
+          >
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="text-sm font-semibold tracking-tight">Focus Session</div>
@@ -264,8 +297,9 @@ export const StudyFocusTimer: React.FC<StudyFocusTimerProps> = ({ isDark }) => {
               <RotateCcw className="w-4 h-4" />
             </button>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

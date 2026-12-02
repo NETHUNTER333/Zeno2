@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Layers, Plus, X, MessageSquare, CheckCircle2, Clock, ArrowUpRight, Sparkles } from 'lucide-react';
+import { Layers, Plus, X, MessageSquare, CheckCircle2, Clock, ArrowUpRight } from 'lucide-react';
 import {
   openHitaishiWithWorkspaceScope,
   saveSideChatTasksToHitaishiBridge,
@@ -87,7 +87,7 @@ export const SideChatWorkspace: React.FC<SideChatWorkspaceProps> = ({
           }`}
         >
           <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-[#FC4C01] to-amber-500 flex items-center justify-center text-white shadow-md">
+            <div className="w-7 h-7 rounded-xl bg-[#FC4C01] flex items-center justify-center text-white">
               <Layers className="w-4 h-4" />
             </div>
             <div>
@@ -232,8 +232,8 @@ export const SideChatWorkspace: React.FC<SideChatWorkspaceProps> = ({
               >
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
-                    <Sparkles className="w-3.5 h-3.5 text-[#FC4C01]" />
-                    <span>AI Synthesis</span>
+                    <MessageSquare className="w-3.5 h-3.5 text-[#FC4C01]" />
+                    <span>Synthesis</span>
                   </div>
                   <button
                     type="button"
