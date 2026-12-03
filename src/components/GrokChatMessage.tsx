@@ -57,6 +57,7 @@ import { PersonaWikiCard } from './PersonaWikiCard';
 import type { PdfStudioTab } from './InbuiltPdfViewer';
 import { FinanceTerminalCard } from './FinanceTerminalCard';
 import { CodeBlockSkeleton, ModalSkeleton } from './Skeleton';
+import { AgentOrchestratorTrace } from './AgentOrchestratorTrace';
 
 const PrismCodeBlock = lazy(() =>
   import('./PrismCodeBlock').then((m) => ({ default: m.PrismCodeBlock }))
@@ -1868,9 +1869,18 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
             );
           })()}
 
+          {/* Live Vercel AI SDK Multi-Agent Orchestration & Tool Calling Trace */}
+          {message.orchestrationTrace && (
+            <AgentOrchestratorTrace
+              trace={message.orchestrationTrace}
+              isDark={isDark}
+            />
+          )}
+
           {/* Compact ThinkingOrb Loading Pill on Left Side - only for general casual replies (no web search) */}
           {message.isStreaming &&
             !cleanedContent &&
+            !message.orchestrationTrace &&
             !detectImageGenerationIntent(message.searchQueries?.[0] || '') &&
             message.loadingMode !== 'search' &&
             (!orderedMessageSources || orderedMessageSources.length === 0) && (

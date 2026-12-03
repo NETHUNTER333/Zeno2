@@ -572,28 +572,34 @@ export async function publishSharedThreadToFirestore(thread: {
       })
     );
 
+  const signedInUser = auth.currentUser;
   const snapshotPayload: SharedThreadSnapshotDoc = {
     id: shareId,
-    ownerId: auth.currentUser?.uid || 'guest_owner',
+    ownerId: signedInUser?.uid || 'guest_local',
     title: String(thread.title || 'Shared Kinich Thread').slice(0, 200),
     createdAt: Number(thread.createdAt) || Date.now(),
     messages: sanitizedMessages,
   };
 
-  // Always cache locally so instant preview works even offline
+  // Always cache locally so instant preview works even offline or for unauthenticated guests
   try {
     localStorage.setItem(`kinich_shared_${shareId}`, JSON.stringify(snapshotPayload));
   } catch {}
 
-  // 1. Save to Firestore (works for both guests and authenticated users)
+  if (!signedInUser) {
+    return shareId;
+  }
+
+  // 1. Save to Firestore (requires authenticated owner matching ownerId)
   try {
     await setDoc(doc(db, 'shared_threads', shareId), snapshotPayload);
   } catch {
-    // 2. Fallback to server endpoint
+    // 2. Authenticated fallback to server endpoint
     try {
+      const authHeaders = await getAuthHeaders();
       await fetch('/api/share/snapshot', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(snapshotPayload),
       });
     } catch {}
@@ -1043,49 +1049,11 @@ export async function syncUserDailyQuotaToFirestore(input: {
   tokensUsed: number;
   quotaDate?: string;
 }): Promise<FirestoreDailyQuotaDoc | null> {
+  // Quota documents under /users/{uid}/quotas/{date} are strictly server-managed (read-only for clients)
+  // to prevent client-side plan escalation or quota tampering. Read the authoritative snapshot instead.
   const user = auth.currentUser;
   if (!user) return null;
-  const safeDate = String(input.quotaDate || getCurrentUtcDateString())
-    .replace(/[^a-zA-Z0-9_-]/g, '_')
-    .slice(0, 32);
-  const path = `users/${user.uid}/quotas/${safeDate}`;
-  const docRef = doc(db, 'users', user.uid, 'quotas', safeDate);
-
-  try {
-    let existing: Partial<FirestoreDailyQuotaDoc> | null = null;
-    try {
-      const snap = await getDoc(docRef);
-      if (snap.exists()) {
-        existing = snap.data() as Partial<FirestoreDailyQuotaDoc>;
-      }
-    } catch {
-      // Proceed with incoming values if offline or not found
-    }
-
-    const validPlan: 'free' | 'spark' | 'fire' =
-      input.plan === 'fire' || input.plan === 'spark' ? input.plan : 'free';
-
-    const payload: FirestoreDailyQuotaDoc = {
-      quotaDate: safeDate,
-      userId: user.uid,
-      plan: validPlan,
-      messagesUsed: Math.max(Number(existing?.messagesUsed || 0), Math.max(0, Math.floor(Number(input.messagesUsed || 0)))),
-      filesUploaded: Math.max(Number(existing?.filesUploaded || 0), Math.max(0, Math.floor(Number(input.filesUploaded || 0)))),
-      searchesUsed: Math.max(Number(existing?.searchesUsed || 0), Math.max(0, Math.floor(Number(input.searchesUsed || 0)))),
-      deepResearchUsed: Math.max(Number(existing?.deepResearchUsed || 0), Math.max(0, Math.floor(Number(input.deepResearchUsed || 0)))),
-      pdfStudyUsed: Math.max(Number(existing?.pdfStudyUsed || 0), Math.max(0, Math.floor(Number(input.pdfStudyUsed || 0)))),
-      tokensUsed: Math.max(Number(existing?.tokensUsed || 0), Math.max(0, Math.floor(Number(input.tokensUsed || 0)))),
-      updatedAt: Date.now(),
-    };
-
-    await setDoc(docRef, payload);
-    return payload;
-  } catch (error) {
-    if (!isFirestoreOfflineError(error)) {
-      handleFirestoreError(error, OperationType.WRITE, path);
-    }
-    return null;
-  }
+  return loadUserDailyQuotaFromFirestore(input.quotaDate || getCurrentUtcDateString());
 }
 
 export interface FirestoreExamPlanDay {
@@ -1326,6 +1294,7 @@ export interface FirestoreQuizBattleDoc {
 }
 
 export async function saveQuizBattleToFirestore(battle: FirestoreQuizBattleDoc): Promise<void> {
+  if (!auth.currentUser) return;
   const safeId = String(battle.id || `qb_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   const path = `quiz_battles/${safeId}`;
   try {
@@ -1371,6 +1340,7 @@ export async function appendQuizBattleEntryToFirestore(
   battleId: string,
   entry: FirestoreQuizBattleEntry
 ): Promise<FirestoreQuizBattleDoc | null> {
+  if (!auth.currentUser) return null;
   const safeId = String(battleId || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   if (!safeId) return null;
   const path = `quiz_battles/${safeId}`;
@@ -1383,7 +1353,7 @@ export async function appendQuizBattleEntryToFirestore(
     const updated: FirestoreQuizBattleDoc = {
       ...existing,
       entries: nextEntries,
-      updatedAt: Date.now(),
+      updatedAt: Math.max(Date.now(), Number(existing.updatedAt || 0)),
     };
     await setDoc(doc(db, 'quiz_battles', safeId), updated);
     return updated;

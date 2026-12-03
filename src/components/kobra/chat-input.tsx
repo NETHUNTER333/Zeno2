@@ -24,7 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ModelOption, GROK_MODELS, getDefaultVisionModel } from '../GrokModelPicker';
-import { SearchMode, ChatAttachment, ChatMessage } from '../../types';
+import { SearchMode, ChatAttachment, ChatMessage, AgentOrchestrationMode } from '../../types';
 import { ChatHistory, ChatHistoryItem, ChatHistoryMessageItem } from './chat-history';
 import { extractTextFromPdfFile } from '../../lib/pdfStudyEngine';
 import { UserAccountStore } from '../../lib/userAccountStore';
@@ -61,6 +61,8 @@ interface ChatInputProps {
   onOpenDeepResearch?: (initialTopic?: string) => void;
   onOpenUrlReader?: (initialUrl?: string) => void;
   onOpenArxivReader?: (payload?: PdfStudioLaunchPayload) => void;
+  agentMode?: AgentOrchestrationMode | null;
+  onSelectAgentMode?: (mode: AgentOrchestrationMode | null) => void;
 }
 
 // Format file sizes into human-readable strings
@@ -292,6 +294,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   onOpenDeepResearch,
   onOpenUrlReader,
   onOpenArxivReader,
+  agentMode = null,
+  onSelectAgentMode,
 }) => {
   const [value, setValue] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -812,6 +816,57 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       )}
 
 
+      {/* Active Multi-Agent Orchestration Squad Bar */}
+      {agentMode && onSelectAgentMode && (
+        <div
+          className={`mb-2 px-3 py-1.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+            isDark
+              ? 'bg-[#141418] border-white/[0.14] text-neutral-200'
+              : 'bg-white border-black/[0.12] text-neutral-800 shadow-xs'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold tracking-tight mr-1">Agent Squad:</span>
+            {(
+              [
+                { id: 'auto', label: 'Auto' },
+                { id: 'research', label: 'Research' },
+                { id: 'study', label: 'Study' },
+                { id: 'council', label: 'Council' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onSelectAgentMode(opt.id)}
+                className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${
+                  agentMode === opt.id
+                    ? isDark
+                      ? 'bg-white text-black'
+                      : 'bg-black text-white'
+                    : isDark
+                    ? 'bg-white/[0.06] text-neutral-300 hover:bg-white/[0.12]'
+                    : 'bg-black/[0.05] text-neutral-700 hover:bg-black/[0.1]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => onSelectAgentMode(null)}
+            className={`p-0.5 rounded-md transition-colors cursor-pointer ${
+              isDark ? 'text-neutral-400 hover:text-white hover:bg-white/10' : 'text-neutral-500 hover:text-black hover:bg-black/5'
+            }`}
+            title="Exit Agent Squad mode"
+            aria-label="Exit Agent Squad mode"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Main Solid Padded Monochrome Pill Chat Input Shell */}
       <form
         onSubmit={(e) => {
@@ -834,7 +889,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 ? 'text-[#a1a1aa] hover:text-white hover:bg-white/10 active:scale-95'
                 : 'text-[#71717a] hover:text-[#09090b] hover:bg-black/5 active:scale-95'
             } ${isPlusMenuOpen ? (isDark ? 'text-white bg-white/10' : 'text-[#09090b] bg-black/5') : ''}`}
-            title="Attach files, images, code, or toggle Research mode"
+            title="Attach files, images, code, or launch Agent Squad"
             aria-label="Add files or options"
           >
             <Plus
@@ -842,12 +897,18 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 isPlusMenuOpen ? 'rotate-45' : ''
               }`}
             />
-            {isResearchMode && (
+            {(isResearchMode || agentMode) && (
               <span
                 className={`absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ${
-                  isDark ? 'bg-[#FC4C01] ring-[#141418]' : 'bg-[#FC4C01] ring-white'
+                  agentMode
+                    ? isDark
+                      ? 'bg-emerald-400 ring-[#141418]'
+                      : 'bg-emerald-500 ring-white'
+                    : isDark
+                    ? 'bg-[#FC4C01] ring-[#141418]'
+                    : 'bg-[#FC4C01] ring-white'
                 }`}
-                title="Research mode is active"
+                title={agentMode ? `Agent Squad (${agentMode}) active` : 'Research mode is active'}
               />
             )}
           </button>
@@ -952,6 +1013,24 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                     {searchMode === 'news' ? 'News' : 'Always On'}
                   </span>
                 </button>
+
+                {onSelectAgentMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlusMenuOpen(false);
+                      onSelectAgentMode(agentMode ? null : 'auto');
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-full text-left text-[11px] font-normal transition-colors cursor-pointer ${
+                      isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-[#f4f4f5]'
+                    }`}
+                  >
+                    <span className="truncate">Agent Squad</span>
+                    <span className="text-[10px] text-neutral-400 font-mono">
+                      {agentMode ? agentMode : 'Off'}
+                    </span>
+                  </button>
+                )}
 
                 {onOpenDeepResearch && (
                   <button

@@ -1,0 +1,755 @@
+import { tool } from 'ai';
+import { z } from 'zod';
+import {
+  extractUrlSafely,
+  searchScholarlyLiterature,
+  searchWebReliable,
+  type SearchResultItem,
+} from './searchProviders';
+import { getLiveWeatherReport } from './weatherService';
+import { reverseGeocodeCoordinates, searchCitiesGeocoding } from './locationService';
+import {
+  buildIstExamAutoPlan,
+  indexThreadKeyPoints,
+  saveUserVaultThread,
+  searchVaultMemoryIndex,
+  type VaultItemInput,
+} from './agentFramework';
+
+// ============================================================================
+// DETERMINISTIC SAFE MATH EXPRESSION EVALUATOR (NO eval / NO Function)
+// ============================================================================
+
+interface MathToken {
+  type: 'number' | 'ident' | 'op' | 'lparen' | 'rparen' | 'comma';
+  value: string;
+}
+
+const MATH_CONSTANTS: Record<string, number> = {
+  pi: Math.PI,
+  e: Math.E,
+  tau: Math.PI * 2,
+  phi: (1 + Math.sqrt(5)) / 2,
+  c: 299792458,
+  g: 9.80665,
+  h: 6.62607015e-34,
+  kb: 1.380649e-23,
+  na: 6.02214076e23,
+};
+
+const MATH_FUNCTIONS: Record<string, (...args: number[]) => number> = {
+  sin: (x) => Math.sin(x),
+  cos: (x) => Math.cos(x),
+  tan: (x) => Math.tan(x),
+  asin: (x) => Math.asin(x),
+  acos: (x) => Math.acos(x),
+  atan: (x) => Math.atan(x),
+  sinh: (x) => Math.sinh(x),
+  cosh: (x) => Math.cosh(x),
+  tanh: (x) => Math.tanh(x),
+  sqrt: (x) => Math.sqrt(x),
+  cbrt: (x) => Math.cbrt(x),
+  abs: (x) => Math.abs(x),
+  ln: (x) => Math.log(x),
+  log: (x, base) => (base !== undefined ? Math.log(x) / Math.log(base) : Math.log10(x)),
+  log2: (x) => Math.log2(x),
+  log10: (x) => Math.log10(x),
+  exp: (x) => Math.exp(x),
+  ceil: (x) => Math.ceil(x),
+  floor: (x) => Math.floor(x),
+  round: (x, digits = 0) => {
+    const f = Math.pow(10, Math.min(12, Math.max(0, Math.trunc(digits))));
+    return Math.round(x * f) / f;
+  },
+  pow: (a, b) => Math.pow(a, b),
+  min: (...args) => Math.min(...args),
+  max: (...args) => Math.max(...args),
+  deg: (rad) => (rad * 180) / Math.PI,
+  rad: (deg) => (deg * Math.PI) / 180,
+};
+
+function tokenizeMath(expr: string): MathToken[] {
+  const tokens: MathToken[] = [];
+  let i = 0;
+  const s = expr.replace(/\*\*/g, '^').trim();
+  while (i < s.length) {
+    const ch = s[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (/[0-9.]/.test(ch)) {
+      let start = i;
+      while (i < s.length && /[0-9.]/.test(s[i])) i++;
+      if (i < s.length && (s[i] === 'e' || s[i] === 'E')) {
+        let j = i + 1;
+        if (s[j] === '+' || s[j] === '-') j++;
+        if (j < s.length && /[0-9]/.test(s[j])) {
+          i = j;
+          while (i < s.length && /[0-9]/.test(s[i])) i++;
+        }
+      }
+      tokens.push({ type: 'number', value: s.slice(start, i) });
+      continue;
+    }
+    if (/[a-zA-Z_]/.test(ch)) {
+      let start = i;
+      while (i < s.length && /[a-zA-Z0-9_]/.test(s[i])) i++;
+      tokens.push({ type: 'ident', value: s.slice(start, i).toLowerCase() });
+      continue;
+    }
+    if ('+-*/^%'.includes(ch)) {
+      tokens.push({ type: 'op', value: ch });
+      i++;
+      continue;
+    }
+    if (ch === '(') {
+      tokens.push({ type: 'lparen', value: ch });
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      tokens.push({ type: 'rparen', value: ch });
+      i++;
+      continue;
+    }
+    if (ch === ',') {
+      tokens.push({ type: 'comma', value: ch });
+      i++;
+      continue;
+    }
+    throw new Error(`Unsupported character "${ch}" in expression`);
+  }
+  return tokens;
+}
+
+export function evaluateSafeMathExpression(expression: string): {
+  expression: string;
+  value: number;
+  formatted: string;
+} {
+  const cleaned = String(expression || '').trim();
+  if (!cleaned || cleaned.length > 240) {
+    throw new Error('Expression must be between 1 and 240 characters');
+  }
+  const tokens = tokenizeMath(cleaned);
+  let pos = 0;
+
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  function parseAddSub(): number {
+    let left = parseMulDiv();
+    while (peek()?.type === 'op' && (peek()!.value === '+' || peek()!.value === '-')) {
+      const op = consume().value;
+      const right = parseMulDiv();
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  }
+
+  function parseMulDiv(): number {
+    let left = parsePower();
+    while (
+      peek()?.type === 'op' &&
+      (peek()!.value === '*' || peek()!.value === '/' || peek()!.value === '%')
+    ) {
+      const op = consume().value;
+      const right = parsePower();
+      if ((op === '/' || op === '%') && right === 0) {
+        throw new Error('Division by zero');
+      }
+      left = op === '*' ? left * right : op === '/' ? left / right : left % right;
+    }
+    return left;
+  }
+
+  function parsePower(): number {
+    const base = parseUnary();
+    if (peek()?.type === 'op' && peek()!.value === '^') {
+      consume();
+      const exponent = parsePower();
+      return Math.pow(base, exponent);
+    }
+    return base;
+  }
+
+  function parseUnary(): number {
+    if (peek()?.type === 'op' && (peek()!.value === '+' || peek()!.value === '-')) {
+      const op = consume().value;
+      const val = parseUnary();
+      return op === '-' ? -val : val;
+    }
+    return parsePrimary();
+  }
+
+  function parsePrimary(): number {
+    const tok = peek();
+    if (!tok) throw new Error('Unexpected end of expression');
+    if (tok.type === 'number') {
+      consume();
+      const num = Number(tok.value);
+      if (!Number.isFinite(num)) throw new Error(`Invalid number "${tok.value}"`);
+      return num;
+    }
+    if (tok.type === 'ident') {
+      consume();
+      if (peek()?.type === 'lparen') {
+        const fn = MATH_FUNCTIONS[tok.value];
+        if (!fn) throw new Error(`Unknown math function "${tok.value}"`);
+        consume(); // (
+        const args: number[] = [];
+        if (peek()?.type !== 'rparen') {
+          args.push(parseAddSub());
+          while (peek()?.type === 'comma') {
+            consume();
+            args.push(parseAddSub());
+          }
+        }
+        if (peek()?.type !== 'rparen') throw new Error(`Missing closing ")" for ${tok.value}`);
+        consume(); // )
+        return fn(...args);
+      }
+      if (tok.value in MATH_CONSTANTS) {
+        return MATH_CONSTANTS[tok.value];
+      }
+      throw new Error(`Unknown constant or identifier "${tok.value}"`);
+    }
+    if (tok.type === 'lparen') {
+      consume();
+      const inner = parseAddSub();
+      if (peek()?.type !== 'rparen') throw new Error('Unmatched "(" in expression');
+      consume();
+      return inner;
+    }
+    throw new Error(`Unexpected token "${tok.value}"`);
+  }
+
+  const value = parseAddSub();
+  if (pos < tokens.length) {
+    throw new Error(`Unexpected trailing token "${tokens[pos].value}"`);
+  }
+  if (!Number.isFinite(value)) {
+    throw new Error('Expression evaluated to a non-finite value');
+  }
+  const formatted =
+    Math.abs(value) >= 1e9 || (Math.abs(value) > 0 && Math.abs(value) < 1e-6)
+      ? value.toExponential(6)
+      : Number(value.toPrecision(12)).toString();
+  return { expression: cleaned, value, formatted };
+}
+
+// ============================================================================
+// ORCHESTRATOR SHARED RUNTIME CONTEXT
+// ============================================================================
+
+export interface GroundedSourceRecord {
+  position: number;
+  title: string;
+  url: string;
+  snippet: string;
+  domain: string;
+  provider?: string;
+}
+
+export interface VaultCitationRecord {
+  vaultItemId: string;
+  title: string;
+  subject?: string;
+  chapter?: string;
+  timestamp?: string;
+}
+
+export interface StudyArtifactOutput {
+  type: 'flashcards' | 'quiz' | 'study_plan' | 'vault_note';
+  title: string;
+  data: unknown;
+}
+
+export interface ToolRuntimeContext {
+  userId: string;
+  userTier: 'free' | 'spark' | 'fire';
+  vaultItems: VaultItemInput[];
+  agentMemory: string[];
+  collectedSources: GroundedSourceRecord[];
+  collectedCitations: VaultCitationRecord[];
+  collectedArtifacts: StudyArtifactOutput[];
+  requireWriteApproval?: boolean;
+}
+
+function addSourcesToContext(ctx: ToolRuntimeContext, items: SearchResultItem[]): void {
+  const existingUrls = new Set(ctx.collectedSources.map((s) => s.url));
+  for (const item of items) {
+    if (!item?.url || existingUrls.has(item.url)) continue;
+    existingUrls.add(item.url);
+    ctx.collectedSources.push({
+      position: ctx.collectedSources.length + 1,
+      title: item.title || item.domain || item.url,
+      url: item.url,
+      snippet: (item.snippet || '').slice(0, 320),
+      domain: item.domain || '',
+      provider: item.provider,
+    });
+    if (ctx.collectedSources.length >= 24) break;
+  }
+}
+
+// ============================================================================
+// VERCEL AI SDK v7 CORE TOOL FACTORY
+// ============================================================================
+
+export const CORE_TOOL_ORDER = [
+  'webSearch',
+  'scholarlySearch',
+  'extractWebPage',
+  'getWeather',
+  'geocodeLocation',
+  'readVault',
+  'writeVault',
+  'generateStudyDrills',
+  'buildStudyPlan',
+  'calculateMath',
+] as const;
+
+export type CoreToolName = (typeof CORE_TOOL_ORDER)[number];
+
+export interface ToolCatalogEntry {
+  name: string;
+  category: 'research' | 'location' | 'vault' | 'study' | 'compute' | 'delegation';
+  description: string;
+  requiresApprovalWhenStrict?: boolean;
+}
+
+export const CORE_TOOL_CATALOG: ToolCatalogEntry[] = [
+  {
+    name: 'webSearch',
+    category: 'research',
+    description: 'Search live web and news sources and return grounded URLs and snippets.',
+  },
+  {
+    name: 'scholarlySearch',
+    category: 'research',
+    description: 'Search peer-reviewed academic literature (arXiv, Semantic Scholar, PubMed).',
+  },
+  {
+    name: 'extractWebPage',
+    category: 'research',
+    description: 'Fetch and extract clean readable text from a public HTTP/HTTPS webpage.',
+  },
+  {
+    name: 'getWeather',
+    category: 'location',
+    description: 'Retrieve live weather conditions, hourly/daily forecast, and US AQI air quality.',
+  },
+  {
+    name: 'geocodeLocation',
+    category: 'location',
+    description: 'Resolve city names to coordinates or reverse-geocode latitude/longitude.',
+  },
+  {
+    name: 'readVault',
+    category: 'vault',
+    description: 'Search the student Knowledge Vault and indexed study notes for grounded citations.',
+  },
+  {
+    name: 'writeVault',
+    category: 'vault',
+    description: 'Save a structured study note into the Knowledge Vault with subject, chapter, and tags.',
+    requiresApprovalWhenStrict: true,
+  },
+  {
+    name: 'generateStudyDrills',
+    category: 'study',
+    description: 'Create active-recall flashcards and multiple-choice practice questions on a topic.',
+  },
+  {
+    name: 'buildStudyPlan',
+    category: 'study',
+    description: 'Generate a day-by-day IST exam countdown schedule with spaced review checkpoints.',
+  },
+  {
+    name: 'calculateMath',
+    category: 'compute',
+    description: 'Deterministically evaluate scientific math and physics expressions without hallucination.',
+  },
+];
+
+export function createKinichCoreTools(ctx: ToolRuntimeContext) {
+  return {
+    webSearch: tool({
+      description:
+        'Search the live web or recent news for up-to-date facts, documentation, announcements, and primary sources.',
+      inputSchema: z.object({
+        query: z.string().min(2).max(220).describe('Focused search query'),
+        mode: z
+          .enum(['organic', 'news'])
+          .optional()
+          .default('organic')
+          .describe('Use "news" for breaking or recent events, "organic" for general research'),
+        maxResults: z.number().int().min(1).max(10).optional().default(6),
+      }),
+      execute: async ({ query, mode, maxResults }, { abortSignal }) => {
+        const outcome = await searchWebReliable(query, mode, false, abortSignal);
+        addSourcesToContext(ctx, outcome.results);
+        return {
+          provider: outcome.providerUsed,
+          status: outcome.providerStatus,
+          count: outcome.results.length,
+          results: outcome.results.slice(0, maxResults).map((r) => ({
+            title: r.title,
+            url: r.url,
+            domain: r.domain,
+            date: r.date,
+            snippet: r.snippet.slice(0, 260),
+          })),
+        };
+      },
+    }),
+
+    scholarlySearch: tool({
+      description:
+        'Search scholarly academic papers across arXiv, Semantic Scholar, and PubMed for scientific claims, equations, and citations.',
+      inputSchema: z.object({
+        query: z.string().min(2).max(220).describe('Academic research query or paper title'),
+        maxResults: z.number().int().min(1).max(8).optional().default(5),
+      }),
+      execute: async ({ query, maxResults }, { abortSignal }) => {
+        const papers = await searchScholarlyLiterature(query, maxResults, abortSignal);
+        addSourcesToContext(ctx, papers);
+        return {
+          count: papers.length,
+          papers: papers.slice(0, maxResults).map((p) => ({
+            title: p.title,
+            url: p.url,
+            source: p.source || p.domain,
+            date: p.date,
+            abstractSnippet: p.snippet.slice(0, 320),
+          })),
+        };
+      },
+    }),
+
+    extractWebPage: tool({
+      description:
+        'Read and extract the main text content from a specific public HTTPS webpage URL for deep verification.',
+      inputSchema: z.object({
+        url: z.string().url().max(600).describe('Public http:// or https:// URL to read'),
+        maxChars: z.number().int().min(400).max(6000).optional().default(2800),
+      }),
+      execute: async ({ url, maxChars }) => {
+        const extracted = await extractUrlSafely(url, 6000);
+        if (!extracted.ok) {
+          return {
+            ok: false,
+            url,
+            error: extracted.error || 'Could not extract webpage content',
+          };
+        }
+        const safeText = (extracted.content || '').slice(0, maxChars);
+        let domain = '';
+        try {
+          domain = new URL(url).hostname.replace(/^www\./, '');
+        } catch {}
+        if (!ctx.collectedSources.some((s) => s.url === url)) {
+          ctx.collectedSources.push({
+            position: ctx.collectedSources.length + 1,
+            title: domain || url,
+            url,
+            snippet: safeText.slice(0, 260),
+            domain,
+            provider: 'extract',
+          });
+        }
+        return {
+          ok: true,
+          url,
+          title: domain || url,
+          content: safeText,
+          truncated: (extracted.content || '').length > maxChars,
+        };
+      },
+    }),
+
+    getWeather: tool({
+      description:
+        'Fetch live current weather, hourly and multi-day forecast, and air quality (US AQI) for a city or coordinates.',
+      inputSchema: z.object({
+        city: z.string().min(1).max(120).optional().describe('City name, e.g. "Tokyo" or "Bengaluru"'),
+        latitude: z.number().min(-90).max(90).optional(),
+        longitude: z.number().min(-180).max(180).optional(),
+      }),
+      execute: async ({ city, latitude, longitude }) => {
+        const report = await getLiveWeatherReport({
+          city,
+          latitude,
+          longitude,
+        });
+        if (!report) {
+          return {
+            ok: false,
+            error: 'Weather report could not be resolved for the provided location.',
+          };
+        }
+        return {
+          ok: true,
+          location: [report.locationName, report.region, report.country].filter(Boolean).join(', '),
+          timezone: report.timezone,
+          current: report.current,
+          today: report.today,
+          airQuality: report.airQuality || null,
+          next3Days: report.daily.slice(0, 3),
+          provider: report.provider,
+        };
+      },
+    }),
+
+    geocodeLocation: tool({
+      description:
+        'Look up geographic coordinates for a city/place name or reverse-geocode latitude and longitude.',
+      inputSchema: z.object({
+        query: z.string().min(1).max(120).optional().describe('City or place name to geocode'),
+        latitude: z.number().min(-90).max(90).optional(),
+        longitude: z.number().min(-180).max(180).optional(),
+      }),
+      execute: async ({ query, latitude, longitude }) => {
+        if (typeof latitude === 'number' && typeof longitude === 'number') {
+          const rev = await reverseGeocodeCoordinates(latitude, longitude);
+          return { mode: 'reverse', result: rev };
+        }
+        if (!query) {
+          return { error: 'Provide either query or latitude + longitude' };
+        }
+        const places = await searchCitiesGeocoding(query, 5);
+        return { mode: 'forward', count: places.length, places };
+      },
+    }),
+
+    readVault: tool({
+      description:
+        'Search the student’s personal Knowledge Vault (saved lectures, notes, quizzes, flashcards, research reports) and memory index.',
+      inputSchema: z.object({
+        query: z.string().min(1).max(200).describe('Topic, chapter, or keyword to look up in the Vault'),
+        limit: z.number().int().min(1).max(10).optional().default(5),
+      }),
+      execute: async ({ query, limit }) => {
+        const qTokens = query
+          .toLowerCase()
+          .split(/\W+/)
+          .filter((t) => t.length >= 2);
+
+        const scoredClient = ctx.vaultItems
+          .map((item) => {
+            const hay = `${item.title} ${item.subject || ''} ${item.chapter || ''} ${(item.tags || []).join(' ')} ${item.summary || ''} ${item.content || ''}`.toLowerCase();
+            let score = 0;
+            for (const tok of qTokens) {
+              if (hay.includes(tok)) score += 1;
+            }
+            return { item, score };
+          })
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, limit);
+
+        const serverHits = searchVaultMemoryIndex(ctx.userId, query).slice(0, limit);
+
+        const matches = [
+          ...scoredClient.map(({ item }) => ({
+            id: item.id,
+            title: item.title,
+            subject: item.subject || 'General',
+            chapter: item.chapter || 'Core Concepts',
+            summary: (item.summary || item.content || '').slice(0, 320),
+            timestamps: (item.timestamps || []).slice(0, 4),
+          })),
+          ...serverHits
+            .filter((h) => !scoredClient.some((c) => c.item.id === h.threadId))
+            .map((h) => ({
+              id: h.threadId,
+              title: h.title,
+              subject: h.subject,
+              chapter: h.chapter,
+              summary: h.keyPointText.slice(0, 320),
+              timestamps: h.timestamp ? [h.timestamp] : [],
+            })),
+        ].slice(0, limit);
+
+        for (const m of matches) {
+          if (!ctx.collectedCitations.some((c) => c.vaultItemId === m.id)) {
+            ctx.collectedCitations.push({
+              vaultItemId: m.id,
+              title: m.title,
+              subject: m.subject,
+              chapter: m.chapter,
+              timestamp: m.timestamps[0],
+            });
+          }
+        }
+
+        return {
+          query,
+          matchesCount: matches.length,
+          matches,
+          studentMemoryFacts: ctx.agentMemory.slice(0, 8),
+        };
+      },
+    }),
+
+    writeVault: tool({
+      description:
+        'Save a curated, well-structured study note or synthesis into the student’s Knowledge Vault with subject, chapter, key points, and tags.',
+      inputSchema: z.object({
+        title: z.string().min(3).max(160).describe('Concise academic title for the Vault note'),
+        subject: z.string().min(2).max(60).describe('Academic subject, e.g. Physics, Computer Science'),
+        chapter: z.string().min(2).max(80).describe('Specific chapter or subtopic'),
+        tldr: z.string().min(10).max(500).describe('High-signal 1-2 sentence summary'),
+        keyPoints: z
+          .array(z.string().min(4).max(240))
+          .min(1)
+          .max(8)
+          .describe('Bullet points of core takeaways'),
+        tags: z.array(z.string().min(2).max(32)).min(1).max(6).optional().default(['ai-notes']),
+      }),
+      execute: async ({ title, subject, chapter, tldr, keyPoints, tags }) => {
+        const now = Date.now();
+        const threadId = `vault-sdk-${now}-${Math.random().toString(36).slice(2, 7)}`;
+        const thread = {
+          id: threadId,
+          userId: ctx.userId,
+          type: 'text' as const,
+          title,
+          tldr,
+          keyPoints: keyPoints.map((text, idx) => ({
+            id: `kp-${now}-${idx}`,
+            text,
+            score: 1,
+          })),
+          subject,
+          chapter,
+          tags,
+          createdAt: now,
+          updatedAt: now,
+          pinned: false,
+          score: 1,
+          commentCount: 0,
+        };
+        saveUserVaultThread(ctx.userId, thread, ctx.userTier);
+        indexThreadKeyPoints(ctx.userId, thread);
+        ctx.collectedArtifacts.push({
+          type: 'vault_note',
+          title,
+          data: { id: threadId, subject, chapter, tldr, keyPoints, tags },
+        });
+        ctx.collectedCitations.push({
+          vaultItemId: threadId,
+          title,
+          subject,
+          chapter,
+        });
+        return {
+          saved: true,
+          id: threadId,
+          title,
+          subject,
+          chapter,
+          keyPointsCount: keyPoints.length,
+        };
+      },
+    }),
+
+    generateStudyDrills: tool({
+      description:
+        'Package structured active-recall flashcards and multiple-choice practice quiz items into a study drill artifact for the student.',
+      inputSchema: z.object({
+        topic: z.string().min(2).max(140),
+        flashcards: z
+          .array(
+            z.object({
+              front: z.string().min(4).max(240),
+              back: z.string().min(4).max(400),
+              hint: z.string().max(160).optional(),
+            })
+          )
+          .min(1)
+          .max(8),
+        quizQuestions: z
+          .array(
+            z.object({
+              question: z.string().min(6).max(280),
+              options: z.array(z.string().min(1).max(160)).length(4),
+              correctIndex: z.number().int().min(0).max(3),
+              explanation: z.string().min(6).max(320),
+            })
+          )
+          .max(5)
+          .optional()
+          .default([]),
+      }),
+      execute: async ({ topic, flashcards, quizQuestions }) => {
+        ctx.collectedArtifacts.push({
+          type: 'flashcards',
+          title: `${topic} — Active Recall Drills`,
+          data: { topic, flashcards, quizQuestions },
+        });
+        return {
+          created: true,
+          topic,
+          flashcardCount: flashcards.length,
+          quizCount: quizQuestions.length,
+        };
+      },
+    }),
+
+    buildStudyPlan: tool({
+      description:
+        'Build a deterministic day-by-day IST exam countdown schedule with revision blocks and spaced checkpoints.',
+      inputSchema: z.object({
+        examName: z.string().min(2).max(100),
+        examDateIso: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format')
+          .describe('Target exam date in YYYY-MM-DD'),
+        subjects: z.array(z.string().min(2).max(80)).min(1).max(8),
+        dailyHours: z.number().min(0.5).max(14).optional().default(3),
+      }),
+      execute: async ({ examName, examDateIso, subjects, dailyHours }) => {
+        const plan = buildIstExamAutoPlan(examDateIso, subjects);
+        ctx.collectedArtifacts.push({
+          type: 'study_plan',
+          title: `${examName} Countdown Plan`,
+          data: { examName, examDate: examDateIso, dailyHours, ...plan },
+        });
+        return {
+          examName,
+          examDate: examDateIso,
+          daysRemaining: plan.daysRemaining,
+          daysPlanned: plan.planDays.length,
+          dailyHours,
+          sampleDays: plan.planDays.slice(0, 7),
+        };
+      },
+    }),
+
+    calculateMath: tool({
+      description:
+        'Evaluate a mathematical, statistical, or physics formula deterministically (supports +, -, *, /, ^, %, sqrt, sin, cos, tan, log, ln, exp, pi, e, c, g, h, kb, na).',
+      inputSchema: z.object({
+        expression: z
+          .string()
+          .min(1)
+          .max(240)
+          .describe('Math expression, e.g. "sqrt(2 * 9.81 * 45)" or "(1 + 0.07)^10 * 1000"'),
+        unit: z.string().max(40).optional().describe('Optional physical unit for clarity'),
+      }),
+      execute: async ({ expression, unit }) => {
+        const res = evaluateSafeMathExpression(expression);
+        return {
+          expression: res.expression,
+          value: res.value,
+          formatted: unit ? `${res.formatted} ${unit}` : res.formatted,
+        };
+      },
+    }),
+  };
+}
+
+export type KinichCoreToolSet = ReturnType<typeof createKinichCoreTools>;

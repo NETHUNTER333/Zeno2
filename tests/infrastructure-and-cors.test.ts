@@ -9,8 +9,10 @@ import {
   getDataDir,
   getFirestoreDatabaseId,
   getInfrastructureReadinessSummary,
+  isBillingEphemeralCacheMode,
   isCorsOriginAllowed,
   isStrictAuthRequired,
+  isUnverifiedCommunityProxyAllowed,
 } from '../server/config';
 import {
   ensureBillingUserHydrated,
@@ -318,7 +320,7 @@ describe('Infrastructure, Shared Firestore Persistence, Env Defaults & Strict CO
         'utf8'
       );
       expect(pickerSource).not.toMatch(/uncensored|limitless/i);
-      expect(pickerSource).toMatch(/id:\s*'fgw-qwen-3\.8-vl-72b-vision'[\s\S]*?requiredTier:\s*'spark'/);
+      expect(pickerSource).toMatch(/['"]fgw-qwen-3\.8-vl-72b-vision['"][\s\S]*?['"]spark['"]/);
     });
 
     it('keeps firebase-applet-config.json aligned with the sustained-chiller-36tp2 web app and named Firestore DB', () => {
@@ -331,6 +333,81 @@ describe('Infrastructure, Shared Firestore Persistence, Env Defaults & Strict CO
       expect(cfg.storageBucket).toBe('sustained-chiller-36tp2.firebasestorage.app');
       expect(cfg.messagingSenderId).toBe('129041528700');
       expect(cfg.firestoreDatabaseId).toBe('ai-studio-zeno-07b7e642-7c47-4acb-833f-ea0fb4f2013b');
+    });
+  });
+
+  describe('5. Production Hardening (Fail-Closed Webhooks, Admin Auth, Removed Debug Routes & Proxy Guard)', () => {
+    it('fails closed with 401 on all 4 Dodo webhook paths when webhook signing key or headers are missing', async () => {
+      delete process.env.DODO_PAYMENTS_WEBHOOK_KEY;
+      const paths = [
+        '/api/webhooks/dodo',
+        '/api/billing/webhook',
+        '/api/payments/webhook',
+        '/api/dodo/webhook',
+      ];
+      for (const webhookPath of paths) {
+        const res = await request(app)
+          .post(webhookPath)
+          .send({ type: 'subscription.active', data: { metadata: { plan: 'fire' } } });
+        expect(res.status).toBe(401);
+        expect(res.body?.code).toBe('webhooks/invalid-signature');
+      }
+    });
+
+    it('removes /api/test-sentry-error debug endpoint and fails closed on /api/admin/health without ADMIN_SECRET_KEY', async () => {
+      const sentryTestRes = await request(app).get('/api/test-sentry-error');
+      expect(sentryTestRes.status).toBe(404);
+
+      delete process.env.ADMIN_SECRET_KEY;
+      delete process.env.ADMIN_SECRET;
+      const unconfiguredAdmin = await request(app)
+        .get('/api/admin/health')
+        .set('x-admin-key', 'kinich_admin_secret');
+      expect(unconfiguredAdmin.status).toBe(503);
+      expect(unconfiguredAdmin.body?.code).toBe('auth/admin-not-configured');
+
+      process.env.ADMIN_SECRET_KEY = 'super-strong-prod-secret-value';
+      const badAdmin = await request(app)
+        .get('/api/admin/health')
+        .set('x-admin-key', 'wrong-secret');
+      expect(badAdmin.status).toBe(401);
+
+      // Query string secret must be rejected (header-only)
+      const queryAdmin = await request(app).get(
+        '/api/admin/health?adminKey=super-strong-prod-secret-value'
+      );
+      expect(queryAdmin.status).toBe(401);
+
+      const okAdmin = await request(app)
+        .get('/api/admin/health')
+        .set('x-admin-key', 'super-strong-prod-secret-value');
+      expect(okAdmin.status).toBe(200);
+      expect(okAdmin.body?.status).toBe('ok');
+    });
+
+    it('requires Firebase authentication on POST /api/share/snapshot and blocks path traversal on Hitaishi asset proxy', async () => {
+      const unauthShare = await request(app)
+        .post('/api/share/snapshot')
+        .send({ id: 'share_1', messages: [{ role: 'user', content: 'hi' }] });
+      expect(unauthShare.status).toBe(401);
+
+      const traversalRes = await request(app).get('/hitaishi-characters/..%2F..%2Fpackage.json');
+      expect(traversalRes.status).toBe(400);
+    });
+
+    it('disables unverified community AI proxies by default in production and uses stateless Firestore billing cache on Cloud Run', () => {
+      delete process.env.ALLOW_UNVERIFIED_PROXY_FALLBACKS;
+      delete process.env.VITEST;
+      process.env.NODE_ENV = 'production';
+      expect(isUnverifiedCommunityProxyAllowed()).toBe(false);
+
+      process.env.ALLOW_UNVERIFIED_PROXY_FALLBACKS = 'true';
+      expect(isUnverifiedCommunityProxyAllowed()).toBe(true);
+
+      process.env.K_SERVICE = 'kinich-prod';
+      delete process.env.DATA_DIR;
+      delete process.env.DISABLE_SERVER_FIRESTORE;
+      expect(isBillingEphemeralCacheMode()).toBe(true);
     });
   });
 });

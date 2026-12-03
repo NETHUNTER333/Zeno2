@@ -684,4 +684,39 @@ describe('Phase 4 — Firestore Security Rules & Dirty Dozen Authorization Audit
       })
     ).toBe(true);
   });
+
+  it('hardens /users/{userId}/quotas, /shared_threads, and /quiz_battles against client tampering and unauthenticated abuse', () => {
+    // Client cannot create, update, or delete their own quota documents (blocks plan: "fire" escalation)
+    expect(rulesContent).toMatch(
+      /match \/quotas\/\{quotaDate\}\s*\{[\s\S]*?allow create, update, delete: if false;/
+    );
+
+    // shared_threads create strictly requires signed-in user matching ownerId
+    expect(rulesContent).toContain('data.ownerId is string && data.ownerId == request.auth.uid');
+    expect(rulesContent).toMatch(
+      /match \/shared_threads\/\{shareId\}\s*\{[\s\S]*?allow create: if isSignedIn\(\) && isValidId\(shareId\) && isValidSharedThread\(incoming\(\), shareId\);/
+    );
+
+    // quiz_battles create and update strictly require signed-in user + monotonic entries growth
+    expect(rulesContent).toMatch(
+      /match \/quiz_battles\/\{battleId\}\s*\{[\s\S]*?allow create: if isSignedIn\(\) && isValidId\(battleId\) && isValidQuizBattle\(incoming\(\), battleId\);/
+    );
+    expect(rulesContent).toContain('incoming().entries.size() >= existing().entries.size()');
+
+    // Unauthenticated shared_thread create is denied
+    expect(
+      evaluateFirestoreRule({
+        auth: null,
+        path: '/shared_threads/share_unauth',
+        operation: 'create',
+        incomingData: {
+          id: 'share_unauth',
+          ownerId: 'guest_owner',
+          title: 'Spam',
+          createdAt: 1700000000000,
+          messages: [],
+        },
+      })
+    ).toBe(false);
+  });
 });

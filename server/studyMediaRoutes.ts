@@ -5,6 +5,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 import { callAgentLlm } from './agentFramework';
+import { isGeminiAuthBlocked } from './aiSdkModels';
 
 const ANKI_CARD_SCHEMA = z.object({
   front: z.string().min(1).max(6000),
@@ -30,6 +31,7 @@ const PODCAST_REQUEST_SCHEMA = z.object({
 });
 
 function getServerGeminiClient(): GoogleGenAI | null {
+  if (isGeminiAuthBlocked()) return null;
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
   return new GoogleGenAI({

@@ -6,6 +6,9 @@ import { z } from 'zod';
 import { getEffectiveServerUserPlan } from './billingEngine';
 import { verifyChatQuotaBeforeExecution, recordServerQuotaConsumption } from './rateLimiter';
 import { sanitizeProviderIdentityLeak } from './prompts';
+import { isUnverifiedCommunityProxyAllowed } from './config';
+import { isGeminiAuthBlocked, recordGeminiAuthFailure } from './aiSdkModels';
+import { runAiSdkQuickAgentReply } from './aiSdkOrchestrator';
 import {
   buildFallbackPhysicsSimulation,
   createInitialCustomPhysicsState,
@@ -325,13 +328,13 @@ export interface AgentLlmCallResult {
 
 const AGENT_GEMINI_MODELS = [
   'gemini-4-hydrogen',
-  'gemini-3.8-flash',
   'gemini-3.1-flash-lite',
 ];
 
 const agentGeminiCooldownUntil = new Map<string, number>();
 
 function isAgentGeminiModelAvailable(modelName: string): boolean {
+  if (isGeminiAuthBlocked()) return false;
   const until = agentGeminiCooldownUntil.get(modelName);
   if (!until) return true;
   if (Date.now() >= until) {
@@ -345,6 +348,7 @@ function recordAgentGeminiError(modelName: string, err: any): void {
   const msg = String(err?.message || err || '');
   const status = Number(err?.status || err?.code || 0);
   if (
+    recordGeminiAuthFailure(err) ||
     status === 401 ||
     status === 403 ||
     /\b401\b|\b403\b|UNAUTHENTICATED|ACCOUNT_STATE_INVALID|API_KEY_INVALID|PERMISSION_DENIED|service account is deleted or disabled/i.test(
@@ -366,6 +370,7 @@ function recordAgentGeminiError(modelName: string, err: any): void {
 }
 
 export function getGeminiClient(): GoogleGenAI | null {
+  if (isGeminiAuthBlocked()) return null;
   const apiKey =
     process.env.GEMINI_API_KEY ||
     process.env.GOOGLE_API_KEY ||
@@ -451,23 +456,25 @@ export function getExternalLlmProviders(): ExternalProviderCandidate[] {
     });
   }
 
-  // 5. Open Free Unified Gateway
-  const openFreeGwKey =
-    process.env.OPEN_FREE_GATEWAY_API_KEY ||
-    (keysConfig?.tokens as any)?.openFreeGateway ||
-    '7SstRSwxluwB20Us1TZ2deDJsjmxXixlkVhjqdqwrIHEcgvB';
-  const openFreeGwBaseUrl = (
-    process.env.OPEN_FREE_GATEWAY_BASE_URL ||
-    (keysConfig?.baseUrls as any)?.openFreeGateway ||
-    'https://crowllm.com/v1'
-  ).replace(/\/+$/, '');
-  if (openFreeGwKey && !openFreeGwKey.includes('YOUR_')) {
-    candidates.push({
-      name: 'open-free-gateway',
-      baseUrl: openFreeGwBaseUrl,
-      apiKey: openFreeGwKey,
-      model: 'gpt-4.1-mini:free',
-    });
+  // 5. Open Free Unified Gateway (opt-in / non-production only, no hardcoded credentials)
+  if (isUnverifiedCommunityProxyAllowed()) {
+    const openFreeGwKey =
+      process.env.OPEN_FREE_GATEWAY_API_KEY ||
+      (keysConfig?.tokens as any)?.openFreeGateway ||
+      '';
+    const openFreeGwBaseUrl = (
+      process.env.OPEN_FREE_GATEWAY_BASE_URL ||
+      (keysConfig?.baseUrls as any)?.openFreeGateway ||
+      'https://crowllm.com/v1'
+    ).replace(/\/+$/, '');
+    if (openFreeGwKey && !openFreeGwKey.includes('YOUR_')) {
+      candidates.push({
+        name: 'open-free-gateway',
+        baseUrl: openFreeGwBaseUrl,
+        apiKey: openFreeGwKey,
+        model: 'gpt-4.1-mini:free',
+      });
+    }
   }
 
   return candidates;
@@ -1438,6 +1445,7 @@ export async function runAgentOnMessage(input: {
 
   let replyContent = '';
   let tokensUsed = routeDecision.routerTokens + 140;
+  let toolsUsedList: AgentToolName[] = ['readVault', 'summarize'];
 
   try {
     const vaultContext = relevantVault
@@ -1452,16 +1460,47 @@ export async function runAgentOnMessage(input: {
         ? `\n\nPast Vault Thread Memory (Citations):\n${memoryCitations.map((c) => `- ${c.citation}`).join('\n')}`
         : '';
 
-    const prompt = `${agentDef.systemPrompt}\n\nStudent Vault Context:\n${vaultContext || '(No direct Vault items)'}${memorySection}\n\nStudent Question: "${input.message}"\n\nProvide a concise, helpful academic response (2-4 sentences). If relevant, cite past Vault threads using the exact citation format: "From your [Date in IST] lecture on [Subject] ([timestamp])..."`;
+    const prompt = `Student Vault Context:\n${vaultContext || '(No direct Vault items)'}${memorySection}\n\nStudent Question: "${input.message}"\n\nProvide a concise, helpful academic response (2-4 sentences). If relevant, cite past Vault threads using the exact citation format: "From your [Date in IST] lecture on [Subject] ([timestamp])..."`;
 
-    const llmRes = await callAgentLlm({
-      prompt,
-      timeoutMs: 5500,
+    // Primary: Vercel AI SDK multi-step tool-calling agent
+    const sdkReply = await runAiSdkQuickAgentReply({
+      agentId: agentDef.id,
+      agentName: agentDef.name,
+      systemPrompt: agentDef.systemPrompt,
+      userPrompt: prompt,
+      userId: input.userId,
+      userTier: input.userTier,
+      vaultItems: input.vaultItems,
+      agentMemory: input.agentMemory,
     });
 
-    if (llmRes && llmRes.text) {
-      replyContent = llmRes.text.trim();
-      tokensUsed += llmRes.tokensUsed || 220;
+    if (sdkReply && sdkReply.text) {
+      replyContent = sdkReply.text.trim();
+      tokensUsed += sdkReply.tokensUsed || 220;
+      if (sdkReply.toolsUsed.length > 0) {
+        toolsUsedList = Array.from(
+          new Set([...toolsUsedList, ...(sdkReply.toolsUsed as AgentToolName[])])
+        );
+      }
+      for (const c of sdkReply.citations) {
+        if (!citations.some((existing) => existing.vaultItemId === c.vaultItemId)) {
+          citations.push({
+            vaultItemId: c.vaultItemId,
+            title: c.title,
+            timestamp: c.timestamp,
+          });
+        }
+      }
+    } else {
+      const llmRes = await callAgentLlm({
+        prompt: `${agentDef.systemPrompt}\n\n${prompt}`,
+        timeoutMs: 5500,
+      });
+
+      if (llmRes && llmRes.text) {
+        replyContent = llmRes.text.trim();
+        tokensUsed += llmRes.tokensUsed || 220;
+      }
     }
   } catch {}
 
@@ -1490,7 +1529,7 @@ export async function runAgentOnMessage(input: {
       agentRole: agentDef.role,
       content: replyContent,
       citations,
-      toolsUsed: ['readVault', 'summarize'],
+      toolsUsed: toolsUsedList,
       tokensUsed,
       createdAt: Date.now(),
     },

@@ -48,8 +48,27 @@ export function getDataDir(): string {
 
 const DEFAULT_TREG_ORG = 'syntrofoi';
 
+export function isUnverifiedCommunityProxyAllowed(): boolean {
+  const raw = (process.env.ALLOW_UNVERIFIED_PROXY_FALLBACKS || '').trim().toLowerCase();
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  return process.env.NODE_ENV !== 'production' || isTestRuntime();
+}
+
+export function isBillingEphemeralCacheMode(): boolean {
+  if (isTestRuntime()) return true;
+  const hasExplicitDataDir = Boolean((process.env.DATA_DIR || process.env.KINICH_DATA_DIR || '').trim());
+  const firestoreActive =
+    process.env.DISABLE_SERVER_FIRESTORE !== 'true' && isServerFirestoreCredentialsAvailable();
+  if (!firestoreActive) return false;
+  return Boolean(process.env.K_SERVICE) || (process.env.NODE_ENV === 'production' && !hasExplicitDataDir);
+}
+
 let cachedRouterKeys: Record<string, any> | null = null;
 function loadLocalRouterKeys(): Record<string, any> {
+  if (process.env.NODE_ENV === 'production' && !isUnverifiedCommunityProxyAllowed()) {
+    return { tokens: {}, baseUrls: {} };
+  }
   if (cachedRouterKeys) return cachedRouterKeys;
   const candidates = [
     path.resolve(process.cwd(), 'keysAndRouters.json'),
@@ -280,12 +299,14 @@ export function getStagingConfigSummary(): StagingConfigSummary {
 
 export interface InfrastructureReadinessSummary {
   firestoreDatabaseId: string;
-  sharedPersistenceBackend: 'firestore+sqlite' | 'sqlite_volume';
+  sharedPersistenceBackend: 'firestore' | 'firestore+sqlite' | 'sqlite_volume';
   dataDir: string;
   rateLimitBackend: 'redis' | 'firestore' | 'memory';
   sentryConfigured: boolean;
   strictAuthRequired: boolean;
   dodoEnvironment: 'test_mode' | 'live_mode';
+  dodoWebhookKeyConfigured: boolean;
+  unverifiedCommunityProxiesAllowed: boolean;
   corsAllowlistCount: number;
 }
 
@@ -294,15 +315,22 @@ export function getInfrastructureReadinessSummary(): InfrastructureReadinessSumm
     !isTestRuntime() &&
     process.env.DISABLE_SERVER_FIRESTORE !== 'true' &&
     isServerFirestoreCredentialsAvailable();
+  const ephemeralCache = isBillingEphemeralCacheMode();
 
   return {
     firestoreDatabaseId: getFirestoreDatabaseId() || '(default)',
-    sharedPersistenceBackend: firestoreAvailable ? 'firestore+sqlite' : 'sqlite_volume',
+    sharedPersistenceBackend: firestoreAvailable
+      ? ephemeralCache
+        ? 'firestore'
+        : 'firestore+sqlite'
+      : 'sqlite_volume',
     dataDir: getDataDir(),
     rateLimitBackend: getRedisUrl() ? 'redis' : firestoreAvailable ? 'firestore' : 'memory',
     sentryConfigured: isSentryConfigured(),
     strictAuthRequired: isStrictAuthRequired(),
     dodoEnvironment: getDodoPaymentsEnvironment(),
+    dodoWebhookKeyConfigured: Boolean(getDodoPaymentsWebhookKey()),
+    unverifiedCommunityProxiesAllowed: isUnverifiedCommunityProxyAllowed(),
     corsAllowlistCount: getAllowedOrigins().size,
   };
 }
@@ -495,13 +523,16 @@ export function getAppBaseUrl(req?: Request): string {
  */
 export function sanitizeErrorMessage(raw: unknown): string {
   const msg = raw instanceof Error ? raw.message : String(raw || 'Internal server error');
-  return msg
+  const sanitized = msg
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
     .replace(/AIza[0-9A-Za-z\-_]{30,}/g, '[REDACTED_API_KEY]')
     .replace(/rediss?:\/\/[^\s"'<>]+/gi, 'redis://[REDACTED_REDIS_URI]')
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
-    .replace(/\b(sk|gsk|treg|dodo_test|dodo_live)_[A-Za-z0-9\-_.]{12,}/g, '[REDACTED_TOKEN]')
-    .slice(0, 500);
+    .replace(/\b(sk|gsk|treg|dodo_test|dodo_live)_[A-Za-z0-9\-_.]{12,}/g, '[REDACTED_TOKEN]');
+  if (/ACCOUNT_STATE_INVALID|service account is deleted or disabled/i.test(sanitized)) {
+    return 'The bound Gemini API key service account is inactive or disabled. Please select an active API key in Settings > Secrets.';
+  }
+  return sanitized.slice(0, 500);
 }
 
 export function sendNormalizedError(

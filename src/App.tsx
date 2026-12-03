@@ -24,6 +24,8 @@ import {
   PublicArtifact,
   KnowledgeVaultItem,
   VaultThreadType,
+  AgentOrchestrationMode,
+  AgentOrchestrationTrace,
 } from './types';
 import { GrokLogo } from './components/GrokLogo';
 import {
@@ -667,6 +669,7 @@ export default function App() {
   // SafeSearch is permanently active and enforced (adult/NSFW content strictly blocked)
   const nsfwMode = false;
   const [isResearchMode, setIsResearchMode] = useState(false);
+  const [agentMode, setAgentMode] = useState<AgentOrchestrationMode | null>(null);
   const [isSideChatOpen, setIsSideChatOpen] = useState(false);
 
   // Listen for cross-workspace Hitaishi launches and thread syncs
@@ -1925,6 +1928,260 @@ export default function App() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
+    // Detect Agent Squad mode (UI toggle or /agent, /research-agent, /study-agent, /council slash commands)
+    const slashAgentMatch = query.trim().match(/^\/(agent|research-agent|study-agent|council)\b\s*([\s\S]*)$/i);
+    const resolvedAgentMode: AgentOrchestrationMode | null = slashAgentMatch
+      ? slashAgentMatch[1].toLowerCase() === 'research-agent'
+        ? 'research'
+        : slashAgentMatch[1].toLowerCase() === 'study-agent'
+        ? 'study'
+        : slashAgentMatch[1].toLowerCase() === 'council'
+        ? 'council'
+        : 'auto'
+      : agentMode;
+
+    if (resolvedAgentMode) {
+      const effectivePrompt = (slashAgentMatch?.[2]?.trim() || query).trim();
+      const initialTrace: AgentOrchestrationTrace = {
+        mode: resolvedAgentMode,
+        status: 'running',
+        totalSteps: 0,
+        handoffs: [],
+        toolCalls: [],
+      };
+
+      const patchOrchestratedMessage = (updater: (msg: ChatMessageType) => ChatMessageType) => {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === currentThreadId
+              ? {
+                  ...t,
+                  messages: t.messages.map((m) => (m.id === streamingMessage.id ? updater(m) : m)),
+                }
+              : t
+          )
+        );
+      };
+
+      patchOrchestratedMessage((m) => ({
+        ...m,
+        modelUsed: `Kinich Agent Squad (${resolvedAgentMode})`,
+        orchestrationTrace: initialTrace,
+      }));
+
+      try {
+        const authHeaders = await getAuthHeaders();
+        const historyPayload = allPriorMessages
+          .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
+          .slice(-8)
+          .map((m) => ({
+            role: m.role as 'user' | 'assistant',
+            content: stripInjectedClockNote(m.content).slice(0, 1500),
+          }));
+
+        const resp = await fetchKinichApi('/api/agents/orchestrate', {
+          method: 'POST',
+          headers: authHeaders,
+          signal: controller.signal,
+          body: JSON.stringify({
+            prompt: effectivePrompt,
+            mode: resolvedAgentMode,
+            stream: true,
+            history: historyPayload,
+            vaultItems: KnowledgeVaultStore.getAll().slice(0, 30),
+            agentMemory: Object.values(AgentMemoryStore.getAllMemories()).flat().slice(0, 20),
+            preferredLanguage: UserAccountStore.getPersonalization().preferredLanguage || 'English',
+          }),
+        });
+
+        if (!resp.ok || !resp.body) {
+          const errJson = await resp.json().catch(() => ({}));
+          throw new Error(errJson?.error || `Agent orchestration failed (HTTP ${resp.status})`);
+        }
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        const applySseEvent = (eventName: string, payload: any) => {
+          patchOrchestratedMessage((m) => {
+            const prevTrace: AgentOrchestrationTrace = m.orchestrationTrace || initialTrace;
+            if (eventName === 'orchestrator_start') {
+              return {
+                ...m,
+                orchestrationTrace: { ...prevTrace, runId: payload?.runId, status: 'running' },
+              };
+            }
+            if (eventName === 'agent_handoff') {
+              const exists = prevTrace.handoffs.some((h) => h.id === payload?.id);
+              const nextHandoffs = exists
+                ? prevTrace.handoffs.map((h) => (h.id === payload.id ? { ...h, ...payload } : h))
+                : [...prevTrace.handoffs, payload];
+              return {
+                ...m,
+                orchestrationTrace: { ...prevTrace, handoffs: nextHandoffs },
+              };
+            }
+            if (eventName === 'tool_call_start') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  toolCalls: [
+                    ...prevTrace.toolCalls,
+                    {
+                      id: payload.id,
+                      agentId: payload.agentId,
+                      agentName: payload.agentName,
+                      toolName: payload.toolName,
+                      argsPreview: payload.argsPreview || '',
+                      status: 'running',
+                    },
+                  ],
+                },
+              };
+            }
+            if (eventName === 'tool_call_result') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  toolCalls: prevTrace.toolCalls.map((tc) =>
+                    tc.id === payload.id
+                      ? {
+                          ...tc,
+                          status: payload.status || 'completed',
+                          durationMs: payload.durationMs,
+                          resultPreview: payload.resultPreview,
+                          error: payload.error,
+                        }
+                      : tc
+                  ),
+                },
+              };
+            }
+            if (eventName === 'step_finish') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  totalSteps: prevTrace.totalSteps + 1,
+                },
+              };
+            }
+            if (eventName === 'approval_required') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  pendingApproval: payload,
+                },
+              };
+            }
+            if (eventName === 'verification') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  verification: payload,
+                },
+              };
+            }
+            if (eventName === 'text_delta') {
+              return {
+                ...m,
+                content: `${m.content || ''}${payload?.delta || ''}`,
+              };
+            }
+            if (eventName === 'done') {
+              return {
+                ...m,
+                content: payload?.text || m.content,
+                sources: Array.isArray(payload?.sources) && payload.sources.length > 0 ? payload.sources : m.sources,
+                isStreaming: false,
+                modelUsed: payload?.modelUsed ? `Agent Squad · ${payload.modelUsed}` : m.modelUsed,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  status: 'completed',
+                  modelUsed: payload?.modelUsed,
+                  providerUsed: payload?.providerUsed,
+                  totalSteps: payload?.totalSteps ?? prevTrace.totalSteps,
+                  totalTokens: payload?.totalTokens,
+                  durationMs: payload?.durationMs,
+                  handoffs: Array.isArray(payload?.handoffs) ? payload.handoffs : prevTrace.handoffs,
+                  toolCalls: Array.isArray(payload?.toolCalls) ? payload.toolCalls : prevTrace.toolCalls,
+                  verification: payload?.verification ?? prevTrace.verification,
+                  pendingApproval: payload?.pendingApproval ?? prevTrace.pendingApproval,
+                },
+              };
+            }
+            if (eventName === 'error') {
+              return {
+                ...m,
+                content: m.content || payload?.error || 'Agent orchestration failed.',
+                isStreaming: false,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  status: 'error',
+                  error: payload?.error,
+                },
+              };
+            }
+            return m;
+          });
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            const lines = frame.split('\n');
+            let eventName = 'message';
+            let dataStr = '';
+            for (const line of lines) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+            }
+            if (!dataStr) continue;
+            try {
+              applySseEvent(eventName, JSON.parse(dataStr));
+            } catch {}
+          }
+        }
+
+        patchOrchestratedMessage((m) => ({
+          ...m,
+          isStreaming: false,
+          orchestrationTrace: m.orchestrationTrace
+            ? {
+                ...m.orchestrationTrace,
+                status: m.orchestrationTrace.status === 'running' ? 'completed' : m.orchestrationTrace.status,
+              }
+            : undefined,
+        }));
+      } catch (err: any) {
+        const errMsg =
+          err?.name === 'AbortError'
+            ? '_Agent orchestration paused._'
+            : err?.message || 'Agent orchestration failed.';
+        patchOrchestratedMessage((m) => ({
+          ...m,
+          content: m.content || errMsg,
+          isStreaming: false,
+          orchestrationTrace: m.orchestrationTrace
+            ? { ...m.orchestrationTrace, status: 'error', error: errMsg }
+            : undefined,
+        }));
+      } finally {
+        setIsRunning(false);
+        abortControllerRef.current = null;
+      }
+      return;
+    }
+
     // On-demand multi-layer location resolution ONLY for location-dependent queries (non-nagging)
     if (isLocationDependentPrompt(query)) {
       const locPref = getStoredLocationPref();
@@ -3180,6 +3437,8 @@ export default function App() {
                         messages={activeThread ? activeThread.messages : []}
                         isResearchMode={isResearchMode}
                         onToggleResearchMode={(enabled) => setIsResearchMode(enabled)}
+                        agentMode={agentMode}
+                        onSelectAgentMode={(mode) => setAgentMode(mode)}
                         onOpenDeepResearch={(topic) => {
                           UserAccountStore.recordDeepResearchRun();
                           setDeepResearchState({
@@ -3408,6 +3667,8 @@ export default function App() {
                         messages={activeThread ? activeThread.messages : []}
                         isResearchMode={isResearchMode}
                         onToggleResearchMode={(enabled) => setIsResearchMode(enabled)}
+                        agentMode={agentMode}
+                        onSelectAgentMode={(mode) => setAgentMode(mode)}
                         onOpenDeepResearch={(topic) => {
                           UserAccountStore.recordDeepResearchRun();
                           setDeepResearchState({

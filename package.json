@@ -12,10 +12,13 @@
     "android:sync": "npm run build && npx cap sync android",
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
-    "test": "vitest run tests/auth-and-rate-limit.test.ts tests/firestore.rules.test.ts tests/search-and-chat-reliability.test.ts tests/staging-and-distributed-rate-limit.test.ts tests/load-and-sse-validation.test.ts tests/staging-rehearsal-and-rollout.test.ts tests/growth-engine.test.ts tests/location-system.test.ts tests/infrastructure-and-cors.test.ts tests/dodo-billing.test.ts tests/referral-system.test.ts tests/prompts-and-physics.test.ts",
+    "test": "vitest run tests/auth-and-rate-limit.test.ts tests/firestore.rules.test.ts tests/search-and-chat-reliability.test.ts tests/staging-and-distributed-rate-limit.test.ts tests/load-and-sse-validation.test.ts tests/staging-rehearsal-and-rollout.test.ts tests/growth-engine.test.ts tests/location-system.test.ts tests/infrastructure-and-cors.test.ts tests/dodo-billing.test.ts tests/referral-system.test.ts tests/prompts-and-physics.test.ts tests/ai-sdk-agents.test.ts",
     "test:emulator": "firebase emulators:exec --only firestore --project demo-zeno-security \"npx vitest run tests/firestore.emulator.test.ts\""
   },
   "dependencies": {
+    "@ai-sdk/google": "^4.0.130",
+    "@ai-sdk/openai": "^4.0.128",
+    "@ai-sdk/openai-compatible": "^3.0.98",
     "@base-ui/react": "^1.9.0",
     "@capacitor-firebase/authentication": "^8.6.0",
     "@capacitor/android": "^8.6.2",
@@ -34,6 +37,7 @@
     "@vercel/analytics": "^2.0.1",
     "@vitejs/plugin-react": "^6.1.1",
     "@xenova/transformers": "^2.17.2",
+    "ai": "^7.0.188",
     "better-sqlite3": "^13.0.3",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.1",

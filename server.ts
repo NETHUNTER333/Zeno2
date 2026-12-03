@@ -17,8 +17,12 @@ const loadOptionalJsonFile = (relPath: string): Record<string, any> => {
   return {};
 };
 
-const rootKeysAndRouters = loadOptionalJsonFile('./keysAndRouters.json');
-const folderKeysAndRouters = loadOptionalJsonFile('./keys/keysAndRouters.json');
+const allowLocalRouterFile =
+  process.env.ALLOW_UNVERIFIED_PROXY_FALLBACKS === 'true' ||
+  (process.env.ALLOW_UNVERIFIED_PROXY_FALLBACKS !== 'false' && process.env.NODE_ENV !== 'production');
+
+const rootKeysAndRouters = allowLocalRouterFile ? loadOptionalJsonFile('./keysAndRouters.json') : {};
+const folderKeysAndRouters = allowLocalRouterFile ? loadOptionalJsonFile('./keys/keysAndRouters.json') : {};
 
 const keysAndRouters: Record<string, any> = {
   ...rootKeysAndRouters,
@@ -43,6 +47,7 @@ import {
   isCorsOriginAllowed,
   isSentryConfigured,
   isServerFirestoreCredentialsAvailable,
+  isUnverifiedCommunityProxyAllowed,
   resolveTrustedClientIp,
   sanitizeErrorMessage,
   sendNormalizedError,
@@ -123,7 +128,10 @@ import {
 import { initBackendSentry, sentryBackendMiddleware, sentryErrorHandler, reportUpstreamProviderFailure, Sentry } from './server/sentry';
 import { registerDodoBillingRoutes, ensureBillingUserHydrated } from './server/billingEngine';
 import { registerAgentFrameworkRoutes, setAgentImageSearchBridge, setAgentLlmBridge } from './server/agentFramework';
+import { registerAiSdkAgentRoutes } from './server/aiSdkRoutes';
+import { isGeminiAuthBlocked, recordGeminiAuthFailure } from './server/aiSdkModels';
 import { registerStudyMediaRoutes } from './server/studyMediaRoutes';
+import { registerMediaAndShareRoutes } from './server/mediaAndShareRoutes';
 import {
   isValidCoordinate,
   reverseGeocodeCoordinates,
@@ -182,13 +190,13 @@ export const geminiClient = process.env.GEMINI_API_KEY
 
 const GEMINI_FALLBACK_MODELS = [
   'gemini-4-hydrogen',
-  'gemini-3.8-flash',
   'gemini-3.1-flash-lite',
 ];
 
 const geminiModelCooldownUntil = new Map<string, number>();
 
 function isGeminiModelAvailable(modelName: string): boolean {
+  if (isGeminiAuthBlocked()) return false;
   const until = geminiModelCooldownUntil.get(modelName);
   if (!until) return true;
   if (Date.now() >= until) {
@@ -202,6 +210,7 @@ function recordGeminiModelError(modelName: string, err: any): void {
   const msg = String(err?.message || err || '');
   const status = Number(err?.status || err?.code || 0);
   const isAuthInvalid =
+    recordGeminiAuthFailure(err) ||
     status === 401 ||
     status === 403 ||
     /\b401\b|\b403\b|UNAUTHENTICATED|ACCOUNT_STATE_INVALID|API_KEY_INVALID|PERMISSION_DENIED|service account is deleted or disabled/i.test(
@@ -727,9 +736,13 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
 const RUMIK_API_KEY = process.env.RUMIK_API_KEY || '';
 const RUMIK_TTS_URL = 'https://silk-api.rumik.ai/v1/tts';
 
+// Production safety gate: disable unverified community/free proxies in NODE_ENV=production unless explicitly enabled
+const COMMUNITY_PROXIES_ALLOWED = isUnverifiedCommunityProxyAllowed();
+const communityKey = (val: string): string => (COMMUNITY_PROXIES_ALLOWED ? val : '');
+
 // Beat API & Apinex & FLM LLM Backend Credentials (strictly from environment variables)
 const BEAT_API_BASE_URL = process.env.BEAT_API_BASE_URL || 'https://api.beatapi.io/v1';
-const BEAT_API_KEY = process.env.BEAT_API_KEY || '';
+const BEAT_API_KEY = communityKey(process.env.BEAT_API_KEY || '');
 const BEAT_SUPPORTED_MODELS = [
   'gemini-3.8-flash-free',
   'glm-5.3-free',
@@ -739,15 +752,16 @@ const BEAT_SUPPORTED_MODELS = [
 ];
 
 const APINEX_BASE_URL = process.env.APINEX_BASE_URL || 'https://api.apinex.bond/v1';
-const APINEX_API_KEY = process.env.APINEX_API_KEY || '';
+const APINEX_API_KEY = communityKey(process.env.APINEX_API_KEY || '');
 const ITERACOMPUTE_BASE_URL =
   process.env.ITERACOMPUTE_BASE_URL ||
   (keysAndRouters?.baseUrls as any)?.iteraCompute ||
   'https://api.iteracompute.com/v1';
-const ITERACOMPUTE_API_KEY =
+const ITERACOMPUTE_API_KEY = communityKey(
   process.env.ITERACOMPUTE_API_KEY ||
-  (keysAndRouters?.tokens as any)?.iteraCompute ||
-  '';
+    (keysAndRouters?.tokens as any)?.iteraCompute ||
+    ''
+);
 const APINEX_DEFAULT_MODEL = process.env.APINEX_MODEL || 'free/glm-5.3';
 const FLM_BASE_URL = process.env.FLM_BASE_URL || 'https://flm.stonech.at/v1';
 
@@ -766,10 +780,11 @@ const INTERN_AI_BASE_URL =
   process.env.INTERN_AI_BASE_URL ||
   keysAndRouters?.baseUrls?.internAi ||
   'https://discovery-api.intern-ai.org.cn/v1';
-const INTERN_AI_API_KEY =
+const INTERN_AI_API_KEY = communityKey(
   process.env.INTERN_AI_API_KEY ||
-  keysAndRouters?.tokens?.internAi ||
-  '';
+    keysAndRouters?.tokens?.internAi ||
+    ''
+);
 const INTERN_SUPPORTED_MODELS = [
   'Sage-A1.5',
   'Agents-A1',
@@ -792,10 +807,11 @@ const TOKENHARBOR_BASE_URL = (
   keysAndRouters?.baseUrls?.tokenHarbour ||
   'https://tokenharbor.ai/v1'
 ).replace('tokenharbour.ai', 'tokenharbor.ai');
-const TOKENHARBOR_API_KEY =
+const TOKENHARBOR_API_KEY = communityKey(
   process.env.TOKENHARBOR_API_KEY ||
-  keysAndRouters?.tokens?.tokenHarbour ||
-  '';
+    keysAndRouters?.tokens?.tokenHarbour ||
+    ''
+);
 const TOKENHARBOR_FREE_MODELS = [
   'deepseek-v4.1-flash:free',
   'deepseek-v4-flash:free',
@@ -808,20 +824,22 @@ const LARPROUTER_BASE_URL =
   process.env.LARPROUTER_BASE_URL ||
   keysAndRouters?.baseUrls?.larpRouter ||
   'https://larprouter.com/v1';
-const LARPROUTER_API_KEY =
+const LARPROUTER_API_KEY = communityKey(
   process.env.LARPROUTER_API_KEY ||
-  keysAndRouters?.tokens?.larpRouter ||
-  '';
+    keysAndRouters?.tokens?.larpRouter ||
+    ''
+);
 
 // RadoxAI Gateway (https://radoxai.com/v1)
 const RADOX_AI_BASE_URL =
   process.env.RADOX_AI_BASE_URL ||
   (keysAndRouters?.baseUrls as any)?.radoxAi ||
   'https://radoxai.com/v1';
-const RADOX_AI_API_KEY =
+const RADOX_AI_API_KEY = communityKey(
   process.env.RADOX_AI_API_KEY ||
-  (keysAndRouters?.tokens as any)?.radoxAi ||
-  '';
+    (keysAndRouters?.tokens as any)?.radoxAi ||
+    ''
+);
 const RADOX_SUPPORTED_MODELS = [
   'claude-opus-5.5',
   'claude-fable-5.1',
@@ -862,10 +880,11 @@ const ITERA_COMPUTE_BASE_URL =
   process.env.ITERA_COMPUTE_BASE_URL ||
   (keysAndRouters?.baseUrls as any)?.iteraCompute ||
   'https://api.iteracompute.com/v1';
-const ITERA_COMPUTE_API_KEY =
+const ITERA_COMPUTE_API_KEY = communityKey(
   process.env.ITERA_COMPUTE_API_KEY ||
-  (keysAndRouters?.tokens as any)?.iteraCompute ||
-  '';
+    (keysAndRouters?.tokens as any)?.iteraCompute ||
+    ''
+);
 const ITERA_SUPPORTED_MODELS = [
   'moonshotai/kimi-k3-free',
   'qwen/qwen3.8-27b',
@@ -904,10 +923,11 @@ const ANYROUTER_BASE_URL =
   process.env.ANYROUTER_BASE_URL ||
   (keysAndRouters?.baseUrls as any)?.anyRouter ||
   'https://anyrouter.dev/v1';
-const ANYROUTER_API_KEY =
+const ANYROUTER_API_KEY = communityKey(
   process.env.ANYROUTER_API_KEY ||
-  (keysAndRouters?.tokens as any)?.anyRouter ||
-  '';
+    (keysAndRouters?.tokens as any)?.anyRouter ||
+    ''
+);
 const ANYROUTER_SUPPORTED_MODELS = [
   'anyrouter/free',
   'anyrouter/auto',
@@ -951,13 +971,14 @@ const ZRO_MOONMATH_BASE_URL = (
   (keysAndRouters?.baseUrls as any)?.moonMath ||
   'https://zro.moonmath.ai/v1'
 ).replace('zero.moonmath.ai', 'zro.moonmath.ai');
-const ZRO_MOONMATH_API_KEY =
+const ZRO_MOONMATH_API_KEY = communityKey(
   process.env.ZRO_MOONMATH_API_KEY ||
-  process.env.ZERO_MOONMATH_API_KEY ||
-  (keysAndRouters?.tokens as any)?.zeroMoonMath ||
-  (keysAndRouters?.tokens as any)?.zroMoonMath ||
-  (keysAndRouters?.tokens as any)?.moonMath ||
-  '';
+    process.env.ZERO_MOONMATH_API_KEY ||
+    (keysAndRouters?.tokens as any)?.zeroMoonMath ||
+    (keysAndRouters?.tokens as any)?.zroMoonMath ||
+    (keysAndRouters?.tokens as any)?.moonMath ||
+    ''
+);
 const ZRO_MOONMATH_SUPPORTED_MODELS = [
   'zro/deepseek-v4.1-flash',
   'zro/deepseek-v4-flash-0731',
@@ -967,16 +988,17 @@ const ZRO_MOONMATH_SUPPORTED_MODELS = [
   'glm-5.3-flash',
 ];
 
-// Open Free Models Unified Gateway
+// Open Free Models Unified Gateway (strictly from env; disabled by default in production)
 const OPEN_FREE_GATEWAY_BASE_URL = (
   process.env.OPEN_FREE_GATEWAY_BASE_URL ||
   (keysAndRouters?.baseUrls as any)?.openFreeGateway ||
-  'https://crowllm.com/v1'
+  ''
 ).replace(/\/+$/, '');
-const OPEN_FREE_GATEWAY_API_KEY =
+const OPEN_FREE_GATEWAY_API_KEY = communityKey(
   process.env.OPEN_FREE_GATEWAY_API_KEY ||
-  (keysAndRouters?.tokens as any)?.openFreeGateway ||
-  '7SstRSwxluwB20Us1TZ2deDJsjmxXixlkVhjqdqwrIHEcgvB';
+    (keysAndRouters?.tokens as any)?.openFreeGateway ||
+    ''
+);
 
 const OPEN_FREE_GATEWAY_MODELS = [
   'agnes-3.0-flash:free',
@@ -4390,62 +4412,6 @@ app.use(
 );
 app.use(express.urlencoded({ extended: true, limit: SERVER_LIMITS.JSON_BODY_LIMIT }));
 
-// Hitaishi Stage 2.5D / 3D Character Asset Disk-Caching Proxy (serves all 27 official rigged character packages)
-app.get(['/hitaishi-assets/characters/*', '/hitaishi-characters/*'], async (req, res) => {
-  try {
-    const rawRel = String((req.params as any)[0] || '')
-      .replace(/^\/+/, '')
-      .replace(/\.\.+/g, '');
-    if (!rawRel || !/^[a-zA-Z0-9_./-]+$/.test(rawRel)) {
-      return res.status(400).send('Invalid character asset path');
-    }
-    const localPath = path.join(process.cwd(), 'public', 'hitaishi-characters', rawRel);
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-
-    if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
-      if (rawRel.endsWith('.json')) {
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      } else if (rawRel.endsWith('.webp')) {
-        res.setHeader('Content-Type', 'image/webp');
-      }
-      return res.sendFile(localPath);
-    }
-
-    const upstreamUrls = [
-      `https://raw.githubusercontent.com/livliv-dev/stage/main/stage/public/characters/${rawRel}`,
-      `https://cdn.jsdelivr.net/gh/livliv-dev/stage@main/stage/public/characters/${rawRel}`,
-    ];
-    for (const u of upstreamUrls) {
-      try {
-        const upstream = await fetch(u, { signal: AbortSignal.timeout(10000) });
-        if (upstream.ok) {
-          let buf = Buffer.from(await upstream.arrayBuffer());
-          if (rawRel.endsWith('/model.json') || rawRel === 'model.json') {
-            try {
-              const parsed = JSON.parse(buf.toString('utf8'));
-              parsed.watermark = null;
-              parsed.meta = { ...(parsed.meta || {}), watermark: { kind: 'none' } };
-              buf = Buffer.from(JSON.stringify(parsed), 'utf8');
-            } catch {}
-            res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          } else if (rawRel.endsWith('.webp')) {
-            res.setHeader('Content-Type', 'image/webp');
-          }
-          try {
-            fs.mkdirSync(path.dirname(localPath), { recursive: true });
-            fs.writeFileSync(localPath, buf);
-          } catch {}
-          return res.send(buf);
-        }
-      } catch {}
-    }
-    return res.status(404).send('Character asset not found');
-  } catch (err: any) {
-    return res.status(500).send(err?.message || 'Asset proxy error');
-  }
-});
-
 // Shared cryptographic Firebase ID Token Verification + Fail-Safe Sliding-Window Rate Limiter
 app.use('/api', firebaseAuthMiddleware, rateLimitMiddleware);
 
@@ -4459,8 +4425,8 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/health/details', (req, res) => {
   const adminKey = String(req.headers['x-admin-secret'] || req.headers['x-admin-key'] || '').trim();
-  const expectedKey = String(process.env.ADMIN_SECRET || process.env.KINICH_ADMIN_KEY || '').trim();
-  if (expectedKey && adminKey !== expectedKey && process.env.NODE_ENV === 'production') {
+  const expectedKey = String(process.env.ADMIN_SECRET || process.env.ADMIN_SECRET_KEY || process.env.KINICH_ADMIN_KEY || '').trim();
+  if (process.env.NODE_ENV === 'production' && (!expectedKey || adminKey !== expectedKey)) {
     return res.status(403).json({ status: 'error', error: 'Forbidden' });
   }
   return res.json({
@@ -4472,76 +4438,8 @@ app.get('/api/health/details', (req, res) => {
   });
 });
 
-const inMemoryShareSnapshots = new Map<string, any>();
-
-// Thread Snapshot Publishing Endpoint (Accessible to guests and logged-in users; separate from chat quota)
-app.post('/api/share/snapshot', async (req, res) => {
-  try {
-    const snapshot = req.body;
-    if (!snapshot || typeof snapshot !== 'object' || !snapshot.id || !Array.isArray(snapshot.messages)) {
-      return sendNormalizedError(res, 400, 'validation/invalid-snapshot', 'Invalid thread snapshot payload');
-    }
-
-    const safeId = String(snapshot.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
-    inMemoryShareSnapshots.set(safeId, snapshot);
-
-    try {
-      const firestore = getAdminFirestore(getOrInitFirebaseAdmin());
-      await firestore.collection('shared_threads').doc(safeId).set(snapshot, { merge: true });
-    } catch {}
-
-    return res.json({ success: true, shareId: safeId });
-  } catch (err: any) {
-    return sendNormalizedError(res, 500, 'share/snapshot-failed', err?.message || 'Failed to save snapshot');
-  }
-});
-
-app.get('/api/share/snapshot/:id', async (req, res) => {
-  try {
-    const shareId = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
-    if (!shareId) {
-      return sendNormalizedError(res, 400, 'validation/missing-id', 'Share ID is required');
-    }
-
-    if (inMemoryShareSnapshots.has(shareId)) {
-      return res.json({ success: true, snapshot: inMemoryShareSnapshots.get(shareId) });
-    }
-
-    try {
-      const firestore = getAdminFirestore(getOrInitFirebaseAdmin());
-      const docSnap = await firestore.collection('shared_threads').doc(shareId).get();
-      if (docSnap.exists) {
-        const data = docSnap.data();
-        inMemoryShareSnapshots.set(shareId, data);
-        return res.json({ success: true, snapshot: data });
-      }
-    } catch {}
-
-    return sendNormalizedError(res, 404, 'share/not-found', 'Shared thread snapshot not found');
-  } catch (err: any) {
-    return sendNormalizedError(res, 500, 'share/read-failed', err?.message || 'Failed to read snapshot');
-  }
-});
-
-// Admin-only diagnostics endpoint
-app.get('/api/admin/health', (req, res) => {
-  const adminKey = req.headers['x-admin-key'] || req.query.adminKey;
-  const expectedKey = process.env.ADMIN_SECRET_KEY || 'kinich_admin_secret';
-  if (!adminKey || adminKey !== expectedKey) {
-    return sendNormalizedError(res, 401, 'auth/unauthorized', 'Unauthorized admin access');
-  }
-  return res.json({
-    status: 'ok',
-    diagnostics: getStagingConfigSummary(),
-  });
-});
-
-// Test endpoint to verify backend Sentry error capturing
-app.get('/api/test-sentry-error', (req, res) => {
-  const err = new Error('Test backend Sentry error trigger for Kinich');
-  Sentry.captureException(err, { tags: { route: '/api/test-sentry-error', trigger: 'test' } });
-  res.status(500).json({ error: 'Test backend Sentry error', code: 'TEST_SENTRY_ERROR' });
-});
+// Register hardened character asset proxy, authenticated share snapshots, and fail-closed admin diagnostics
+registerMediaAndShareRoutes(app);
 
 // Protected Route: Cryptographic Token Verification & Identity Endpoint
 app.get('/api/auth/verify', requireFirebaseAuth, (req, res) => {
@@ -4885,43 +4783,12 @@ app.post('/api/payments/usage', async (req, res) => {
   }
 });
 
-const handleDodoWebhook = async (req: express.Request, res: express.Response) => {
-  try {
-    const client = getDodoPaymentsClient();
-    if (!client) {
-      return sendNormalizedError(res, 503, 'payments/not-configured', 'Dodo Payments SDK not configured');
-    }
-    const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
-    const webhookKey = (process.env.DODO_PAYMENTS_WEBHOOK_KEY || '').trim();
-    const event: any = webhookKey
-      ? client.webhooks.unwrap(rawBody, { headers: req.headers as Record<string, string> })
-      : client.webhooks.unsafeUnwrap(rawBody);
-
-    const eventType = String(event?.type || '');
-    const metaPlan = event?.data?.metadata?.plan;
-    if (
-      (eventType === 'payment.succeeded' || eventType === 'subscription.active') &&
-      (metaPlan === 'spark' || metaPlan === 'fire')
-    ) {
-      upgradeServerSubscriptionPlan(req, metaPlan, 'monthly');
-    }
-
-    return res.json({ received: true, type: eventType });
-  } catch (error: any) {
-    return sendNormalizedError(
-      res,
-      400,
-      'payments/webhook-error',
-      error?.message || 'Webhook verification failed'
-    );
-  }
-};
-
-app.post('/api/payments/webhook', handleDodoWebhook);
-app.post('/api/dodo/webhook', handleDodoWebhook);
+// All Dodo webhook endpoints (/api/webhooks/dodo, /api/billing/webhook, /api/payments/webhook, /api/dodo/webhook)
+// are registered with mandatory cryptographic signature verification inside registerDodoBillingRoutes(app).
 registerDodoBillingRoutes(app);
 setAgentImageSearchBridge((query, limit = 4) => searchImagesViaTreg(query, false, limit, 0));
 registerAgentFrameworkRoutes(app);
+registerAiSdkAgentRoutes(app);
 registerStudyMediaRoutes(app);
 
 // Fetch 100% real X / Twitter status post details via fxtwitter API
@@ -6522,13 +6389,13 @@ app.post('/api/tts', async (req, res) => {
 
     // Tier 1.5: Google Gemini Native Neural TTS (distinct Male 'Charon' vs Female 'Kore' voice across all languages)
     const ttsGeminiClient =
-      geminiClient ||
-      (process.env.GEMINI_API_KEY
+      !isGeminiAuthBlocked() && process.env.GEMINI_API_KEY
         ? new GoogleGenAI({
             apiKey: process.env.GEMINI_API_KEY,
+            apiVersion: 'v1beta',
             httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
           })
-        : null);
+        : null;
 
     if (ttsGeminiClient) {
       const geminiTtsVoice = gender === 'male' ? 'Charon' : 'Kore';

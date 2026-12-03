@@ -61,7 +61,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'ownerId', 'title', 'createdAt', 'messages']) &&
         data.keys().hasOnly(['id', 'ownerId', 'title', 'createdAt', 'messages']) &&
         data.id is string && data.id == shareId && data.id.size() <= 128 &&
-        data.ownerId is string && data.ownerId.size() <= 128 &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128 &&
         data.title is string && data.title.size() <= 200 &&
         data.createdAt is number &&
         data.messages is list && data.messages.size() <= 200;
@@ -423,17 +423,7 @@ service cloud.firestore {
       match /quotas/{quotaDate} {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(quotaDate);
         allow list: if isOwner(userId) && existing().userId == request.auth.uid;
-        allow create: if isOwner(userId) && isValidId(userId) && isValidId(quotaDate) && isValidUserDailyQuota(incoming(), userId, quotaDate);
-        allow update: if resource != null && isOwner(userId) && isValidId(userId) && isValidId(quotaDate) && isValidUserDailyQuota(incoming(), userId, quotaDate) &&
-          incoming().quotaDate == existing().quotaDate &&
-          incoming().userId == existing().userId &&
-          incoming().messagesUsed >= existing().messagesUsed &&
-          incoming().filesUploaded >= existing().filesUploaded &&
-          incoming().searchesUsed >= existing().searchesUsed &&
-          incoming().deepResearchUsed >= existing().deepResearchUsed &&
-          incoming().pdfStudyUsed >= existing().pdfStudyUsed &&
-          incoming().tokensUsed >= existing().tokensUsed;
-        allow delete: if false;
+        allow create, update, delete: if false;
       }
 
       match /preferences/{prefId} {
@@ -450,7 +440,7 @@ service cloud.firestore {
     match /shared_threads/{shareId} {
       allow get: if isValidId(shareId);
       allow list: if false;
-      allow create: if isValidId(shareId) && isValidSharedThread(incoming(), shareId);
+      allow create: if isSignedIn() && isValidId(shareId) && isValidSharedThread(incoming(), shareId);
       allow update: if false;
       allow delete: if resource != null && isSignedIn() && isValidId(shareId) && existing().ownerId == request.auth.uid;
     }
@@ -470,13 +460,15 @@ service cloud.firestore {
     match /quiz_battles/{battleId} {
       allow get: if isValidId(battleId);
       allow list: if false;
-      allow create: if isValidId(battleId) && isValidQuizBattle(incoming(), battleId);
-      allow update: if resource != null && isValidId(battleId) && isValidQuizBattle(incoming(), battleId) &&
+      allow create: if isSignedIn() && isValidId(battleId) && isValidQuizBattle(incoming(), battleId);
+      allow update: if resource != null && isSignedIn() && isValidId(battleId) && isValidQuizBattle(incoming(), battleId) &&
         incoming().id == existing().id &&
         incoming().title == existing().title &&
         incoming().topic == existing().topic &&
         incoming().creatorName == existing().creatorName &&
         incoming().createdAt == existing().createdAt &&
+        incoming().entries.size() >= existing().entries.size() &&
+        incoming().updatedAt >= existing().updatedAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['entries', 'updatedAt']);
       allow delete: if false;
     }

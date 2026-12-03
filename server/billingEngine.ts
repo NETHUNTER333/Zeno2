@@ -12,6 +12,7 @@ import {
   getDodoPaymentsEnvironment,
   getDodoPaymentsWebhookKey,
   getDodoProductIds,
+  isBillingEphemeralCacheMode,
   isTestRuntime as configIsTestRuntime,
   sanitizeErrorMessage,
   sendNormalizedError,
@@ -466,13 +467,15 @@ function isTestRuntime(): boolean {
 // ============================================================================
 
 let billingDb: Database.Database | null = null;
+const hydratedUserTimestamps = new Map<string, number>();
+const BILLING_HYDRATE_TTL_MS = 15_000;
 
 export function getBillingDb(): Database.Database {
   if (billingDb) return billingDb;
 
-  const isTest = isTestRuntime();
+  const useInMemoryCache = isTestRuntime() || isBillingEphemeralCacheMode();
   let dbPath = ':memory:';
-  if (!isTest) {
+  if (!useInMemoryCache) {
     const dataDir = getDataDir();
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
@@ -481,7 +484,9 @@ export function getBillingDb(): Database.Database {
   }
 
   billingDb = new Database(dbPath);
-  billingDb.pragma('journal_mode = WAL');
+  if (dbPath !== ':memory:') {
+    billingDb.pragma('journal_mode = WAL');
+  }
 
   const migrationPath = path.resolve(process.cwd(), 'migrations', '001_dodo_billing.sql');
   if (fs.existsSync(migrationPath)) {
@@ -508,6 +513,7 @@ export function getBillingDb(): Database.Database {
 }
 
 export function resetBillingDbForTests(): void {
+  hydratedUserTimestamps.clear();
   if (billingDb) {
     try {
       billingDb.exec(`
@@ -817,10 +823,18 @@ function mergeRefundIntoSqlite(db: Database.Database, row: Record<string, any>):
   );
 }
 
-export async function ensureBillingUserHydrated(uid: string | null | undefined): Promise<void> {
+export async function ensureBillingUserHydrated(
+  uid: string | null | undefined,
+  options?: { force?: boolean }
+): Promise<void> {
   if (!uid || uid === 'guest') return;
   const adapter = getServerFirestoreAdapter();
   if (!adapter) return;
+  const now = Date.now();
+  const lastHydrated = hydratedUserTimestamps.get(uid) || 0;
+  if (!options?.force && !isTestRuntime() && now - lastHydrated < BILLING_HYDRATE_TTL_MS) {
+    return;
+  }
   const db = getBillingDb();
 
   try {
@@ -838,6 +852,7 @@ export async function ensureBillingUserHydrated(uid: string | null | undefined):
       for (const r of remoteRefunds) mergeRefundIntoSqlite(db, r.data);
     });
     tx();
+    hydratedUserTimestamps.set(uid, Date.now());
   } catch (err) {
     logFirestoreSyncWarning('billingHydrateUser', err);
   }
@@ -2881,9 +2896,23 @@ export function registerDodoBillingRoutes(app: Express): void {
     }
   });
 
-  // 10. POST /api/webhooks/dodo — Verified Dodo Webhook Endpoint (raw body signature verification)
+  // 10. POST /api/webhooks/dodo (and aliases) — Fail-Closed Verified Dodo Webhook Endpoint
   const webhookHandler = async (req: Request, res: Response) => {
     try {
+      const webhookKey = getDodoPaymentsWebhookKey();
+      const webhookId = String(req.headers['webhook-id'] || '').trim();
+      const webhookSignature = String(req.headers['webhook-signature'] || '').trim();
+      const webhookTimestamp = String(req.headers['webhook-timestamp'] || '').trim();
+
+      if (!webhookKey || !webhookId || !webhookSignature || !webhookTimestamp) {
+        return sendNormalizedError(
+          res,
+          401,
+          'webhooks/invalid-signature',
+          'Missing required webhook signature headers or webhook signing key'
+        );
+      }
+
       const client = getDodoClient();
       if (!client) {
         return sendNormalizedError(res, 503, 'webhooks/not-configured', 'Dodo Payments SDK not configured');
@@ -2895,20 +2924,6 @@ export function registerDodoBillingRoutes(app: Express): void {
           : typeof req.body === 'string'
           ? req.body
           : JSON.stringify(req.body || {});
-
-      const webhookKey = getDodoPaymentsWebhookKey();
-      const webhookId = String(req.headers['webhook-id'] || '').trim();
-      const webhookSignature = String(req.headers['webhook-signature'] || '').trim();
-      const webhookTimestamp = String(req.headers['webhook-timestamp'] || '').trim();
-
-      if (!webhookId || !webhookSignature || !webhookTimestamp || !webhookKey) {
-        return sendNormalizedError(
-          res,
-          401,
-          'webhooks/invalid-signature',
-          'Missing required webhook signature headers or webhook key'
-        );
-      }
 
       let unwrapped: any;
       try {
@@ -2941,6 +2956,9 @@ export function registerDodoBillingRoutes(app: Express): void {
           refundId: String(wData?.refund_id || wData?.id || '').trim() || null,
           webhookId,
         });
+        if (outcome.uid) {
+          hydratedUserTimestamps.delete(outcome.uid);
+        }
       }
 
       // Sync quota ledger if a user's plan changed
@@ -2973,4 +2991,6 @@ export function registerDodoBillingRoutes(app: Express): void {
 
   app.post('/api/webhooks/dodo', webhookHandler);
   app.post('/api/billing/webhook', webhookHandler);
+  app.post('/api/payments/webhook', webhookHandler);
+  app.post('/api/dodo/webhook', webhookHandler);
 }

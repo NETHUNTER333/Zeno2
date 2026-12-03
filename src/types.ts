@@ -333,6 +333,66 @@ export interface ChatMessage {
   reaction?: 'good' | 'bad' | null;
   agentReply?: AgentReplyCard;
   agentReplies?: AgentReplyCard[];
+  orchestrationTrace?: AgentOrchestrationTrace;
+}
+
+export type AgentOrchestrationMode = 'auto' | 'research' | 'study' | 'council';
+
+export interface AgentToolCallTrace {
+  id: string;
+  agentId: string;
+  agentName: string;
+  toolName: string;
+  argsPreview: string;
+  resultPreview?: string;
+  status: 'running' | 'completed' | 'error' | 'approval_required' | 'denied';
+  durationMs?: number;
+  error?: string;
+}
+
+export interface AgentHandoffTrace {
+  id: string;
+  fromAgentId: string;
+  toAgentId: string;
+  toAgentName: string;
+  task: string;
+  status: 'running' | 'completed' | 'error';
+  summary?: string;
+  stepsCount?: number;
+  durationMs?: number;
+}
+
+export interface AgentPendingApproval {
+  approvalId: string;
+  runId: string;
+  toolName: string;
+  args: Record<string, any>;
+  signature: string;
+  reason: string;
+  decision?: 'approved' | 'denied';
+}
+
+export interface AgentVerificationSummary {
+  verified: boolean;
+  confidence: 'high' | 'medium' | 'low';
+  notes: string;
+  sourcesChecked: number;
+}
+
+export interface AgentOrchestrationTrace {
+  runId?: string;
+  mode: AgentOrchestrationMode;
+  status: 'running' | 'completed' | 'error';
+  modelUsed?: string;
+  providerUsed?: string;
+  totalSteps: number;
+  totalTokens?: number;
+  durationMs?: number;
+  handoffs: AgentHandoffTrace[];
+  toolCalls: AgentToolCallTrace[];
+  verification?: AgentVerificationSummary;
+  pendingApproval?: AgentPendingApproval;
+  error?: string;
 }
 
 export interface TregStatus {
