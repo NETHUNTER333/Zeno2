@@ -84,6 +84,7 @@ import { StudyFormulaScratchpad } from './StudyFormulaScratchpad';
 import { InstantSnapSolveModal } from './InstantSnapSolveModal';
 import { TwoHostPodcastStudio } from './TwoHostPodcastStudio';
 import { ArxivEditorialReader } from './ArxivEditorialReader';
+import { AgentRuns } from './ui/agent-runs';
 import { exportAnkiApkg, exportAnkiTxt } from '../lib/ankiExport';
 import { StudyLanguageDropdown } from './CustomSearchSelect';
 import {
@@ -4310,6 +4311,52 @@ ${fullTranscriptText}`;
                         <span className="truncate">{st.label}</span>
                       </div>
                     ))}
+                  </div>
+
+                  {/* Shadcn AgentRuns live parallel sub-agent status card */}
+                  <div className="pt-2">
+                    <AgentRuns
+                      isDark={isDark}
+                      runs={[
+                        {
+                          id: 'study-transcript-agent',
+                          name: 'Transcript & Source Parser',
+                          status: segments.length > 0 ? 'done' : 'running',
+                          step:
+                            segments.length > 0
+                              ? `Extracted ${segments.length} timestamped sections`
+                              : 'Extracting source transcript & document structure',
+                          startedAt: Date.now() - Math.max(1000, loadingElapsedSec * 1000),
+                          endedAt: segments.length > 0 ? Date.now() - Math.max(200, (loadingElapsedSec - 2) * 1000) : undefined,
+                        },
+                        {
+                          id: 'study-summary-agent',
+                          name: 'Chapter & Concept Synthesizer',
+                          status:
+                            segments.length === 0
+                              ? 'queued'
+                              : loadingElapsedSec < 12
+                              ? 'running'
+                              : 'done',
+                          step:
+                            loadingElapsedSec < 12
+                              ? 'Synthesizing structured study guide & core thesis'
+                              : 'Structured chapter breakdown complete',
+                          startedAt: segments.length > 0 ? Date.now() - Math.max(1000, loadingElapsedSec * 1000) : undefined,
+                          endedAt: loadingElapsedSec >= 12 ? Date.now() : undefined,
+                        },
+                        {
+                          id: 'study-quiz-agent',
+                          name: 'Diagnostic Quiz & Flashcard Agent',
+                          status:
+                            segments.length === 0 || loadingElapsedSec < 8
+                              ? 'queued'
+                              : 'running',
+                          step: 'Generating grounded active-recall questions & flashcards',
+                          startedAt: segments.length > 0 ? Date.now() - Math.max(500, (loadingElapsedSec - 2) * 1000) : undefined,
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
 

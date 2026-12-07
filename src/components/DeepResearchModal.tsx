@@ -35,6 +35,7 @@ import {
 import { ChatInput } from './kobra/chat-input';
 import { ModelOption, GROK_MODELS } from './GrokModelPicker';
 import { GrokLogo } from './GrokLogo';
+import { AgentRuns, buildResearchAgentRuns } from './ui/agent-runs';
 import {
   DeepResearchHistoryStore,
   DeepResearchRecord,
@@ -1999,6 +2000,31 @@ STRICT RULES:
                 </div>
               </div>
             )}
+
+            {/* Multi-Agent Research Pipeline Card (AgentRuns) */}
+            <div className="pt-2">
+              <AgentRuns
+                isDark={isDark}
+                defaultCollapsed={false}
+                titleOverride={{
+                  value: 'research-pipeline-ready',
+                  node: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="font-semibold">Deep Research Agent Runs</span>
+                      <span className="opacity-60 font-normal text-xs">
+                        · 4 parallel research sub-agents ready
+                      </span>
+                    </span>
+                  ),
+                }}
+                runs={buildResearchAgentRuns({
+                  isStreaming: false,
+                  stage: 'completed',
+                  queries: ['Academic & ArXiv scan', 'Live web grounding', 'Citation verification'],
+                  sourcesCount: 12,
+                })}
+              />
+            </div>
           </div>
         </div>
       ) : (
@@ -2098,6 +2124,28 @@ STRICT RULES:
                     >
                       {turn.question}
                     </h2>
+                  </div>
+
+                  {/* Shadcn AgentRuns live parallel sub-agent status card for Deep Research */}
+                  <div className="mb-3.5" data-testid="deep-research-agent-runs">
+                    <AgentRuns
+                      isDark={isDark}
+                      defaultCollapsed={!isCurrentTurnSearching && !isCurrentTurnStreaming}
+                      runs={buildResearchAgentRuns({
+                        isStreaming: isCurrentTurnSearching || isCurrentTurnStreaming,
+                        stage: isCurrentTurnSearching
+                          ? 'searching'
+                          : isCurrentTurnStreaming && blocks.length < 2
+                          ? 'reading'
+                          : isCurrentTurnStreaming
+                          ? 'synthesizing'
+                          : 'completed',
+                        queries: [turn.question],
+                        sourcesCount: turnSources.length,
+                        startedAt: turn.createdAt ? turn.createdAt - (turn.durationSec || 4) * 1000 : undefined,
+                        endedAt: !isCurrentTurnSearching && !isCurrentTurnStreaming ? turn.createdAt : undefined,
+                      })}
+                    />
                   </div>
 
                   {/* Sources Carousel for this turn */}

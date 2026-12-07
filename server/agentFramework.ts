@@ -317,6 +317,7 @@ export interface AgentLlmCallOptions {
   responseMimeType?: string;
   timeoutMs?: number;
   preferredProvider?: string;
+  isResearch?: boolean;
 }
 
 export interface AgentLlmCallResult {
@@ -505,12 +506,14 @@ export function setAgentImageSearchBridge(bridge: ImageSearchBridge) {
 }
 
 export async function callAgentLlm(options: AgentLlmCallOptions): Promise<AgentLlmCallResult | null> {
-  const timeoutMs = options.timeoutMs || 14000;
+  const timeoutMs = options.timeoutMs || 18000;
+  let bridgeErrMsg = '';
 
   // 1. Primary: Use main server inference engine if bridged
   if (agentLlmBridge) {
+    let bridgeTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const bridgeRes = await agentLlmBridge(
+      const bridgePromise = agentLlmBridge(
         [
           {
             role: 'system',
@@ -522,23 +525,35 @@ export async function callAgentLlm(options: AgentLlmCallOptions): Promise<AgentL
           },
           { role: 'user', content: options.prompt },
         ],
-        'zro/deepseek-v4.1-flash'
+        options.preferredProvider || 'zro/deepseek-v4.1-flash',
+        Boolean(options.isResearch)
       );
+      const timeoutPromise = new Promise<null>((_, reject) => {
+        bridgeTimer = setTimeout(() => reject(new Error('Bridge LLM timeout')), timeoutMs);
+      });
+      const bridgeRes = await Promise.race([bridgePromise, timeoutPromise]);
       if (bridgeRes && bridgeRes.text) {
         const text = bridgeRes.text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-        return {
-          text,
-          provider: bridgeRes.modelUsed || 'kinich-engine',
-          model: bridgeRes.modelUsed || 'zro/deepseek-v4.1-flash',
-          tokensUsed: bridgeRes.totalTokens || Math.ceil(text.length / 4),
-        };
+        if (text) {
+          return {
+            text,
+            provider: bridgeRes.modelUsed || 'kinich-engine',
+            model: bridgeRes.modelUsed || 'zro/deepseek-v4.1-flash',
+            tokensUsed: bridgeRes.totalTokens || Math.ceil(text.length / 4),
+          };
+        }
       }
     } catch (err: any) {
-      console.warn('[callAgentLlm] Bridge call error, trying external providers:', err?.message);
+      bridgeErrMsg = err?.message || 'Bridge unavailable';
+    } finally {
+      if (bridgeTimer) clearTimeout(bridgeTimer);
     }
   }
 
   const externalProviders = getExternalLlmProviders();
+  if (bridgeErrMsg && externalProviders.length === 0 && !getGeminiClient()) {
+    console.warn('[callAgentLlm] All LLM providers unavailable:', bridgeErrMsg);
+  }
 
   // Try external non-Gemini providers if available
 

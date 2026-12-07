@@ -4,12 +4,41 @@ import {
   GoogleAuthProvider,
   linkWithCredential,
   linkWithPopup,
+  onAuthStateChanged,
   signInWithCredential,
   signInWithPopup,
   signOut as firebaseSignOut,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { auth, ensureUserProfileInFirestore } from './firebase';
+import {
+  clearWorkspaceAccessToken,
+  getWorkspaceAccessToken,
+  hasWorkspaceAccessToken,
+  setWorkspaceAccessToken,
+  WORKSPACE_SCOPES,
+} from './workspaceToken';
+
+export {
+  clearWorkspaceAccessToken,
+  getWorkspaceAccessToken,
+  hasWorkspaceAccessToken,
+  setWorkspaceAccessToken,
+  WORKSPACE_SCOPES,
+};
+
+// Clear in-memory Google Workspace OAuth token whenever the Firebase user signs out
+try {
+  if (auth && typeof onAuthStateChanged === 'function') {
+    onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        clearWorkspaceAccessToken();
+      }
+    });
+  }
+} catch {
+  // Ignore in unit test environments where auth may be mocked
+}
 
 export type GoogleAuthErrorKind =
   | 'cancelled'
@@ -275,20 +304,32 @@ export async function signInWithGoogleWithDeps(
         user = signed.user;
       }
     } else {
-      // Web browser: preserve Firebase JS SDK popup sign-in.
+      // Web browser: preserve Firebase JS SDK popup sign-in and request Google Workspace scopes.
       const provider = new GoogleAuthProvider();
+      WORKSPACE_SCOPES.forEach((scope) => provider.addScope(scope));
 
       if (existingUser?.isAnonymous) {
         try {
           const linked = await deps.linkWithPopup(existingUser, provider);
+          const linkedCred = GoogleAuthProvider.credentialFromResult(linked as any);
+          if (linkedCred?.accessToken) {
+            setWorkspaceAccessToken(linkedCred.accessToken);
+          }
           user = linked.user;
           guestUpgraded = true;
         } catch (linkErr: any) {
           if (linkErr?.code === 'auth/credential-already-in-use') {
             const pendingCred = GoogleAuthProvider.credentialFromError(linkErr);
+            if (pendingCred?.accessToken) {
+              setWorkspaceAccessToken(pendingCred.accessToken);
+            }
             const signed = pendingCred
               ? await deps.signInWithCredential(pendingCred)
               : await deps.signInWithPopup(provider);
+            const signedCred = GoogleAuthProvider.credentialFromResult(signed as any);
+            if (signedCred?.accessToken) {
+              setWorkspaceAccessToken(signedCred.accessToken);
+            }
             user = signed.user;
             guestMergeSkipped = true;
             notice = UNMERGED_GUEST_NOTICE;
@@ -298,6 +339,10 @@ export async function signInWithGoogleWithDeps(
         }
       } else {
         const signed = await deps.signInWithPopup(provider);
+        const signedCred = GoogleAuthProvider.credentialFromResult(signed as any);
+        if (signedCred?.accessToken) {
+          setWorkspaceAccessToken(signedCred.accessToken);
+        }
         user = signed.user;
       }
     }
@@ -359,7 +404,59 @@ export async function signInWithGoogle(): Promise<GoogleSignInOutcome> {
   return signInWithGoogleWithDeps(defaultDeps);
 }
 
+/**
+ * Explicitly prompts the user to authorize Google Workspace scopes
+ * (Google Calendar, Gmail, Google Tasks, Google Drive) via Firebase GoogleAuthProvider
+ * and caches the resulting OAuth access token strictly in memory.
+ */
+export async function connectGoogleWorkspace(): Promise<{
+  connected: boolean;
+  accessToken: string | null;
+  userEmail?: string | null;
+  error?: string;
+}> {
+  try {
+    const provider = new GoogleAuthProvider();
+    WORKSPACE_SCOPES.forEach((scope) => provider.addScope(scope));
+    provider.setCustomParameters({ prompt: 'consent' });
+
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const token = credential?.accessToken ?? null;
+    setWorkspaceAccessToken(token);
+
+    if (result.user) {
+      try {
+        await ensureUserProfileInFirestore(result.user);
+      } catch {
+        // non-fatal
+      }
+    }
+
+    return {
+      connected: Boolean(token),
+      accessToken: token,
+      userEmail: result.user?.email || null,
+    };
+  } catch (err: any) {
+    const mapped = mapGoogleAuthError(err);
+    if (mapped.kind === 'cancelled') {
+      return {
+        connected: false,
+        accessToken: null,
+        error: 'Google Workspace authorization was cancelled.',
+      };
+    }
+    return {
+      connected: false,
+      accessToken: null,
+      error: mapped.userMessage || err?.message || 'Could not connect Google Workspace.',
+    };
+  }
+}
+
 export async function signOutWithDeps(deps: AuthRuntimeDeps = defaultDeps): Promise<void> {
+  clearWorkspaceAccessToken();
   if (deps.isNativePlatform()) {
     try {
       await deps.nativeSignOut();

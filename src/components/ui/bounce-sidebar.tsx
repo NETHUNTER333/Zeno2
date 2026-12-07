@@ -129,13 +129,13 @@ export function BounceSidebar({
   return (
     <ul
       data-slot="bounce-sidebar"
-      className={cn("relative flex flex-col gap-1 pl-6 list-none", className)}
+      className={cn("relative flex flex-col gap-0.5 pl-4 list-none", className)}
       {...props}
     >
       <span
         ref={dot}
         aria-hidden
-        className="pointer-events-none absolute left-2 top-0 rounded-full transition-opacity duration-150"
+        className="pointer-events-none absolute left-1 top-0 rounded-full transition-opacity duration-150"
         style={{
           width: dotSize,
           height: dotSize,

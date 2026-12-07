@@ -157,6 +157,8 @@ async function waitForAuthReady(timeoutMs = 2500): Promise<void> {
   }
 }
 
+import { getComposioSessionConfig, getWorkspaceAccessToken } from './workspaceToken';
+
 export async function getAuthHeaders(
   extraHeaders: Record<string, string> = {},
   options?: { forceRefresh?: boolean; skipContentType?: boolean }
@@ -165,6 +167,14 @@ export async function getAuthHeaders(
     ...(options?.skipContentType ? {} : { 'Content-Type': 'application/json' }),
     ...extraHeaders,
   };
+  const wsToken = getWorkspaceAccessToken();
+  if (wsToken && !headers['X-Workspace-Access-Token']) {
+    headers['X-Workspace-Access-Token'] = wsToken;
+  }
+  const composioCfg = getComposioSessionConfig();
+  if (composioCfg.apiKey && !headers['X-Composio-Key']) {
+    headers['X-Composio-Key'] = composioCfg.apiKey;
+  }
   try {
     await waitForAuthReady();
     const user = auth.currentUser;

@@ -23,6 +23,21 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('[ErrorBoundary] Unhandled UI error:', error, errorInfo);
+    const msg = String(error?.message || '');
+    const isChunkLoadErr =
+      /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(
+        msg
+      );
+    if (isChunkLoadErr && typeof window !== 'undefined') {
+      try {
+        const lastReload = Number(sessionStorage.getItem('kinich_chunk_reload_at') || '0');
+        if (Date.now() - lastReload > 10_000) {
+          sessionStorage.setItem('kinich_chunk_reload_at', String(Date.now()));
+          window.location.reload();
+          return;
+        }
+      } catch {}
+    }
     Sentry.captureException(error, {
       extra: { componentStack: errorInfo.componentStack },
     });

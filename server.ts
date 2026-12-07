@@ -2265,7 +2265,11 @@ async function generateChatCompletion(
 }
 
 // Bridge main server LLM inference engine to agent framework (Snap & Solve, Agents)
-setAgentLlmBridge(generateChatCompletion);
+setAgentLlmBridge((messages, preferredModel, isResearch = false) =>
+  generateChatCompletion(messages, preferredModel || 'zro/deepseek-v4.1-flash', Boolean(isResearch), null, {
+    reasoningEffort: 'low',
+  })
+);
 
 // Treg credentials (read strictly from environment variables via server/config.ts)
 const TREG_TOKEN = getTregToken();

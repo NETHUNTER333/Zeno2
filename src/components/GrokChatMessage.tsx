@@ -1819,8 +1819,9 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
       ) : (
         /* Assistant Message Layout */
         <div className="relative w-full">
-          {/* Live Rare UI WebSearch Component showing actual sites being searched in real-time */}
-          {!detectImageGenerationIntent(message.searchQueries?.[0] || '') &&
+          {/* Live Rare UI WebSearch Component showing actual sites being searched in real-time (hidden during Agent runs) */}
+          {!message.orchestrationTrace &&
+            !detectImageGenerationIntent(message.searchQueries?.[0] || '') &&
             !/```image-gen/i.test(message.content || '') &&
             ((orderedMessageSources && orderedMessageSources.length > 0) ||
               (message.isStreaming && !cleanedContent && message.loadingMode === 'search')) && (
@@ -1874,6 +1875,7 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
             <AgentOrchestratorTrace
               trace={message.orchestrationTrace}
               isDark={isDark}
+              sourcesCount={orderedMessageSources?.length || 0}
             />
           )}
 

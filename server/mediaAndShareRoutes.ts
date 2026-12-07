@@ -76,7 +76,7 @@ function timingSafeSecretEqual(provided: string, expected: string): boolean {
 }
 
 export function registerMediaAndShareRoutes(app: Express): void {
-  const bundledAssetsRoot = path.resolve(process.cwd(), 'public', 'hitaishi-characters');
+  const bundledAssetsRoot = path.resolve(process.cwd(), 'public', 'hitaishi-assets', 'characters');
 
   // Hitaishi Stage 2.5D / 3D Character Asset Proxy (read-only bundled dir + bounded in-memory LRU cache)
   app.get(['/hitaishi-assets/characters/*', '/hitaishi-characters/*'], async (req: Request, res: Response) => {

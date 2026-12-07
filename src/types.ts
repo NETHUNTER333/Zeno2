@@ -379,15 +379,33 @@ export interface AgentVerificationSummary {
   sourcesChecked: number;
 }
 
+export interface AgentActivatedSkillTrace {
+  id: string;
+  name: string;
+  description?: string;
+  repository: string;
+  recommendedTools?: string[];
+}
+
+export interface AgentLifecycleCallbackTrace {
+  callback: string;
+  timestamp: number;
+  agentId?: string;
+  detail: string;
+}
+
 export interface AgentOrchestrationTrace {
   runId?: string;
   mode: AgentOrchestrationMode;
   status: 'running' | 'completed' | 'error';
+  selectedModelRequested?: string;
   modelUsed?: string;
   providerUsed?: string;
   totalSteps: number;
   totalTokens?: number;
   durationMs?: number;
+  activatedSkills?: AgentActivatedSkillTrace[];
+  callbacksTrace?: AgentLifecycleCallbackTrace[];
   handoffs: AgentHandoffTrace[];
   toolCalls: AgentToolCallTrace[];
   verification?: AgentVerificationSummary;

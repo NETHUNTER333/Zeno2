@@ -12,11 +12,32 @@ import {
   getUserAgentUsage,
   type VaultItemInput,
 } from './agentFramework';
+import {
+  CURATED_SKILL_CATALOG,
+  DEFAULT_COMPOSIO_MCP_URL,
+  DEFAULT_MINDCASE_MCP_URL,
+  getFloviaConfig,
+  getMindcaseApiSchema,
+  installAgentSkill,
+  listComposioMcpTools,
+  listGmailMessages,
+  listGoogleCalendarEvents,
+  listGoogleTasks,
+  loadInstalledAgentSkills,
+  MINDCASE_API_BASE,
+  searchGoogleDriveFiles,
+  searchMindcaseApis,
+  setAgentSkillEnabled,
+} from './agentSkillsAndMcp';
 
 const ORCHESTRATE_REQUEST_SCHEMA = z.object({
   prompt: z.string().trim().min(1, 'Prompt is required').max(6000),
   mode: z.enum(['auto', 'research', 'study', 'council']).optional().default('auto'),
   stream: z.boolean().optional().default(true),
+  selectedModel: z.string().max(160).optional(),
+  activeSkillIds: z.array(z.string().max(80)).max(12).optional(),
+  composioMcpUrl: z.string().url().max(300).optional(),
+  composioApiKey: z.string().max(240).optional(),
   requireWriteApproval: z.boolean().optional().default(false),
   preferredLanguage: z.string().max(48).optional(),
   clientSessionId: z.string().max(96).optional(),
@@ -40,13 +61,238 @@ const APPROVE_REQUEST_SCHEMA = z.object({
   clientSessionId: z.string().max(96).optional(),
 });
 
+const INSTALL_SKILL_SCHEMA = z.object({
+  commandOrRepo: z.string().max(240).optional(),
+  skillName: z.string().max(100).optional(),
+  customMarkdown: z.string().max(12000).optional(),
+});
+
+const TOGGLE_SKILL_SCHEMA = z.object({
+  skillId: z.string().trim().min(1).max(100),
+  enabled: z.boolean(),
+});
+
+const COMPOSIO_TEST_SCHEMA = z.object({
+  mcpUrl: z.string().url().max(300).optional(),
+  apiKey: z.string().max(240).optional(),
+});
+
+const WORKSPACE_PREVIEW_SCHEMA = z.object({
+  service: z.enum(['calendar', 'gmail', 'tasks', 'drive']),
+  query: z.string().max(160).optional(),
+  maxResults: z.number().int().min(1).max(15).optional().default(6),
+});
+
+function extractWorkspaceToken(req: Request): string {
+  const headerVal = req.headers['x-workspace-access-token'];
+  if (typeof headerVal === 'string' && headerVal.trim()) {
+    return headerVal.trim();
+  }
+  return '';
+}
+
+function extractComposioKey(req: Request, bodyKey?: string): string {
+  if (bodyKey && bodyKey.trim()) return bodyKey.trim();
+  const headerVal = req.headers['x-composio-key'];
+  if (typeof headerVal === 'string' && headerVal.trim()) {
+    return headerVal.trim();
+  }
+  return process.env.COMPOSIO_API_KEY?.trim() || '';
+}
+
 export function registerAiSdkAgentRoutes(app: Express): void {
-  // GET /api/agents/sdk/registry — Discover Vercel AI SDK tools, specialist agents, modes & provider health
+  // GET /api/agents/sdk/registry — Discover Vercel AI SDK tools, specialist agents, modes, SKILL.md packages & provider health
   app.get('/api/agents/sdk/registry', (_req: Request, res: Response) => {
     return res.json({
       ok: true,
       ...getAiSdkOrchestratorRegistry(),
     });
+  });
+
+  // GET /api/agents/skills — List installed open-standard SKILL.md packages (.agents/skills/*) and curated catalog
+  app.get('/api/agents/skills', (_req: Request, res: Response) => {
+    const installed = loadInstalledAgentSkills();
+    return res.json({
+      ok: true,
+      installed,
+      catalog: CURATED_SKILL_CATALOG,
+      cliExamples: [
+        'npx skills find',
+        'npx skills add anthropics/skills --list',
+        'npx skills add anthropics/skills --skill frontend-design',
+        'npx skills add uizze/uizze --skill anti-ui-slop',
+        'npx skills add elastic/agent-skills',
+        'npx skills list',
+      ],
+    });
+  });
+
+  // POST /api/agents/skills/install — Install an open-standard Agent Skill from `npx skills add <owner/repo>` or custom SKILL.md
+  app.post('/api/agents/skills/install', (req: Request, res: Response) => {
+    const parsed = INSTALL_SKILL_SCHEMA.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid skill install request.',
+      });
+    }
+    if (!parsed.data.commandOrRepo && !parsed.data.skillName && !parsed.data.customMarkdown) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Provide a repository/CLI command (e.g. "npx skills add anthropics/skills --skill frontend-design") or custom SKILL.md markdown.',
+      });
+    }
+    const skill = installAgentSkill(parsed.data);
+    return res.json({
+      ok: true,
+      skill,
+      installed: loadInstalledAgentSkills(),
+    });
+  });
+
+  // POST /api/agents/skills/toggle — Enable or disable an installed SKILL.md package
+  app.post('/api/agents/skills/toggle', (req: Request, res: Response) => {
+    const parsed = TOGGLE_SKILL_SCHEMA.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid toggle payload.',
+      });
+    }
+    const updated = setAgentSkillEnabled(parsed.data.skillId, parsed.data.enabled);
+    if (!updated) {
+      return res.status(404).json({
+        ok: false,
+        error: `Skill "${parsed.data.skillId}" not found.`,
+      });
+    }
+    return res.json({
+      ok: true,
+      skill: updated,
+      installed: loadInstalledAgentSkills(),
+    });
+  });
+
+  // GET /api/agents/connectors/status — Check Google Workspace & Composio MCP connector status
+  app.get('/api/agents/connectors/status', (req: Request, res: Response) => {
+    const workspaceToken = extractWorkspaceToken(req);
+    const composioKey = extractComposioKey(req);
+    const installedSkills = loadInstalledAgentSkills();
+    return res.json({
+      ok: true,
+      googleWorkspace: {
+        connected: Boolean(workspaceToken),
+        services: ['Google Calendar', 'Gmail', 'Google Tasks', 'Google Drive'],
+        scopes: [
+          'https://www.googleapis.com/auth/calendar.events',
+          'https://www.googleapis.com/auth/gmail.readonly',
+          'https://www.googleapis.com/auth/gmail.compose',
+          'https://www.googleapis.com/auth/tasks',
+          'https://www.googleapis.com/auth/drive.readonly',
+        ],
+      },
+      composioMcp: {
+        endpoint: DEFAULT_COMPOSIO_MCP_URL,
+        hasApiKey: Boolean(composioKey),
+      },
+      flovia: {
+        role: 'default',
+        mcpEndpoint: getFloviaConfig().mcpUrl,
+        configured: Boolean(getFloviaConfig().apiKey),
+      },
+      mindcase: {
+        role: 'fallback',
+        apiBase: MINDCASE_API_BASE,
+        mcpEndpoint: DEFAULT_MINDCASE_MCP_URL,
+        skillsDoc: 'https://mindcase.co/skills.md',
+        hasApiKey: Boolean(process.env.MINDCASE_API_KEY?.trim()),
+        autoFallbackTo: 'flovia',
+      },
+      skills: {
+        installedCount: installedSkills.length,
+        enabledCount: installedSkills.filter((s) => s.enabled).length,
+      },
+    });
+  });
+
+  // GET /api/agents/connectors/mindcase/search — Search Mindcase's 260+ structured web data APIs (no key required)
+  app.get('/api/agents/connectors/mindcase/search', async (req: Request, res: Response) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const limit = Number(req.query.limit || 5);
+    const offset = Number(req.query.offset || 0);
+    if (!q) {
+      return res.status(400).json({ ok: false, error: 'Query parameter "q" is required.' });
+    }
+    const out = await searchMindcaseApis(q, Number.isFinite(limit) ? limit : 5, Number.isFinite(offset) ? offset : 0);
+    return res.status(out.ok ? 200 : 502).json(out);
+  });
+
+  // GET /api/agents/connectors/mindcase/schema — Read input parameters & pricing schema for a Mindcase API id
+  app.get('/api/agents/connectors/mindcase/schema', async (req: Request, res: Response) => {
+    const apiId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+    const expandRaw = typeof req.query.expand === 'string' ? req.query.expand.trim() : '';
+    const expand =
+      expandRaw === 'options' || expandRaw === 'sample' || expandRaw === 'full'
+        ? expandRaw
+        : undefined;
+    if (!apiId) {
+      return res.status(400).json({ ok: false, error: 'Query parameter "id" (group/slug) is required.' });
+    }
+    const out = await getMindcaseApiSchema(apiId, expand);
+    return res.status(out.ok ? 200 : 400).json(out);
+  });
+
+  // POST /api/agents/connectors/composio/test — Probe Composio MCP (https://connect.composio.dev/mcp) and list tools
+  app.post('/api/agents/connectors/composio/test', async (req: Request, res: Response) => {
+    const parsed = COMPOSIO_TEST_SCHEMA.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid Composio MCP test payload.',
+      });
+    }
+    const discovery = await listComposioMcpTools({
+      mcpUrl: parsed.data.mcpUrl || DEFAULT_COMPOSIO_MCP_URL,
+      apiKey: extractComposioKey(req, parsed.data.apiKey),
+    });
+    return res.json({
+      ok: true,
+      ...discovery,
+    });
+  });
+
+  // POST /api/agents/connectors/workspace/preview — Live read preview of Calendar, Gmail, Tasks, or Drive
+  app.post('/api/agents/connectors/workspace/preview', async (req: Request, res: Response) => {
+    const parsed = WORKSPACE_PREVIEW_SCHEMA.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid Workspace preview request.',
+      });
+    }
+    const token = extractWorkspaceToken(req);
+    if (!token) {
+      return res.status(401).json({
+        ok: false,
+        error: 'Google Workspace is not connected. Click "Connect Google Workspace" to sign in and authorize access.',
+      });
+    }
+
+    const { service, query, maxResults } = parsed.data;
+    if (service === 'calendar') {
+      const out = await listGoogleCalendarEvents(token, { maxResults, query });
+      return res.status(out.ok ? 200 : 502).json(out);
+    }
+    if (service === 'gmail') {
+      const out = await listGmailMessages(token, { maxResults, query });
+      return res.status(out.ok ? 200 : 502).json(out);
+    }
+    if (service === 'tasks') {
+      const out = await listGoogleTasks(token, { maxResults });
+      return res.status(out.ok ? 200 : 502).json(out);
+    }
+    const out = await searchGoogleDriveFiles(token, { pageSize: maxResults, query });
+    return res.status(out.ok ? 200 : 502).json(out);
   });
 
   // POST /api/agents/orchestrate — Execute multi-agent Vercel AI SDK tool calling (SSE streaming or JSON)
@@ -78,7 +324,7 @@ export function registerAiSdkAgentRoutes(app: Express): void {
     }
 
     const abortController = new AbortController();
-    req.on('close', () => {
+    res.on('close', () => {
       if (!res.writableEnded) {
         abortController.abort();
       }
@@ -103,6 +349,9 @@ export function registerAiSdkAgentRoutes(app: Express): void {
           }))
       : [];
 
+    const workspaceAccessToken = extractWorkspaceToken(req);
+    const composioApiKey = extractComposioKey(req, body.composioApiKey);
+
     if (!body.stream) {
       const result = await runMultiAgentOrchestration({
         userId,
@@ -110,6 +359,11 @@ export function registerAiSdkAgentRoutes(app: Express): void {
         prompt: body.prompt,
         history: body.history,
         mode: body.mode as OrchestrationMode,
+        selectedModel: body.selectedModel,
+        activeSkillIds: body.activeSkillIds,
+        workspaceAccessToken,
+        composioApiKey,
+        composioMcpUrl: body.composioMcpUrl,
         vaultItems: sanitizedVaultItems,
         agentMemory: body.agentMemory,
         requireWriteApproval: body.requireWriteApproval,
@@ -131,6 +385,17 @@ export function registerAiSdkAgentRoutes(app: Express): void {
       res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
+    const heartbeatTimer = setInterval(() => {
+      if (!res.writableEnded) {
+        try {
+          res.write(`: keepalive ${Date.now()}\n\n`);
+        } catch {
+          clearInterval(heartbeatTimer);
+        }
+      }
+    }, 3000);
+    res.on('close', () => clearInterval(heartbeatTimer));
+
     try {
       await runMultiAgentOrchestration({
         userId,
@@ -138,6 +403,11 @@ export function registerAiSdkAgentRoutes(app: Express): void {
         prompt: body.prompt,
         history: body.history,
         mode: body.mode as OrchestrationMode,
+        selectedModel: body.selectedModel,
+        activeSkillIds: body.activeSkillIds,
+        workspaceAccessToken,
+        composioApiKey,
+        composioMcpUrl: body.composioMcpUrl,
         vaultItems: sanitizedVaultItems,
         agentMemory: body.agentMemory,
         requireWriteApproval: body.requireWriteApproval,
@@ -150,6 +420,7 @@ export function registerAiSdkAgentRoutes(app: Express): void {
     } catch (err: any) {
       writeSse('error', { error: err?.message || 'Agent orchestration failed.' });
     } finally {
+      clearInterval(heartbeatTimer);
       if (!res.writableEnded) {
         res.end();
       }
@@ -178,6 +449,7 @@ export function registerAiSdkAgentRoutes(app: Express): void {
       userId,
       userTier,
       approved: parsed.data.approved,
+      workspaceAccessToken: extractWorkspaceToken(req),
     });
 
     if (!outcome.ok) {

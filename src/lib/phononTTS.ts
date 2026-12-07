@@ -28,14 +28,10 @@ export async function loadPhonon(): Promise<PhononTTS | null> {
             { PhononTTS: PhononCtor },
             { default: wasmUrl },
             { default: simdWasmUrl },
-            { default: threadsWasmUrl },
-            { default: threadsSimdWasmUrl },
           ] = await Promise.all([
             import('phonon-tts'),
             import('phonon-tts/wasm/phonon_tts_bg.wasm?url'),
             import('phonon-tts/wasm/phonon_tts_simd_bg.wasm?url'),
-            import('phonon-tts/wasm-threads/phonon_tts_bg.wasm?url'),
-            import('phonon-tts/wasm-threads/phonon_tts_simd_bg.wasm?url'),
           ]);
           return await PhononCtor.load({
             model: 'hf://gradium/phonon-31m-en',
@@ -44,8 +40,6 @@ export async function loadPhonon(): Promise<PhononTTS | null> {
             device: 'auto',
             wasmUrl,
             simdWasmUrl,
-            threadsWasmUrl,
-            threadsSimdWasmUrl,
           });
         })();
         const result = await Promise.race([loadPromise, timeoutPromise]);

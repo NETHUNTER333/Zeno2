@@ -733,15 +733,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] md:hidden"
+          onClick={onClose}
+          aria-hidden="true"
+        />
+      )}
       <aside
-        className={`fixed md:static inset-0 md:inset-y-0 left-0 z-50 w-full md:w-72 lg:w-[280px] xl:w-[296px] shrink-0 h-[100dvh] md:h-auto border-r-0 md:border-r backdrop-blur-2xl flex flex-col transition-transform md:transition-all duration-200 ease-in-out select-none ${
+        data-testid="compact-half-sidebar"
+        className={`fixed md:static inset-y-0 left-0 z-50 w-[72vw] min-w-[264px] max-w-[308px] md:w-[252px] lg:w-[264px] xl:w-[276px] shrink-0 h-[100dvh] md:h-auto border-r backdrop-blur-2xl flex flex-col transition-transform md:transition-all duration-200 ease-in-out select-none ${
           isDark
-            ? 'bg-neutral-950 md:bg-neutral-950/85 border-white/[0.1] text-white'
-            : 'bg-white md:bg-white/85 border-black/[0.08] text-[#000000]'
-        } ${isOpen ? 'translate-x-0' : '-translate-x-full md:-ml-72 lg:-ml-[280px] xl:-ml-[296px]'}`}
+            ? 'bg-neutral-950/95 md:bg-neutral-950/85 border-white/[0.1] text-white'
+            : 'bg-white/95 md:bg-white/85 border-black/[0.08] text-[#000000]'
+        } ${isOpen ? 'translate-x-0' : '-translate-x-full md:-ml-[252px] lg:-ml-[264px] xl:-ml-[276px]'}`}
       >
         <div
-          className={`p-3.5 border-b flex items-center justify-between ${
+          className={`px-2.5 py-2.5 border-b flex items-center justify-between gap-1.5 ${
             isDark ? 'border-[#1a1a1a]' : 'border-[#e5e5e5]'
           }`}
         >
@@ -1187,7 +1195,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Permanent Pricing & Quota Pill in Sidebar (collapses when mobile keyboard is open) */}
         <div
-          className={`px-3 pt-2 pb-2.5 shrink-0 ${
+          className={`px-2 pt-1.5 pb-2 shrink-0 ${
             isSearchFocused ? 'hidden md:block' : 'block'
           } [@media(max-height:520px)]:hidden md:[@media(max-height:520px)]:block`}
         >
@@ -1208,23 +1216,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }
                   if (window.innerWidth < 768) onClose();
                 }}
-                className={`relative w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                className={`relative w-full p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                   isDark
                     ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/15 text-white'
                     : 'bg-white hover:bg-neutral-50 border-black/10 text-[#18181b] shadow-2xs'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="font-semibold text-xs tracking-tight flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-[#FC4C01] fill-[#FC4C01]/20 shrink-0" />
-                    <span>
+                <div className="flex items-center justify-between gap-1.5 mb-1">
+                  <span className="font-semibold text-[11px] tracking-tight flex items-center gap-1 truncate">
+                    <Zap className="w-3 h-3 text-[#FC4C01] fill-[#FC4C01]/20 shrink-0" />
+                    <span className="truncate">
                       {planCheck === 'fire'
-                        ? 'Fire Unlimited ($9/mo)'
-                        : 'Upgrade to Fire - $9/mo'}
+                        ? 'Fire ($9/mo)'
+                        : 'Fire - $9/mo'}
                     </span>
                   </span>
                   <span
-                    className={`text-[10px] px-2.5 py-0.5 rounded-full font-semibold shrink-0 ${
+                    className={`text-[9.5px] px-2 py-0.5 rounded-full font-semibold shrink-0 ${
                       isDark
                         ? 'bg-white text-[#18181b]'
                         : 'bg-[#18181b] text-white'
@@ -1238,12 +1246,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </span>
                 </div>
                 <div
-                  className={`flex items-center justify-between text-[10.5px] font-mono ${
+                  className={`flex items-center justify-between text-[10px] font-mono ${
                     isDark ? 'text-neutral-400' : 'text-neutral-500'
                   }`}
                 >
                   <span>
-                    Uploads: {usageQuota.filesUploaded}/{usageQuota.fileUploadLimit}
+                    Up: {usageQuota.filesUploaded}/{usageQuota.fileUploadLimit}
                   </span>
                   <span>
                     Msgs: {usageQuota.messagesUsed}/{usageQuota.messageLimit}
@@ -1256,7 +1264,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* User Account, Streak Status & Unified Profile Backend Row */}
         <div
-          className={`p-3 border-t flex items-center justify-between gap-2 text-xs ${
+          className={`p-2 border-t flex items-center justify-between gap-1.5 text-xs ${
             isDark ? 'border-[#242424] text-[#8a8a8a]' : 'border-[#e5e5e5] text-[#6b6b6b]'
           }`}
         >

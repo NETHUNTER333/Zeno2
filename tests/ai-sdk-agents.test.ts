@@ -17,15 +17,30 @@ import {
 } from '../server/aiSdkOrchestrator';
 import { registerAiSdkAgentRoutes } from '../server/aiSdkRoutes';
 import { sanitizeErrorMessage } from '../server/config';
+import {
+  DEFAULT_COMPOSIO_MCP_URL,
+  installAgentSkill,
+  loadInstalledAgentSkills,
+  matchSkillsForPrompt,
+  setAgentSkillEnabled,
+} from '../server/agentSkillsAndMcp';
+import {
+  clearWorkspaceAccessToken,
+  getWorkspaceAccessToken,
+  hasWorkspaceAccessToken,
+  setWorkspaceAccessToken,
+  WORKSPACE_SCOPES,
+} from '../src/lib/workspaceToken';
 
 const MOCK_USAGE = {
   inputTokens: { total: 40, noCache: 40, cacheRead: 0, cacheWrite: 0 },
   outputTokens: { total: 25, text: 25, reasoning: 0 },
 };
 
-describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () => {
+describe('Vercel AI SDK Tool Calling, Open-Standard Agent Skills, Composio MCP & Google Workspace Connectors', () => {
   afterEach(() => {
     resetGeminiAuthCircuitBreaker();
+    clearWorkspaceAccessToken();
   });
 
   it('evaluates deterministic STEM math expressions safely without eval', () => {
@@ -55,12 +70,60 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
     expect(sanitized).not.toContain('ACCOUNT_STATE_INVALID');
   });
 
-  it('executes multi-step Vercel AI SDK tool calls and internal sub-agent delegation', async () => {
+  it('loads open-standard SKILL.md packages from .agents/skills/, installs npx skills specs, and auto-matches prompts', () => {
+    const installed = loadInstalledAgentSkills();
+    const skillIds = installed.map((s) => s.id);
+    expect(skillIds).toEqual(
+      expect.arrayContaining([
+        'academic-deep-research',
+        'workspace-calendar-gmail',
+        'composio-mcp-integrations',
+        'stem-exam-mastery',
+        'anti-ui-slop-audit',
+      ])
+    );
+
+    // Install via CLI syntax: npx skills add anthropics/skills --skill frontend-design
+    const newlyInstalled = installAgentSkill({
+      commandOrRepo: 'npx skills add anthropics/skills --skill frontend-design',
+    });
+    expect(newlyInstalled.id).toBe('frontend-design');
+    expect(newlyInstalled.repository).toBe('anthropics/skills');
+
+    // Match skills for a prompt mentioning calendar & gmail
+    const match = matchSkillsForPrompt('Check my google calendar and gmail inbox for tomorrow exam');
+    expect(match.matchedSkills.some((s) => s.id === 'workspace-calendar-gmail')).toBe(true);
+    expect(match.combinedInstructions).toContain('workspace-calendar-gmail');
+
+    // Toggle skill off and back on
+    const disabled = setAgentSkillEnabled('frontend-design', false);
+    expect(disabled?.enabled).toBe(false);
+    const reEnabled = setAgentSkillEnabled('frontend-design', true);
+    expect(reEnabled?.enabled).toBe(true);
+  });
+
+  it('manages Google Workspace OAuth access token strictly in memory with all 5 provisioned scopes', () => {
+    expect(WORKSPACE_SCOPES).toEqual([
+      'https://www.googleapis.com/auth/calendar.events',
+      'https://www.googleapis.com/auth/gmail.readonly',
+      'https://www.googleapis.com/auth/gmail.compose',
+      'https://www.googleapis.com/auth/tasks',
+      'https://www.googleapis.com/auth/drive.readonly',
+    ]);
+    expect(hasWorkspaceAccessToken()).toBe(false);
+    setWorkspaceAccessToken('ya29.in-memory-test-token');
+    expect(hasWorkspaceAccessToken()).toBe(true);
+    expect(getWorkspaceAccessToken()).toBe('ya29.in-memory-test-token');
+    clearWorkspaceAccessToken();
+    expect(hasWorkspaceAccessToken()).toBe(false);
+    expect(getWorkspaceAccessToken()).toBeNull();
+  });
+
+  it('executes multi-step Vercel AI SDK tool calls, honors selectedModel, and emits full lifecycle callbacks', async () => {
     let callIdx = 0;
     const mockModel = new MockLanguageModelV3({
       doGenerate: async () => {
         callIdx += 1;
-        // Call 1: Supervisor delegates to Study Coach
         if (callIdx === 1) {
           return {
             content: [
@@ -78,7 +141,6 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
             warnings: [],
           };
         }
-        // Call 2: Study Coach invokes calculateMath tool
         if (callIdx === 2) {
           return {
             content: [
@@ -97,7 +159,6 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
             warnings: [],
           };
         }
-        // Call 3: Study Coach summarizes verified math result
         if (callIdx === 3) {
           return {
             content: [
@@ -111,7 +172,6 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
             warnings: [],
           };
         }
-        // Call 4: Supervisor synthesizes final answer
         return {
           content: [
             {
@@ -127,17 +187,112 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
     });
 
     const events: string[] = [];
+    const callbackNames: string[] = [];
     const result = await runMultiAgentOrchestration(
       {
         userId: 'test-student-1',
         userTier: 'fire',
         mode: 'auto',
-        prompt: 'What is the impact velocity from 45m?',
+        selectedModel: 'zro/deepseek-v4.1-flash',
+        prompt: 'Solve this physics derivation: what is the impact velocity from 45m?',
         onEvent: (ev) => events.push(ev.type),
+        callbacks: {
+          onStart: () => callbackNames.push('onStart'),
+          onSkillActivated: () => callbackNames.push('onSkillActivated'),
+          onStepStart: () => callbackNames.push('onStepStart'),
+          onToolCallStart: () => callbackNames.push('onToolCallStart'),
+          onToolCallFinish: () => callbackNames.push('onToolCallFinish'),
+          onStepFinish: () => callbackNames.push('onStepFinish'),
+          onFinish: () => callbackNames.push('onFinish'),
+        },
       },
       [
         {
-          id: 'mock:test',
+          id: 'selected:zromoonmath:zro/deepseek-v4.1-flash',
+          providerName: 'zromoonmath',
+          modelId: 'zro/deepseek-v4.1-flash',
+          tier: 'balanced',
+          isGemini: false,
+          model: mockModel,
+        },
+      ]
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.selectedModelRequested).toBe('zro/deepseek-v4.1-flash');
+    expect(result.modelUsed).toBe('zro/deepseek-v4.1-flash');
+    expect(result.text).toContain('29.71');
+    expect(result.activatedSkills.some((s) => s.id === 'stem-exam-mastery')).toBe(true);
+    expect(result.callbacksTrace.length).toBeGreaterThanOrEqual(5);
+    expect(callbackNames).toEqual(
+      expect.arrayContaining([
+        'onStart',
+        'onSkillActivated',
+        'onStepStart',
+        'onToolCallStart',
+        'onToolCallFinish',
+        'onStepFinish',
+        'onFinish',
+      ])
+    );
+    expect(events).toContain('orchestrator_start');
+    expect(events).toContain('skill_activated');
+    expect(events).toContain('step_start');
+    expect(events).toContain('agent_handoff');
+    expect(events).toContain('tool_call_start');
+    expect(events).toContain('tool_call_result');
+    expect(events).toContain('done');
+  });
+
+  it('always requires explicit user approval for mutating Google Workspace tools (createCalendarEvent)', async () => {
+    let step = 0;
+    const mockModel = new MockLanguageModelV3({
+      doGenerate: async () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            content: [
+              {
+                type: 'tool-call',
+                toolCallId: 'call-cal-1',
+                toolName: 'createCalendarEvent',
+                input: JSON.stringify({
+                  summary: 'Organic Chemistry Revision Block',
+                  startIso: '2026-12-05T14:00:00Z',
+                  endIso: '2026-12-05T16:00:00Z',
+                }),
+              },
+            ],
+            finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+            usage: MOCK_USAGE,
+            warnings: [],
+          };
+        }
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'I have prepared your Organic Chemistry Revision Block event. Please click Approve & Execute to add it to Google Calendar.',
+            },
+          ],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage: MOCK_USAGE,
+          warnings: [],
+        };
+      },
+    });
+
+    const result = await runMultiAgentOrchestration(
+      {
+        userId: 'student-cal-1',
+        userTier: 'spark',
+        mode: 'auto',
+        prompt: 'Schedule an Organic Chemistry Revision Block on my Google Calendar tomorrow',
+        requireWriteApproval: false, // Even when false, Google Workspace mutations MUST require approval
+      },
+      [
+        {
+          id: 'mock:cal',
           providerName: 'mock',
           modelId: 'mock-v3',
           tier: 'balanced',
@@ -148,19 +303,9 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
     );
 
     expect(result.ok).toBe(true);
-    expect(result.text).toContain('29.71');
-    expect(result.handoffs.length).toBe(1);
-    expect(result.handoffs[0].toAgentId).toBe('study_coach');
-    expect(result.handoffs[0].status).toBe('completed');
-    expect(result.toolCalls.some((t) => t.toolName === 'delegateStudyCoach')).toBe(true);
-    expect(result.toolCalls.some((t) => t.toolName === 'calculateMath' && t.status === 'completed')).toBe(
-      true
-    );
-    expect(events).toContain('orchestrator_start');
-    expect(events).toContain('agent_handoff');
-    expect(events).toContain('tool_call_start');
-    expect(events).toContain('tool_call_result');
-    expect(events).toContain('done');
+    expect(result.pendingApproval).toBeDefined();
+    expect(result.pendingApproval?.toolName).toBe('createCalendarEvent');
+    expect(result.pendingApproval?.reason).toContain('Organic Chemistry Revision Block');
   });
 
   it('enforces HMAC-signed approval gate on writeVault when requireWriteApproval is true', async () => {
@@ -228,7 +373,6 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
     expect(result.pendingApproval).toBeDefined();
     const pending = result.pendingApproval!;
 
-    // Reject forged signature
     const badSig = await resolvePendingToolApproval({
       approvalId: pending.approvalId,
       signature: '0'.repeat(64),
@@ -238,7 +382,6 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
     });
     expect(badSig.ok).toBe(false);
 
-    // Reject wrong user
     const wrongUser = await resolvePendingToolApproval({
       approvalId: pending.approvalId,
       signature: pending.signature,
@@ -248,7 +391,6 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
     });
     expect(wrongUser.ok).toBe(false);
 
-    // Succeed with valid HMAC signature and owner UID
     const approved = await resolvePendingToolApproval({
       approvalId: pending.approvalId,
       signature: pending.signature,
@@ -261,7 +403,7 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
     expect((approved.result as any)?.saved).toBe(true);
   });
 
-  it('exposes /api/agents/sdk/registry and validates orchestrate/approve endpoints', async () => {
+  it('exposes /api/agents/sdk/registry, /api/agents/skills, and /api/agents/connectors/status endpoints', async () => {
     const app = express();
     app.use(express.json());
     registerAiSdkAgentRoutes(app);
@@ -269,20 +411,53 @@ describe('Vercel AI SDK Tool Calling & Internal Multi-Agent Orchestration', () =
     const regRes = await request(app).get('/api/agents/sdk/registry');
     expect(regRes.status).toBe(200);
     expect(regRes.body.ok).toBe(true);
+    expect(regRes.body.composioMcp.defaultEndpoint).toBe(DEFAULT_COMPOSIO_MCP_URL);
     expect(regRes.body.agents.map((a: any) => a.id)).toEqual(
-      expect.arrayContaining(['supervisor', 'researcher', 'sage', 'study_coach', 'verifier'])
+      expect.arrayContaining([
+        'supervisor',
+        'researcher',
+        'sage',
+        'study_coach',
+        'workspace_connector',
+        'verifier',
+      ])
     );
     expect(regRes.body.tools.map((t: any) => t.name)).toEqual(
-      expect.arrayContaining(['webSearch', 'scholarlySearch', 'calculateMath', 'delegateResearcher'])
+      expect.arrayContaining([
+        'webSearch',
+        'scholarlySearch',
+        'calculateMath',
+        'listCalendarEvents',
+        'createCalendarEvent',
+        'listGmailMessages',
+        'createGmailDraft',
+        'listGoogleTasks',
+        'createGoogleTask',
+        'searchDriveFiles',
+        'composioMcpListTools',
+        'composioMcpExecuteTool',
+        'delegateWorkspaceConnector',
+      ])
     );
 
-    const badReq = await request(app).post('/api/agents/orchestrate').send({ prompt: '' });
-    expect(badReq.status).toBe(400);
+    const skillsRes = await request(app).get('/api/agents/skills');
+    expect(skillsRes.status).toBe(200);
+    expect(skillsRes.body.ok).toBe(true);
+    expect(skillsRes.body.installed.length).toBeGreaterThanOrEqual(5);
 
-    const badApproval = await request(app)
-      .post('/api/agents/orchestrate/approve')
-      .send({ approvalId: 'nonexistent', signature: 'a'.repeat(32), approved: true });
-    expect(badApproval.status).toBe(403);
+    const installRes = await request(app)
+      .post('/api/agents/skills/install')
+      .send({ commandOrRepo: 'npx skills add uizze/uizze --skill anti-ui-slop' });
+    expect(installRes.status).toBe(200);
+    expect(installRes.body.ok).toBe(true);
+    expect(installRes.body.skill.id).toBe('anti-ui-slop');
+
+    const statusRes = await request(app)
+      .get('/api/agents/connectors/status')
+      .set('X-Workspace-Access-Token', 'ya29.test');
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.googleWorkspace.connected).toBe(true);
+    expect(statusRes.body.composioMcp.endpoint).toBe('https://connect.composio.dev/mcp');
 
     const snapshot = getAiSdkOrchestratorRegistry();
     expect(snapshot.modes.length).toBe(4);

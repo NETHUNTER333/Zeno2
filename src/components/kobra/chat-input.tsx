@@ -30,6 +30,7 @@ import { extractTextFromPdfFile } from '../../lib/pdfStudyEngine';
 import { UserAccountStore } from '../../lib/userAccountStore';
 import type { PdfStudioTab } from '../InbuiltPdfViewer';
 import { moderateFileBeforeUploadClient } from '../LegalAndInfoPages';
+import { AgentSquadDock } from '../ui/agent-runs';
 
 export interface PdfStudioLaunchPayload {
   pdfUrl?: string;
@@ -63,6 +64,7 @@ interface ChatInputProps {
   onOpenArxivReader?: (payload?: PdfStudioLaunchPayload) => void;
   agentMode?: AgentOrchestrationMode | null;
   onSelectAgentMode?: (mode: AgentOrchestrationMode | null) => void;
+  onOpenSkillsConnectors?: () => void;
 }
 
 // Format file sizes into human-readable strings
@@ -296,6 +298,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   onOpenArxivReader,
   agentMode = null,
   onSelectAgentMode,
+  onOpenSkillsConnectors,
 }) => {
   const [value, setValue] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -306,11 +309,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const [currentPlan, setCurrentPlan] = useState(() => UserAccountStore.getNormalizedPlan());
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isPlusMenuOpen, setIsPlusMenuOpen] = useState(false);
+  const [isAgentSquadPopupOpen, setIsAgentSquadPopupOpen] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
+  const squadPopupRef = useRef<HTMLDivElement>(null);
 
   const isDark = theme === 'dark';
   const isEmpty = !value.trim() && attachments.length === 0;
@@ -360,6 +365,9 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     const handleClickOutside = (e: MouseEvent) => {
       if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
         setIsPlusMenuOpen(false);
+      }
+      if (squadPopupRef.current && !squadPopupRef.current.contains(e.target as Node)) {
+        setIsAgentSquadPopupOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -816,54 +824,27 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       )}
 
 
-      {/* Active Multi-Agent Orchestration Squad Bar */}
-      {agentMode && onSelectAgentMode && (
+      {/* Clean Compact Mobile-First Agent Selection Pop-up */}
+      {isAgentSquadPopupOpen && onSelectAgentMode && (
         <div
-          className={`mb-2 px-3 py-1.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-[11px] ${
-            isDark
-              ? 'bg-[#141418] border-white/[0.14] text-neutral-200'
-              : 'bg-white border-black/[0.12] text-neutral-800 shadow-xs'
-          }`}
+          ref={squadPopupRef}
+          className="absolute bottom-full right-0 left-0 sm:left-auto sm:w-80 mb-11 z-40 animate-in fade-in zoom-in-95 duration-150"
+          data-testid="agent-squad-popup"
         >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-semibold tracking-tight mr-1">Agent Squad:</span>
-            {(
-              [
-                { id: 'auto', label: 'Auto' },
-                { id: 'research', label: 'Research' },
-                { id: 'study', label: 'Study' },
-                { id: 'council', label: 'Council' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onSelectAgentMode(opt.id)}
-                className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${
-                  agentMode === opt.id
-                    ? isDark
-                      ? 'bg-white text-black'
-                      : 'bg-black text-white'
-                    : isDark
-                    ? 'bg-white/[0.06] text-neutral-300 hover:bg-white/[0.12]'
-                    : 'bg-black/[0.05] text-neutral-700 hover:bg-black/[0.1]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => onSelectAgentMode(null)}
-            className={`p-0.5 rounded-md transition-colors cursor-pointer ${
-              isDark ? 'text-neutral-400 hover:text-white hover:bg-white/10' : 'text-neutral-500 hover:text-black hover:bg-black/5'
-            }`}
-            title="Exit Agent Squad mode"
-            aria-label="Exit Agent Squad mode"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <AgentSquadDock
+            agentMode={agentMode}
+            onSelectAgentMode={(mode) => {
+              onSelectAgentMode(mode);
+              setIsAgentSquadPopupOpen(false);
+            }}
+            onOpenSkillsConnectors={() => {
+              setIsAgentSquadPopupOpen(false);
+              onOpenSkillsConnectors?.();
+            }}
+            onClose={() => setIsAgentSquadPopupOpen(false)}
+            selectedModelName={selectedModel.name}
+            isDark={isDark}
+          />
         </div>
       )}
 
@@ -897,18 +878,12 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 isPlusMenuOpen ? 'rotate-45' : ''
               }`}
             />
-            {(isResearchMode || agentMode) && (
+            {isResearchMode && (
               <span
                 className={`absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ${
-                  agentMode
-                    ? isDark
-                      ? 'bg-emerald-400 ring-[#141418]'
-                      : 'bg-emerald-500 ring-white'
-                    : isDark
-                    ? 'bg-[#FC4C01] ring-[#141418]'
-                    : 'bg-[#FC4C01] ring-white'
+                  isDark ? 'bg-[#FC4C01] ring-[#141418]' : 'bg-[#FC4C01] ring-white'
                 }`}
-                title={agentMode ? `Agent Squad (${agentMode}) active` : 'Research mode is active'}
+                title="Research mode is active"
               />
             )}
           </button>
@@ -1019,16 +994,35 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                     type="button"
                     onClick={() => {
                       setIsPlusMenuOpen(false);
-                      onSelectAgentMode(agentMode ? null : 'auto');
+                      if (!agentMode) {
+                        onSelectAgentMode('auto');
+                      }
+                      setIsAgentSquadPopupOpen(true);
                     }}
                     className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-full text-left text-[11px] font-normal transition-colors cursor-pointer ${
                       isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-[#f4f4f5]'
                     }`}
                   >
                     <span className="truncate">Agent Squad</span>
-                    <span className="text-[10px] text-neutral-400 font-mono">
+                    <span className="text-[10px] text-neutral-400 font-mono capitalize">
                       {agentMode ? agentMode : 'Off'}
                     </span>
+                  </button>
+                )}
+
+                {onOpenSkillsConnectors && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlusMenuOpen(false);
+                      onOpenSkillsConnectors();
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-full text-left text-[11px] font-normal transition-colors cursor-pointer ${
+                      isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-[#f4f4f5]'
+                    }`}
+                  >
+                    <span className="truncate">Skills &amp; Connectors</span>
+                    <span className="text-[10px] text-neutral-400 font-mono">MCP</span>
                   </button>
                 )}
 
@@ -1100,8 +1094,32 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           />
         </div>
 
-        {/* Right Action Cluster (History + Send/Stop) */}
+        {/* Right Action Cluster (Agent Squad Trigger + History + Send/Stop) */}
         <div className="flex items-center gap-1.5 shrink-0 select-none">
+          {/* Clean Icon-Free Monochrome Agent Squad Trigger */}
+          {onSelectAgentMode && (
+            <button
+              type="button"
+              onClick={() => setIsAgentSquadPopupOpen((v) => !v)}
+              className={`px-3.5 py-1.5 min-h-[32px] rounded-full border text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer capitalize ${
+                agentMode || isAgentSquadPopupOpen
+                  ? isDark
+                    ? 'text-white bg-white/[0.11] border-white/[0.14]'
+                    : 'text-neutral-950 bg-black/[0.06] border-black/[0.09]'
+                  : isDark
+                  ? 'text-[#a1a1aa] border-transparent hover:text-white hover:bg-white/[0.07]'
+                  : 'text-[#71717a] border-transparent hover:text-[#18181b] hover:bg-black/[0.05]'
+              }`}
+              title={
+                agentMode
+                  ? `Agent Squad (${agentMode}) · ${selectedModel.name}`
+                  : 'Select Agent Squad mode'
+              }
+              aria-label="Open Agent Squad selector"
+            >
+              {agentMode ? agentMode : 'Agent'}
+            </button>
+          )}
 
           {/* In-Chat History Trigger Button */}
           <button

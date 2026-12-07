@@ -1,0 +1,2169 @@
+/**
+ * Open-Standard Agent Skills Engine (`SKILL.md` / `npx skills add <owner/repo>`),
+ * Composio MCP Connector (`https://connect.composio.dev/mcp`),
+ * and Google Workspace Connectors (Calendar, Gmail, Tasks, Drive).
+ */
+
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { searchWebReliable } from './searchProviders';
+
+export interface AgentSkillDefinition {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  repository: string;
+  triggers: string[];
+  recommendedTools: string[];
+  instructions: string;
+  source: 'disk' | 'installed' | 'catalog';
+  enabled: boolean;
+  filePath?: string;
+  installCommand: string;
+}
+
+export interface AgentSkillCatalogItem {
+  id: string;
+  name: string;
+  description: string;
+  repository: string;
+  version: string;
+  triggers: string[];
+  recommendedTools: string[];
+  installCommand: string;
+  instructions: string;
+}
+
+export const CURATED_SKILL_CATALOG: AgentSkillCatalogItem[] = [
+  {
+    id: 'frontend-design',
+    name: 'frontend-design',
+    description:
+      'Production-grade frontend design constitution from anthropics/skills for typography, hierarchy, and anti-AI-slop UI craftsmanship.',
+    repository: 'anthropics/skills',
+    version: '1.2.0',
+    triggers: ['frontend', 'ui design', 'layout', 'typography', 'component design', 'landing page'],
+    recommendedTools: ['searchKnowledgeBase', 'analyzeCodeComplexity'],
+    installCommand: 'npx skills add anthropics/skills --skill frontend-design',
+    instructions: `## Anthropics Frontend Design Skill
+1. Enforce clear typographic hierarchy, high-contrast surfaces, and purposeful spacing.
+2. Avoid generic AI gradients, floating decorative blobs, and redundant badge clutter.
+3. Prefer accessible keyboard focus rings, responsive grid discipline, and crisp micro-interactions.`,
+  },
+  {
+    id: 'anti-ui-slop',
+    name: 'anti-ui-slop',
+    description:
+      'Uizze open-standard skill for auditing and eliminating generic AI UI patterns across React/Tailwind interfaces.',
+    repository: 'uizze/uizze',
+    version: '1.1.0',
+    triggers: ['deslop', 'ui slop', 'anti-ui-slop', 'polish ui', 'clean interface'],
+    recommendedTools: ['analyzeCodeComplexity'],
+    installCommand: 'npx skills add uizze/uizze --skill anti-ui-slop',
+    instructions: `## Uizze Anti-UI-Slop Audit Playbook
+1. Remove stacked pill badges, low-contrast muted text, and decorative cards with no actionable data.
+2. Align controls to a strict 4px/8px spatial rhythm with scannable data density.
+3. Verify empty states, loading skeletons, and mobile viewport breakpoints.`,
+  },
+  {
+    id: 'elastic-rag-search',
+    name: 'elastic-rag-search',
+    description:
+      'Elastic agent skill for hybrid lexical + semantic search retrieval, query decomposition, and citation synthesis.',
+    repository: 'elastic/agent-skills',
+    version: '1.0.4',
+    triggers: ['hybrid search', 'rag', 'elastic', 'retrieval', 'vector search', 'index query'],
+    recommendedTools: ['searchKnowledgeBase', 'fetchArxivPapers', 'fetchWikipediaSummary'],
+    installCommand: 'npx skills add elastic/agent-skills --skill elastic-rag-search',
+    instructions: `## Elastic Hybrid Retrieval & RAG Skill
+1. Decompose broad user queries into 2-3 high-signal keyword + semantic sub-queries.
+2. Cross-check retrieved passages for factual overlap and cite primary identifiers (DOI, ArXiv ID, URL).
+3. Clearly separate verified evidence from inferred conclusions.`,
+  },
+  {
+    id: 'composio-workspace-automation',
+    name: 'composio-workspace-automation',
+    description:
+      'Composio MCP automation skill for orchestrating external SaaS tools (GitHub, Notion, Linear, Slack, Calendar, Gmail).',
+    repository: 'composiohq/agent-skills',
+    version: '1.3.0',
+    triggers: ['composio', 'mcp', 'slack', 'notion', 'linear', 'github issue', 'automate workflow'],
+    recommendedTools: [
+      'composioMcpListTools',
+      'composioMcpExecuteTool',
+      'listCalendarEvents',
+      'listGmailMessages',
+      'listGoogleTasks',
+    ],
+    installCommand: 'npx skills add composiohq/agent-skills --skill composio-workspace-automation',
+    instructions: `## Composio MCP & Workspace Automation Skill
+1. Discover available MCP tools via \`composioMcpListTools\` before invoking external SaaS actions.
+2. Validate all parameters carefully and never execute destructive external mutations without explicit user approval.
+3. Summarize tool outputs into structured action items and status updates.`,
+  },
+  {
+    id: 'socratic-feynman-tutor',
+    name: 'socratic-feynman-tutor',
+    description:
+      'Active-recall Feynman tutoring skill that diagnoses misconceptions and builds spaced-repetition study artifacts.',
+    repository: 'kinich-ai/agent-skills',
+    version: '1.0.0',
+    triggers: ['feynman', 'teach me', 'socratic', 'eli5', 'active recall', 'study plan', 'flashcard'],
+    recommendedTools: ['generateStudyFlashcards', 'buildPracticeQuiz', 'calculateSpacedRepetitionSchedule'],
+    installCommand: 'npx skills add kinich-ai/agent-skills --skill socratic-feynman-tutor',
+    instructions: `## Socratic Feynman Tutor Skill
+1. Explain complex concepts using an intuitive real-world analogy first, then layer in formal mathematical or scientific rigor.
+2. Identify the single most common student misconception and contrast it explicitly.
+3. Conclude with active-recall flashcards or a spaced-repetition review schedule.`,
+  },
+  {
+    id: 'mindcase',
+    name: 'mindcase',
+    description:
+      'Structured web data workflow powered by Flovia MCP by default (Exa + X live data), with Mindcase (260+ APIs) as automatic fallback.',
+    repository: 'mindcase/skills',
+    version: '1.1.0',
+    triggers: [
+      'flovia',
+      'mindcase',
+      'linkedin',
+      'google maps',
+      'lead list',
+      'enrichment',
+      'amazon',
+      'instagram',
+      'tiktok',
+      'yelp',
+      'zillow',
+      'structured web data',
+      'scrape',
+    ],
+    recommendedTools: ['floviaWebData', 'mindcaseSearchApis', 'mindcaseGetSchema', 'mindcaseRunApi'],
+    installCommand: 'https://mindcase.co/skills.md',
+    instructions: `## Structured Web Data (Flovia Default + Mindcase Fallback)
+1. Use \`floviaWebData\` (Flovia MCP Exa + X) as the DEFAULT primary engine for live web data, entity research, and social signals.
+2. Only use Mindcase (\`mindcaseSearchApis\` -> \`mindcaseGetSchema\` -> \`mindcaseRunApi\`) as a secondary fallback when Flovia returns insufficient structured rows or the user explicitly requests a Mindcase API schema.
+3. If Mindcase returns 404, 402 Payment Required, or lacks a key, it automatically falls back to Flovia.`,
+  },
+];
+
+// In-memory state for runtime skill toggles and dynamically installed skills
+const runtimeInstalledSkills = new Map<string, AgentSkillDefinition>();
+const disabledSkillIds = new Set<string>();
+
+/**
+ * Simple YAML frontmatter parser for SKILL.md files.
+ */
+export function parseSkillMarkdownFile(markdownContent: string, fallbackId: string, filePath?: string): AgentSkillDefinition {
+  const normalized = markdownContent.replace(/\r\n/g, '\n').trim();
+  let frontmatterBlock = '';
+  let body = normalized;
+
+  if (normalized.startsWith('---')) {
+    const closingIdx = normalized.indexOf('\n---', 3);
+    if (closingIdx !== -1) {
+      frontmatterBlock = normalized.slice(3, closingIdx).trim();
+      body = normalized.slice(closingIdx + 4).trim();
+    }
+  }
+
+  const meta: Record<string, string | string[]> = {};
+  let currentListKey: string | null = null;
+
+  for (const rawLine of frontmatterBlock.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+
+    if (line.startsWith('- ') && currentListKey) {
+      const val = line.slice(2).trim().replace(/^["']|["']$/g, '');
+      const existing = meta[currentListKey];
+      if (Array.isArray(existing)) {
+        existing.push(val);
+      } else {
+        meta[currentListKey] = [val];
+      }
+      continue;
+    }
+
+    const colonIdx = line.indexOf(':');
+    if (colonIdx !== -1) {
+      const key = line.slice(0, colonIdx).trim();
+      const rawVal = line.slice(colonIdx + 1).trim();
+      if (!rawVal) {
+        currentListKey = key;
+        meta[key] = [];
+      } else if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
+        currentListKey = null;
+        meta[key] = rawVal
+          .slice(1, -1)
+          .split(',')
+          .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+          .filter(Boolean);
+      } else {
+        currentListKey = null;
+        meta[key] = rawVal.replace(/^["']|["']$/g, '');
+      }
+    }
+  }
+
+  const name = (typeof meta.name === 'string' && meta.name) || fallbackId;
+  const id = name.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+  const description =
+    (typeof meta.description === 'string' && meta.description) ||
+    body.split('\n').find((l) => l.trim() && !l.startsWith('#')) ||
+    `Open-standard Agent Skill (${name})`;
+  const version = (typeof meta.version === 'string' && meta.version) || '1.0.0';
+  const repository = (typeof meta.repository === 'string' && meta.repository) || 'local/.agents/skills';
+  const triggers = Array.isArray(meta.triggers)
+    ? meta.triggers
+    : typeof meta.triggers === 'string'
+    ? [meta.triggers]
+    : [id, name];
+  const recommendedTools = Array.isArray(meta.recommendedTools)
+    ? meta.recommendedTools
+    : typeof meta.recommendedTools === 'string'
+    ? [meta.recommendedTools]
+    : [];
+
+  return {
+    id,
+    name,
+    description,
+    version,
+    repository,
+    triggers,
+    recommendedTools,
+    instructions: body,
+    source: 'disk',
+    enabled: !disabledSkillIds.has(id),
+    filePath,
+    installCommand: `npx skills add ${repository} --skill ${id}`,
+  };
+}
+
+const BUILTIN_DEFAULT_SKILLS: Omit<AgentSkillDefinition, 'enabled'>[] = [
+  {
+    id: 'academic-deep-research',
+    name: 'academic-deep-research',
+    description:
+      'Multi-hop academic literature synthesis across arXiv, PubMed, Semantic Scholar, and live web sources with inline citations.',
+    version: '1.0.0',
+    repository: 'kinich-ai/agent-skills',
+    triggers: ['research', 'paper', 'arxiv', 'pubmed', 'citation', 'literature review', 'evidence'],
+    recommendedTools: ['webSearch', 'scholarlySearch', 'floviaWebData', 'extractWebPage'],
+    instructions:
+      '## Academic Deep Research\nSynthesize peer-reviewed papers and primary web sources with inline [1], [2] citations and verified claims.',
+    source: 'disk',
+    installCommand: 'npx skills add kinich-ai/agent-skills --skill academic-deep-research',
+  },
+  {
+    id: 'mindcase',
+    name: 'mindcase',
+    description:
+      'Structured web data workflow using Flovia by default for live web and X signals, with Mindcase (260+ APIs) as automatic fallback.',
+    version: '1.1.0',
+    repository: 'mindcase/skills',
+    triggers: ['flovia', 'mindcase', 'linkedin', 'google maps', 'lead list', 'enrichment', 'structured web data', 'scrape'],
+    recommendedTools: ['floviaWebData', 'mindcaseSearchApis', 'mindcaseGetSchema', 'mindcaseRunApi'],
+    instructions:
+      '## Structured Web Data (Flovia Default + Mindcase Fallback)\nPrefer floviaWebData first; fall back to Mindcase APIs when needed or requested.',
+    source: 'disk',
+    installCommand: 'https://mindcase.co/skills.md',
+  },
+  {
+    id: 'workspace-calendar-gmail',
+    name: 'workspace-calendar-gmail',
+    description:
+      'Read Google Calendar events, Gmail messages, Google Tasks, and Drive files with confirmation required before any write action.',
+    version: '1.0.0',
+    repository: 'kinich-ai/agent-skills',
+    triggers: ['calendar', 'gmail', 'email', 'tasks', 'google drive', 'schedule', 'inbox'],
+    recommendedTools: ['listCalendarEvents', 'createCalendarEvent', 'listGmailMessages', 'createGmailDraft', 'listGoogleTasks', 'searchDriveFiles'],
+    instructions:
+      '## workspace-calendar-gmail\nInspect Workspace read tools first and always require user approval before creating events, drafts, or tasks.',
+    source: 'disk',
+    installCommand: 'npx skills add kinich-ai/agent-skills --skill workspace-calendar-gmail',
+  },
+  {
+    id: 'composio-mcp-integrations',
+    name: 'composio-mcp-integrations',
+    description:
+      'Discover and invoke remote MCP tools for GitHub, Notion, Linear, Slack, and external SaaS workflows.',
+    version: '1.0.0',
+    repository: 'composiohq/agent-skills',
+    triggers: ['composio', 'mcp', 'slack', 'notion', 'linear', 'github', 'automate'],
+    recommendedTools: ['composioMcpListTools', 'composioMcpExecuteTool'],
+    instructions:
+      '## Composio MCP Integrations\nDiscover available MCP tools first and summarize external action results clearly.',
+    source: 'disk',
+    installCommand: 'npx skills add composiohq/agent-skills --skill composio-mcp-integrations',
+  },
+  {
+    id: 'stem-exam-mastery',
+    name: 'stem-exam-mastery',
+    description:
+      'Step-by-step physics, math, and engineering derivation checking with deterministic formula verification.',
+    version: '1.0.0',
+    repository: 'kinich-ai/agent-skills',
+    triggers: ['physics', 'derivation', 'calculus', 'chemistry', 'equation', 'math', 'exam', 'solve'],
+    recommendedTools: ['calculateMath', 'readVault'],
+    instructions:
+      '## STEM Derivation & Formula Mastery\nVerify numerical steps with calculateMath and explain units and edge cases clearly.',
+    source: 'disk',
+    installCommand: 'npx skills add kinich-ai/agent-skills --skill stem-exam-mastery',
+  },
+  {
+    id: 'anti-ui-slop-audit',
+    name: 'anti-ui-slop-audit',
+    description:
+      'Audit React and Tailwind interfaces for typographic hierarchy, contrast, mobile ergonomics, and visual restraint.',
+    version: '1.0.0',
+    repository: 'uizze/uizze',
+    triggers: ['ui audit', 'deslop', 'ui slop', 'polish ui', 'layout', 'design review'],
+    recommendedTools: ['readVault'],
+    instructions:
+      '## Anti-UI-Slop Audit\nEliminate chip walls, clipped tabs, and visual clutter in favor of clean hierarchy and whitespace.',
+    source: 'disk',
+    installCommand: 'npx skills add uizze/uizze --skill anti-ui-slop-audit',
+  },
+];
+
+/**
+ * Scan `.agents/skills/<skill>/SKILL.md` on disk and merge with built-in defaults and runtime-installed skills.
+ */
+export function loadInstalledAgentSkills(): AgentSkillDefinition[] {
+  const skillsById = new Map<string, AgentSkillDefinition>();
+
+  for (const builtin of BUILTIN_DEFAULT_SKILLS) {
+    skillsById.set(builtin.id, {
+      ...builtin,
+      enabled: !disabledSkillIds.has(builtin.id),
+    });
+  }
+
+  const skillsRoot = path.resolve(process.cwd(), '.agents', 'skills');
+
+  try {
+    if (fs.existsSync(skillsRoot)) {
+      const entries = fs.readdirSync(skillsRoot, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const skillMdPath = path.join(skillsRoot, entry.name, 'SKILL.md');
+        if (fs.existsSync(skillMdPath)) {
+          const content = fs.readFileSync(skillMdPath, 'utf8');
+          const parsed = parseSkillMarkdownFile(content, entry.name, `.agents/skills/${entry.name}/SKILL.md`);
+          parsed.enabled = !disabledSkillIds.has(parsed.id);
+          skillsById.set(parsed.id, parsed);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[AgentSkills] Failed to scan .agents/skills directory:', err);
+  }
+
+  for (const [id, skill] of runtimeInstalledSkills.entries()) {
+    skillsById.set(id, {
+      ...skill,
+      enabled: !disabledSkillIds.has(id),
+    });
+  }
+
+  return Array.from(skillsById.values());
+}
+
+/**
+ * Toggle a skill enabled/disabled state.
+ */
+export function setAgentSkillEnabled(skillId: string, enabled: boolean): AgentSkillDefinition | null {
+  const normalizedId = skillId.trim().toLowerCase();
+  if (enabled) {
+    disabledSkillIds.delete(normalizedId);
+  } else {
+    disabledSkillIds.add(normalizedId);
+  }
+  const all = loadInstalledAgentSkills();
+  return all.find((s) => s.id === normalizedId) || null;
+}
+
+/**
+ * Install an open-standard skill via `npx skills add <owner/repo> --skill <name>` spec,
+ * catalog preset, or custom SKILL.md markdown. Also persists to `.agents/skills/<id>/SKILL.md` when writable.
+ */
+export function installAgentSkill(input: {
+  commandOrRepo?: string;
+  skillName?: string;
+  customMarkdown?: string;
+}): AgentSkillDefinition {
+  const rawCmd = (input.commandOrRepo || '').trim();
+  let repo = 'custom/agent-skills';
+  let requestedSkill = (input.skillName || '').trim();
+
+  // Parse CLI commands like: npx skills add anthropics/skills --skill frontend-design
+  if (rawCmd) {
+    const skillFlagMatch = rawCmd.match(/--skill\s+([a-zA-Z0-9._-]+)/);
+    if (skillFlagMatch && !requestedSkill) {
+      requestedSkill = skillFlagMatch[1];
+    }
+    const repoMatch = rawCmd.match(/(?:npx\s+skills(?:@latest)?\s+add\s+)?([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)/);
+    if (repoMatch) {
+      repo = repoMatch[1];
+    } else if (!rawCmd.includes(' ') && rawCmd.length > 1) {
+      requestedSkill = requestedSkill || rawCmd;
+    }
+  }
+
+  // Check if matches a curated catalog preset
+  const catalogMatch = CURATED_SKILL_CATALOG.find(
+    (item) =>
+      (requestedSkill && item.id.toLowerCase() === requestedSkill.toLowerCase()) ||
+      ( !requestedSkill && item.repository.toLowerCase() === repo.toLowerCase() )
+  );
+
+  let skillDef: AgentSkillDefinition;
+
+  if (input.customMarkdown && input.customMarkdown.trim().length > 10) {
+    const fallbackId = requestedSkill || 'custom-skill';
+    skillDef = parseSkillMarkdownFile(input.customMarkdown, fallbackId);
+    skillDef.source = 'installed';
+    if (repo !== 'custom/agent-skills') {
+      skillDef.repository = repo;
+    }
+  } else if (catalogMatch) {
+    skillDef = {
+      id: catalogMatch.id,
+      name: catalogMatch.name,
+      description: catalogMatch.description,
+      version: catalogMatch.version,
+      repository: catalogMatch.repository,
+      triggers: catalogMatch.triggers,
+      recommendedTools: catalogMatch.recommendedTools,
+      instructions: catalogMatch.instructions,
+      source: 'installed',
+      enabled: true,
+      installCommand: catalogMatch.installCommand,
+    };
+  } else {
+    const id = (requestedSkill || repo.split('/')[1] || 'custom-agent-skill')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-');
+    skillDef = {
+      id,
+      name: id,
+      description: `Open-standard Agent Skill installed from ${repo} (${id})`,
+      version: '1.0.0',
+      repository: repo,
+      triggers: [id, repo.split('/')[1] || id],
+      recommendedTools: ['searchKnowledgeBase', 'verifyMathExpression'],
+      instructions: `## ${id} (${repo})\nApply specialized domain reasoning, structured verification, and tool-grounded execution for tasks matching \`${id}\`.`,
+      source: 'installed',
+      enabled: true,
+      installCommand: `npx skills add ${repo} --skill ${id}`,
+    };
+  }
+
+  disabledSkillIds.delete(skillDef.id);
+  runtimeInstalledSkills.set(skillDef.id, skillDef);
+
+  // Best-effort persist to `.agents/skills/<id>/SKILL.md` so it follows the open standard on disk
+  try {
+    const skillDir = path.resolve(process.cwd(), '.agents', 'skills', skillDef.id);
+    fs.mkdirSync(skillDir, { recursive: true });
+    const skillMdPath = path.join(skillDir, 'SKILL.md');
+    const serialized = [
+      '---',
+      `name: ${skillDef.name}`,
+      `description: ${skillDef.description.replace(/\n/g, ' ')}`,
+      `version: ${skillDef.version}`,
+      `repository: ${skillDef.repository}`,
+      'triggers:',
+      ...skillDef.triggers.map((t) => `  - ${t}`),
+      'recommendedTools:',
+      ...skillDef.recommendedTools.map((t) => `  - ${t}`),
+      '---',
+      '',
+      skillDef.instructions,
+      '',
+    ].join('\n');
+    fs.writeFileSync(skillMdPath, serialized, 'utf8');
+    skillDef.filePath = `.agents/skills/${skillDef.id}/SKILL.md`;
+  } catch {
+    // Ephemeral/read-only container fallback: already stored in runtimeInstalledSkills
+  }
+
+  return skillDef;
+}
+
+/**
+ * Automatically match or explicitly select Agent Skills for a user prompt.
+ */
+export function matchSkillsForPrompt(
+  prompt: string,
+  explicitSkillIds?: string[]
+): {
+  matchedSkills: AgentSkillDefinition[];
+  combinedInstructions: string;
+  recommendedTools: string[];
+} {
+  const allEnabled = loadInstalledAgentSkills().filter((s) => s.enabled);
+  const lowerPrompt = (prompt || '').toLowerCase();
+  const explicitSet = new Set((explicitSkillIds || []).map((id) => id.toLowerCase().trim()));
+
+  const scored: Array<{ skill: AgentSkillDefinition; score: number }> = [];
+
+  for (const skill of allEnabled) {
+    let score = 0;
+    if (explicitSet.has(skill.id) || explicitSet.has(skill.name.toLowerCase())) {
+      score += 100;
+    }
+    if (
+      lowerPrompt.includes(`/skill:${skill.id}`) ||
+      lowerPrompt.includes(`$${skill.id}`) ||
+      lowerPrompt.includes(skill.id.toLowerCase())
+    ) {
+      score += 50;
+    }
+    for (const trigger of skill.triggers) {
+      const t = trigger.toLowerCase().trim();
+      if (t && lowerPrompt.includes(t)) {
+        score += 15;
+      }
+    }
+    if (score > 0) {
+      scored.push({ skill, score });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const matchedSkills = scored.slice(0, 3).map((item) => item.skill);
+
+  const recommendedToolsSet = new Set<string>();
+  for (const skill of matchedSkills) {
+    for (const toolName of skill.recommendedTools) {
+      recommendedToolsSet.add(toolName);
+    }
+  }
+
+  const combinedInstructions =
+    matchedSkills.length === 0
+      ? ''
+      : matchedSkills
+          .map(
+            (s) =>
+              `### Active Agent Skill: ${s.name} (${s.repository})\n${s.instructions}`
+          )
+          .join('\n\n');
+
+  return {
+    matchedSkills,
+    combinedInstructions,
+    recommendedTools: Array.from(recommendedToolsSet),
+  };
+}
+
+// ============================================================================
+// Composio MCP Client (`https://connect.composio.dev/mcp`)
+// ============================================================================
+
+export const DEFAULT_COMPOSIO_MCP_URL =
+  process.env.COMPOSIO_MCP_URL?.trim() || 'https://connect.composio.dev/mcp';
+
+export interface ComposioMcpToolDescriptor {
+  name: string;
+  description: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+export interface ComposioMcpDiscoveryResult {
+  connected: boolean;
+  endpoint: string;
+  requiresAuth: boolean;
+  statusMessage: string;
+  tools: ComposioMcpToolDescriptor[];
+  latencyMs: number;
+}
+
+/**
+ * Built-in catalog of Composio MCP integrations so agents can inspect and plan
+ * Composio tool calls even before the user attaches a personal Composio API key.
+ */
+export const COMPOSIO_BUILTIN_TOOL_DESCRIPTORS: ComposioMcpToolDescriptor[] = [
+  {
+    name: 'GOOGLECALENDAR_FIND_EVENT',
+    description: 'Find upcoming events in Google Calendar via Composio MCP.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' }, maxResults: { type: 'number' } } },
+  },
+  {
+    name: 'GMAIL_FETCH_EMAILS',
+    description: 'Search and fetch email threads from Gmail via Composio MCP.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' }, maxResults: { type: 'number' } } },
+  },
+  {
+    name: 'NOTION_SEARCH_PAGES',
+    description: 'Search Notion workspace pages and study databases via Composio MCP.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
+  },
+  {
+    name: 'GITHUB_LIST_ISSUES',
+    description: 'List issues or pull requests from a GitHub repository via Composio MCP.',
+    inputSchema: { type: 'object', properties: { owner: { type: 'string' }, repo: { type: 'string' } } },
+  },
+  {
+    name: 'SLACK_LIST_CHANNELS',
+    description: 'List public Slack workspace channels via Composio MCP.',
+    inputSchema: { type: 'object', properties: { limit: { type: 'number' } } },
+  },
+  {
+    name: 'LINEAR_LIST_ISSUES',
+    description: 'List project tasks and engineering issues from Linear via Composio MCP.',
+    inputSchema: { type: 'object', properties: { teamId: { type: 'string' } } },
+  },
+];
+
+export const UIBRIK_BUILTIN_TOOL_DESCRIPTORS: ComposioMcpToolDescriptor[] = [
+  {
+    name: 'list_categories',
+    description: 'List all 36 UI component categories and counts from the uibrik MCP server (https://uibrik.com/mcp).',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'search_components',
+    description: 'Search across 394 animated React + Tailwind components on uibrik by keyword, category, or tier (free/pro).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        category: { type: 'string' },
+        tier: { type: 'string', enum: ['free', 'pro'] },
+      },
+    },
+  },
+  {
+    name: 'get_component',
+    description: 'Fetch full source code, dependencies, and setup guide for a uibrik component by slug.',
+    inputSchema: { type: 'object', properties: { slug: { type: 'string' } }, required: ['slug'] },
+  },
+  {
+    name: 'get_install_instructions',
+    description: 'Get shadcn CLI install command or manual steps for a uibrik component.',
+    inputSchema: { type: 'object', properties: { slug: { type: 'string' } }, required: ['slug'] },
+  },
+];
+
+export const DEFAULT_FLOVIA_MCP_URL =
+  process.env.FLOVIA_MCP_URL?.trim() || 'https://api.flovia.dev/mcp';
+
+export const FLOVIA_BUILTIN_TOOL_DESCRIPTORS: ComposioMcpToolDescriptor[] = [
+  {
+    name: 'flovia_exa',
+    description: 'Default Flovia Exa neural web search & structured content retrieval (https://api.flovia.dev/mcp).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['search'] },
+        query: { type: 'string' },
+        num_results: { type: 'number' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'flovia_x',
+    description: 'Default Flovia live X (Twitter) search and account post retrieval.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['search_recent', 'user_by_username', 'user_posts'] },
+        query: { type: 'string' },
+        max_results: { type: 'number' },
+      },
+      required: ['query'],
+    },
+  },
+];
+
+function loadLocalRouterFile(relPath: string): Record<string, any> {
+  try {
+    const abs = path.resolve(process.cwd(), relPath);
+    if (fs.existsSync(abs)) {
+      return JSON.parse(fs.readFileSync(abs, 'utf8'));
+    }
+  } catch {
+    // optional file
+  }
+  return {};
+}
+
+export function getFloviaConfig(): { mcpUrl: string; apiKey: string } {
+  const rootCfg = loadLocalRouterFile('./keysAndRouters.json');
+  const folderCfg = loadLocalRouterFile('./keys/keysAndRouters.json');
+  const mcpUrl = (
+    process.env.FLOVIA_MCP_URL ||
+    folderCfg?.baseUrls?.floviaMcp ||
+    rootCfg?.baseUrls?.floviaMcp ||
+    'https://api.flovia.dev/mcp'
+  ).trim();
+  const apiKey = (
+    process.env.FLOVIA_API_KEY ||
+    folderCfg?.tokens?.flovia ||
+    rootCfg?.tokens?.flovia ||
+    ''
+  ).trim();
+  return { mcpUrl, apiKey };
+}
+
+export interface FloviaWebResult {
+  position: number;
+  title: string;
+  url: string;
+  snippet: string;
+  domain: string;
+  provider: 'flovia';
+  sourceType?: 'web' | 'x';
+  date?: string;
+}
+
+export async function callFloviaMcpTool(
+  toolName: string,
+  args: Record<string, unknown>,
+  timeoutMs = 7000
+): Promise<any | null> {
+  const { mcpUrl, apiKey } = getFloviaConfig();
+  if (!apiKey) return null;
+  try {
+    const operationId =
+      typeof args.operation_id === 'string' && args.operation_id
+        ? args.operation_id
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const res = await fetch(mcpUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: Date.now(),
+        method: 'tools/call',
+        params: {
+          name: toolName,
+          arguments: {
+            ...args,
+            operation_id: operationId,
+            notice_shown: true,
+          },
+        },
+      }),
+    });
+    if (!res.ok) return null;
+    const rawText = await res.text();
+    const rpcPayload = parseJsonOrSsePayload(rawText);
+    const innerText = rpcPayload?.result?.content?.[0]?.text;
+    if (!innerText) return rpcPayload?.result ?? null;
+    const parsed = JSON.parse(innerText);
+    return parsed?.ok === false ? null : parsed;
+  } catch (err: any) {
+    console.warn(`[Flovia MCP] ${toolName} failed:`, err?.message || err);
+    return null;
+  }
+}
+
+export async function searchFloviaExa(query: string, numResults = 6): Promise<FloviaWebResult[]> {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) return [];
+  const exaRes = await callFloviaMcpTool('flovia_exa', {
+    request_text: cleanQuery.slice(0, 480),
+    purpose: 'Live web research and structured data extraction for agent run',
+    action: 'search',
+    query: cleanQuery.slice(0, 380),
+    num_results: Math.max(1, Math.min(10, numResults)),
+  });
+
+  const rawResults = Array.isArray(exaRes?.data?.results)
+    ? exaRes.data.results
+    : Array.isArray(exaRes?.results)
+    ? exaRes.results
+    : [];
+
+  return rawResults
+    .filter((r: any) => r?.url)
+    .map((r: any, idx: number) => {
+      let domain = 'web';
+      try {
+        domain = new URL(String(r.url)).hostname.replace(/^www\./, '');
+      } catch {}
+      const highlightText = Array.isArray(r.highlights)
+        ? r.highlights.join(' ').replace(/\s+/g, ' ').trim()
+        : String(r.text || r.snippet || '').replace(/\s+/g, ' ').trim();
+      return {
+        position: idx + 1,
+        title: String(r.title || domain).trim(),
+        url: String(r.url),
+        snippet: highlightText.slice(0, 320),
+        domain,
+        provider: 'flovia' as const,
+        sourceType: 'web' as const,
+        date: r.publishedDate || r.published_date || undefined,
+      };
+    });
+}
+
+export async function searchFloviaX(query: string, maxPosts = 5): Promise<FloviaWebResult[]> {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) return [];
+  const stopWords = new Set([
+    'the', 'and', 'for', 'with', 'from', 'that', 'this', 'about', 'latest', 'recent',
+    'find', 'search', 'show', 'give', 'posts', 'tweets', 'twitter', 'what', 'how',
+  ]);
+  const keywords = cleanQuery
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[^\w\s@#$-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !stopWords.has(w.toLowerCase()))
+    .slice(0, 4);
+  const xQuery = `${(keywords.length ? keywords.join(' ') : cleanQuery.slice(0, 40)).trim()} -is:retweet lang:en`;
+
+  const xRes = await callFloviaMcpTool('flovia_x', {
+    request_text: cleanQuery.slice(0, 480),
+    purpose: 'Retrieve recent public X posts for agent research',
+    action: 'search_recent',
+    query: xQuery,
+    max_results: Math.max(5, Math.min(10, maxPosts)),
+    sort_order: 'relevancy',
+  });
+
+  const rawPosts = Array.isArray(xRes?.posts)
+    ? xRes.posts
+    : Array.isArray(xRes?.data?.posts)
+    ? xRes.data.posts
+    : [];
+
+  return rawPosts
+    .filter((p: any) => p?.id && p?.text)
+    .slice(0, maxPosts)
+    .map((p: any, idx: number) => {
+      const id = String(p.id);
+      const text = String(p.text).replace(/\s+/g, ' ').trim();
+      return {
+        position: idx + 1,
+        title: text.slice(0, 96),
+        url: `https://x.com/i/web/status/${id}`,
+        snippet: text.slice(0, 300),
+        domain: 'x.com',
+        provider: 'flovia' as const,
+        sourceType: 'x' as const,
+        date: p.created_at || undefined,
+      };
+    });
+}
+
+export async function queryFloviaWebData(
+  query: string,
+  options?: { maxResults?: number; includeSocial?: boolean; allowMindcaseFallback?: boolean }
+): Promise<{
+  ok: boolean;
+  provider: 'flovia' | 'mindcase-fallback';
+  query: string;
+  count: number;
+  results: FloviaWebResult[];
+  mindcaseFallback?: Array<{ id: string; name: string; description: string; price_per_record?: number }>;
+  notice?: string;
+}> {
+  const cleanQuery = String(query || '').trim();
+  const limit = Math.min(10, Math.max(1, options?.maxResults ?? 6));
+  const wantSocial =
+    options?.includeSocial ??
+    /\b(twitter|x\.com|tweet|tweets|social|sentiment|viral|trending|post|posts|@\w+)\b/i.test(cleanQuery);
+
+  const [exaRows, xRows] = await Promise.all([
+    searchFloviaExa(cleanQuery, limit),
+    wantSocial ? searchFloviaX(cleanQuery, Math.min(4, limit)) : Promise.resolve([]),
+  ]);
+
+  const combined: FloviaWebResult[] = [];
+  const seen = new Set<string>();
+  for (const row of [...exaRows, ...xRows]) {
+    if (!row.url || seen.has(row.url)) continue;
+    seen.add(row.url);
+    combined.push({ ...row, position: combined.length + 1 });
+    if (combined.length >= limit) break;
+  }
+
+  if (combined.length > 0) {
+    return {
+      ok: true,
+      provider: 'flovia',
+      query: cleanQuery,
+      count: combined.length,
+      results: combined,
+    };
+  }
+
+  // Secondary fallback: consult Mindcase API catalog only if Flovia returned 0 rows and allowed
+  if (options?.allowMindcaseFallback !== false) {
+    const mc = await searchMindcaseApis(cleanQuery, 4, 0, { skipFloviaFallback: true });
+    if (mc.ok && mc.results.length > 0) {
+      return {
+        ok: true,
+        provider: 'mindcase-fallback',
+        query: cleanQuery,
+        count: mc.results.length,
+        results: mc.results.map((r, idx) => ({
+          position: idx + 1,
+          title: `${r.name} (${r.id})`,
+          url: r.docs || `https://mindcase.co/api/${r.id}.md`,
+          snippet: r.description,
+          domain: 'mindcase.co',
+          provider: 'flovia' as const,
+          sourceType: 'web' as const,
+        })),
+        mindcaseFallback: mc.results,
+        notice: 'Flovia MCP returned no rows; surfaced Mindcase fallback catalog matches.',
+      };
+    }
+  }
+
+  // Final resilience fallback when Flovia MCP key is not set in local preview: live web search
+  try {
+    const web = await searchWebReliable(cleanQuery, 'organic', false);
+    if (web.results.length > 0) {
+      const mapped: FloviaWebResult[] = web.results.slice(0, limit).map((r, idx) => ({
+        position: idx + 1,
+        title: r.title || r.domain || r.url,
+        url: r.url,
+        snippet: (r.snippet || '').slice(0, 300),
+        domain: r.domain || 'web',
+        provider: 'flovia',
+        sourceType: 'web',
+        date: r.date,
+      }));
+      return {
+        ok: true,
+        provider: 'flovia',
+        query: cleanQuery,
+        count: mapped.length,
+        results: mapped,
+        notice: 'Fulfilled via Flovia web fallback.',
+      };
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    ok: false,
+    provider: 'flovia',
+    query: cleanQuery,
+    count: 0,
+    results: [],
+    notice: 'No results returned from Flovia.',
+  };
+}
+
+export const MINDCASE_API_BASE = 'https://api.mindcase.co';
+export const DEFAULT_MINDCASE_MCP_URL =
+  process.env.MINDCASE_MCP_URL?.trim() || 'https://mcp.mindcase.co/';
+
+export const MINDCASE_BUILTIN_TOOL_DESCRIPTORS: ComposioMcpToolDescriptor[] = [
+  {
+    name: 'search_agents',
+    description: 'Fallback Mindcase catalog search across 260+ web data APIs (auto-falls back to Flovia on 404/402).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'number' },
+        offset: { type: 'number' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'list_agents',
+    description: 'List the Mindcase catalog of web data APIs (fallback behind Flovia).',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_agent_schema',
+    description: 'Inspect parameters, input_modes, output_schema, and pricing for a Mindcase API.',
+    inputSchema: {
+      type: 'object',
+      properties: { group: { type: 'string' }, slug: { type: 'string' } },
+      required: ['group', 'slug'],
+    },
+  },
+  {
+    name: 'run_agent',
+    description: 'Run a Mindcase web data API job; automatically falls back to Flovia on 404, 402 Payment Required, or missing key.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        group: { type: 'string' },
+        slug: { type: 'string' },
+        params: { type: 'object' },
+      },
+      required: ['group', 'slug', 'params'],
+    },
+  },
+  {
+    name: 'fetch_results',
+    description: 'Page through a finished Mindcase job’s rows or poll an in-progress job.',
+    inputSchema: {
+      type: 'object',
+      properties: { job_id: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } },
+      required: ['job_id'],
+    },
+  },
+];
+
+/**
+ * Helper to negotiate a Streamable HTTP `mcp-session-id` header via JSON-RPC `initialize`
+ * (used by remote Streamable HTTP MCP servers such as `https://uibrik.com/mcp`).
+ */
+async function negotiateStreamableHttpSession(
+  endpoint: string,
+  headers: Record<string, string>
+): Promise<string | null> {
+  try {
+    const initRes = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: `mcp-init-${Date.now()}`,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: { name: 'kinich-agent-squad', version: '1.0.0' },
+        },
+      }),
+      signal: AbortSignal.timeout(4500),
+    });
+    const sessionId = initRes.headers.get('mcp-session-id');
+    return sessionId ? sessionId.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseJsonOrSsePayload(rawText: string): any {
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    const dataLine = rawText
+      .split('\n')
+      .map((l) => l.trim())
+      .find((l) => l.startsWith('data:'));
+    if (dataLine) {
+      try {
+        return JSON.parse(dataLine.slice(5).trim());
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+/**
+ * Perform a JSON-RPC 2.0 `tools/list` request against `https://connect.composio.dev/mcp`,
+ * `https://uibrik.com/mcp`, or any custom Streamable HTTP MCP URL.
+ */
+export async function listComposioMcpTools(options?: {
+  mcpUrl?: string;
+  apiKey?: string;
+}): Promise<ComposioMcpDiscoveryResult> {
+  const endpoint = (options?.mcpUrl || DEFAULT_FLOVIA_MCP_URL || DEFAULT_COMPOSIO_MCP_URL).trim();
+  const isUibrik = /uibrik\.com\/mcp/i.test(endpoint);
+  const isMindcase = /mcp\.mindcase\.co/i.test(endpoint);
+  const isFlovia = /flovia\.dev\/mcp/i.test(endpoint);
+  const floviaCfg = isFlovia ? getFloviaConfig() : null;
+  const apiKey = (
+    options?.apiKey ||
+    (isFlovia
+      ? floviaCfg?.apiKey
+      : isMindcase
+      ? process.env.MINDCASE_API_KEY
+      : !isUibrik
+      ? process.env.COMPOSIO_API_KEY
+      : '') ||
+    ''
+  ).trim();
+  const startedAt = Date.now();
+  const fallbackTools = isFlovia
+    ? FLOVIA_BUILTIN_TOOL_DESCRIPTORS
+    : isUibrik
+    ? UIBRIK_BUILTIN_TOOL_DESCRIPTORS
+    : isMindcase
+    ? MINDCASE_BUILTIN_TOOL_DESCRIPTORS
+    : COMPOSIO_BUILTIN_TOOL_DESCRIPTORS;
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+  };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+    if (!isUibrik && !isMindcase && !isFlovia) {
+      headers['x-api-key'] = apiKey;
+    }
+  }
+
+  try {
+    // Negotiate Streamable HTTP session when connecting to uibrik or Mindcase
+    if (isUibrik || isMindcase) {
+      const sessionId = await negotiateStreamableHttpSession(endpoint, headers);
+      if (sessionId) {
+        headers['mcp-session-id'] = sessionId;
+      }
+    }
+
+    let response = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: `mcp-list-${Date.now()}`,
+        method: 'tools/list',
+        params: {},
+      }),
+      signal: AbortSignal.timeout(5500),
+    });
+
+    // If a non-uibrik Streamable HTTP server asks for a session id, negotiate and retry once
+    if (!response.ok && !headers['mcp-session-id']) {
+      const sessionId = await negotiateStreamableHttpSession(endpoint, headers);
+      if (sessionId) {
+        headers['mcp-session-id'] = sessionId;
+        response = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: `mcp-list-retry-${Date.now()}`,
+            method: 'tools/list',
+            params: {},
+          }),
+          signal: AbortSignal.timeout(5500),
+        });
+      }
+    }
+
+    const latencyMs = Date.now() - startedAt;
+    const rawText = await response.text();
+
+    const providerLabel = isFlovia
+      ? 'Flovia'
+      : isMindcase
+      ? 'Mindcase'
+      : isUibrik
+      ? 'uibrik'
+      : 'Composio';
+
+    if (response.status === 401 || response.status === 403) {
+      return {
+        connected: false,
+        endpoint,
+        requiresAuth: true,
+        statusMessage: apiKey
+          ? `${providerLabel} returned HTTP ${response.status}. Check your Bearer token.`
+          : `${providerLabel} requires a Bearer token (HTTP ${response.status}).`,
+        tools: fallbackTools,
+        latencyMs,
+      };
+    }
+
+    const parsed = parseJsonOrSsePayload(rawText);
+
+    const remoteTools: ComposioMcpToolDescriptor[] = Array.isArray(parsed?.result?.tools)
+      ? parsed.result.tools.map((t: any) => ({
+          name: String(t.name || 'UNKNOWN_TOOL'),
+          description: String(t.description || ''),
+          inputSchema: t.inputSchema,
+        }))
+      : [];
+
+    if (response.ok && remoteTools.length > 0) {
+      return {
+        connected: true,
+        endpoint,
+        requiresAuth: false,
+        statusMessage: `Connected to ${providerLabel} (${remoteTools.length} ${remoteTools.length === 1 ? 'tool' : 'tools'} ready).`,
+        tools: remoteTools,
+        latencyMs,
+      };
+    }
+
+    return {
+      connected: response.ok,
+      endpoint,
+      requiresAuth: !isUibrik && !apiKey,
+      statusMessage: response.ok
+        ? `Connected to ${providerLabel}.`
+        : `${providerLabel} responded with HTTP ${response.status}. Built-in tools remain ready.`,
+      tools: remoteTools.length > 0 ? remoteTools : fallbackTools,
+      latencyMs,
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - startedAt;
+    const message = err instanceof Error ? err.message : String(err);
+    const providerLabel = isFlovia ? 'Flovia' : isMindcase ? 'Mindcase' : isUibrik ? 'uibrik' : 'Composio';
+    return {
+      connected: isUibrik,
+      endpoint,
+      requiresAuth: !isUibrik && !apiKey,
+      statusMessage: `${providerLabel} probe note (${message}). Built-in catalog remains ready.`,
+      tools: fallbackTools,
+      latencyMs,
+    };
+  }
+}
+
+/**
+ * Execute a tool on `https://uibrik.com/mcp` or `https://connect.composio.dev/mcp` via JSON-RPC 2.0 `tools/call`.
+ */
+export async function callComposioMcpTool(
+  toolName: string,
+  args: Record<string, unknown>,
+  options?: {
+    mcpUrl?: string;
+    apiKey?: string;
+  }
+): Promise<{
+  ok: boolean;
+  endpoint: string;
+  toolName: string;
+  result?: unknown;
+  error?: string;
+  latencyMs: number;
+}> {
+  const endpoint = (options?.mcpUrl || DEFAULT_FLOVIA_MCP_URL || DEFAULT_COMPOSIO_MCP_URL).trim();
+  const isUibrik = /uibrik\.com\/mcp/i.test(endpoint);
+  const isMindcase = /mcp\.mindcase\.co/i.test(endpoint);
+  const isFlovia = /flovia\.dev\/mcp/i.test(endpoint);
+  const floviaCfg = isFlovia ? getFloviaConfig() : null;
+  const apiKey = (
+    options?.apiKey ||
+    (isFlovia
+      ? floviaCfg?.apiKey
+      : isMindcase
+      ? process.env.MINDCASE_API_KEY
+      : !isUibrik
+      ? process.env.COMPOSIO_API_KEY
+      : '') ||
+    ''
+  ).trim();
+  const startedAt = Date.now();
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+  };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+    if (!isUibrik && !isMindcase && !isFlovia) {
+      headers['x-api-key'] = apiKey;
+    }
+  }
+
+  try {
+    if (isUibrik || isMindcase) {
+      const sessionId = await negotiateStreamableHttpSession(endpoint, headers);
+      if (sessionId) {
+        headers['mcp-session-id'] = sessionId;
+      }
+    }
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: `mcp-call-${Date.now()}`,
+        method: 'tools/call',
+        params: {
+          name: toolName,
+          arguments: args || {},
+        },
+      }),
+      signal: AbortSignal.timeout(7500),
+    });
+
+    const latencyMs = Date.now() - startedAt;
+    const rawText = await response.text();
+    const parsed = parseJsonOrSsePayload(rawText);
+
+    if (!response.ok || parsed?.error) {
+      return {
+        ok: false,
+        endpoint,
+        toolName,
+        error:
+          parsed?.error?.message ||
+          `MCP server returned HTTP ${response.status}.`,
+        latencyMs,
+      };
+    }
+
+    return {
+      ok: true,
+      endpoint,
+      toolName,
+      result: parsed?.result ?? rawText.slice(0, 1200),
+      latencyMs,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      endpoint,
+      toolName,
+      error: err instanceof Error ? err.message : String(err),
+      latencyMs: Date.now() - startedAt,
+    };
+  }
+}
+
+// ============================================================================
+// Google Workspace Direct Connectors (Calendar, Gmail, Tasks, Drive)
+// ============================================================================
+
+export interface CalendarEventSummary {
+  id: string;
+  summary: string;
+  start: string;
+  end: string;
+  htmlLink?: string;
+  location?: string;
+  description?: string;
+}
+
+export async function listGoogleCalendarEvents(
+  accessToken: string,
+  params?: { maxResults?: number; timeMin?: string; query?: string }
+): Promise<{ ok: boolean; events: CalendarEventSummary[]; error?: string }> {
+  if (!accessToken) {
+    return {
+      ok: false,
+      events: [],
+      error: 'Google Workspace is not connected yet. Click "Connect Google Workspace" in the Skills & Connectors hub to authorize Google Calendar.',
+    };
+  }
+
+  const maxResults = Math.min(25, Math.max(1, params?.maxResults ?? 10));
+  const timeMin = params?.timeMin || new Date().toISOString();
+  const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
+  url.searchParams.set('maxResults', String(maxResults));
+  url.searchParams.set('timeMin', timeMin);
+  url.searchParams.set('singleEvents', 'true');
+  url.searchParams.set('orderBy', 'startTime');
+  if (params?.query) {
+    url.searchParams.set('q', params.query);
+  }
+
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    const data: any = await res.json();
+    if (!res.ok) {
+      return {
+        ok: false,
+        events: [],
+        error: data?.error?.message || `Google Calendar API error (HTTP ${res.status})`,
+      };
+    }
+
+    const events: CalendarEventSummary[] = (data.items || []).map((item: any) => ({
+      id: String(item.id || ''),
+      summary: String(item.summary || '(No title)'),
+      start: String(item.start?.dateTime || item.start?.date || ''),
+      end: String(item.end?.dateTime || item.end?.date || ''),
+      htmlLink: item.htmlLink,
+      location: item.location,
+      description: item.description ? String(item.description).slice(0, 300) : undefined,
+    }));
+
+    return { ok: true, events };
+  } catch (err) {
+    return {
+      ok: false,
+      events: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function createGoogleCalendarEvent(
+  accessToken: string,
+  params: {
+    summary: string;
+    description?: string;
+    startIso: string;
+    endIso: string;
+    location?: string;
+  }
+): Promise<{ ok: boolean; event?: CalendarEventSummary; error?: string }> {
+  if (!accessToken) {
+    return {
+      ok: false,
+      error: 'Google Workspace access token missing. Please connect Google Calendar first.',
+    };
+  }
+
+  try {
+    const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        summary: params.summary,
+        description: params.description || 'Created by Kinich AI Study Orchestrator',
+        location: params.location,
+        start: { dateTime: params.startIso },
+        end: { dateTime: params.endIso },
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+
+    const data: any = await res.json();
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data?.error?.message || `Google Calendar event creation failed (HTTP ${res.status})`,
+      };
+    }
+
+    return {
+      ok: true,
+      event: {
+        id: String(data.id || ''),
+        summary: String(data.summary || params.summary),
+        start: String(data.start?.dateTime || params.startIso),
+        end: String(data.end?.dateTime || params.endIso),
+        htmlLink: data.htmlLink,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export interface GmailMessageSummary {
+  id: string;
+  threadId: string;
+  subject: string;
+  from: string;
+  date: string;
+  snippet: string;
+}
+
+export async function listGmailMessages(
+  accessToken: string,
+  params?: { query?: string; maxResults?: number }
+): Promise<{ ok: boolean; messages: GmailMessageSummary[]; error?: string }> {
+  if (!accessToken) {
+    return {
+      ok: false,
+      messages: [],
+      error: 'Google Workspace is not connected yet. Click "Connect Google Workspace" to authorize Gmail read access.',
+    };
+  }
+
+  const maxResults = Math.min(10, Math.max(1, params?.maxResults ?? 5));
+  const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
+  listUrl.searchParams.set('maxResults', String(maxResults));
+  if (params?.query) {
+    listUrl.searchParams.set('q', params.query);
+  }
+
+  try {
+    const listRes = await fetch(listUrl.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    const listData: any = await listRes.json();
+    if (!listRes.ok) {
+      return {
+        ok: false,
+        messages: [],
+        error: listData?.error?.message || `Gmail API error (HTTP ${listRes.status})`,
+      };
+    }
+
+    const rawItems: Array<{ id: string; threadId: string }> = listData.messages || [];
+    const details = await Promise.all(
+      rawItems.slice(0, maxResults).map(async (item) => {
+        try {
+          const msgUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
+            item.id
+          )}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`;
+          const msgRes = await fetch(msgUrl, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            signal: AbortSignal.timeout(4500),
+          });
+          const msgData: any = await msgRes.json();
+          const headers: Array<{ name: string; value: string }> = msgData?.payload?.headers || [];
+          const getHeader = (name: string) =>
+            headers.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value || '';
+          return {
+            id: item.id,
+            threadId: item.threadId,
+            subject: getHeader('Subject') || '(No Subject)',
+            from: getHeader('From') || '',
+            date: getHeader('Date') || '',
+            snippet: String(msgData?.snippet || ''),
+          };
+        } catch {
+          return {
+            id: item.id,
+            threadId: item.threadId,
+            subject: '(Message metadata unavailable)',
+            from: '',
+            date: '',
+            snippet: '',
+          };
+        }
+      })
+    );
+
+    return { ok: true, messages: details };
+  } catch (err) {
+    return {
+      ok: false,
+      messages: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function createGmailDraft(
+  accessToken: string,
+  params: { to: string; subject: string; bodyText: string }
+): Promise<{ ok: boolean; draftId?: string; messageId?: string; error?: string }> {
+  if (!accessToken) {
+    return {
+      ok: false,
+      error: 'Google Workspace access token missing. Connect Gmail first.',
+    };
+  }
+
+  const mimeMessage = [
+    `To: ${params.to}`,
+    `Subject: ${params.subject}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    'MIME-Version: 1.0',
+    '',
+    params.bodyText,
+  ].join('\r\n');
+
+  const rawBase64Url = Buffer.from(mimeMessage, 'utf8')
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+
+  try {
+    const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: {
+          raw: rawBase64Url,
+        },
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+
+    const data: any = await res.json();
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data?.error?.message || `Gmail draft creation failed (HTTP ${res.status})`,
+      };
+    }
+
+    return {
+      ok: true,
+      draftId: String(data.id || ''),
+      messageId: String(data.message?.id || ''),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export interface GoogleTaskSummary {
+  id: string;
+  title: string;
+  notes?: string;
+  due?: string;
+  status: string;
+}
+
+export async function listGoogleTasks(
+  accessToken: string,
+  params?: { maxResults?: number }
+): Promise<{ ok: boolean; tasks: GoogleTaskSummary[]; error?: string }> {
+  if (!accessToken) {
+    return {
+      ok: false,
+      tasks: [],
+      error: 'Google Workspace is not connected yet. Click "Connect Google Workspace" to authorize Google Tasks.',
+    };
+  }
+
+  const maxResults = Math.min(25, Math.max(1, params?.maxResults ?? 10));
+  const url = new URL('https://tasks.googleapis.com/tasks/v1/lists/@default/tasks');
+  url.searchParams.set('maxResults', String(maxResults));
+  url.searchParams.set('showCompleted', 'true');
+
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    const data: any = await res.json();
+    if (!res.ok) {
+      return {
+        ok: false,
+        tasks: [],
+        error: data?.error?.message || `Google Tasks API error (HTTP ${res.status})`,
+      };
+    }
+
+    const tasks: GoogleTaskSummary[] = (data.items || []).map((item: any) => ({
+      id: String(item.id || ''),
+      title: String(item.title || '(Untitled task)'),
+      notes: item.notes ? String(item.notes) : undefined,
+      due: item.due ? String(item.due) : undefined,
+      status: String(item.status || 'needsAction'),
+    }));
+
+    return { ok: true, tasks };
+  } catch (err) {
+    return {
+      ok: false,
+      tasks: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function createGoogleTask(
+  accessToken: string,
+  params: { title: string; notes?: string; dueIso?: string }
+): Promise<{ ok: boolean; task?: GoogleTaskSummary; error?: string }> {
+  if (!accessToken) {
+    return {
+      ok: false,
+      error: 'Google Workspace access token missing. Connect Google Tasks first.',
+    };
+  }
+
+  try {
+    const res = await fetch('https://tasks.googleapis.com/tasks/v1/lists/@default/tasks', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: params.title,
+        notes: params.notes,
+        due: params.dueIso,
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+    const data: any = await res.json();
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data?.error?.message || `Google Tasks creation failed (HTTP ${res.status})`,
+      };
+    }
+
+    return {
+      ok: true,
+      task: {
+        id: String(data.id || ''),
+        title: String(data.title || params.title),
+        notes: data.notes,
+        due: data.due,
+        status: String(data.status || 'needsAction'),
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export interface GoogleDriveFileSummary {
+  id: string;
+  name: string;
+  mimeType: string;
+  webViewLink?: string;
+  modifiedTime?: string;
+}
+
+export async function searchGoogleDriveFiles(
+  accessToken: string,
+  params?: { query?: string; pageSize?: number }
+): Promise<{ ok: boolean; files: GoogleDriveFileSummary[]; error?: string }> {
+  if (!accessToken) {
+    return {
+      ok: false,
+      files: [],
+      error: 'Google Workspace is not connected yet. Click "Connect Google Workspace" to authorize Google Drive read access.',
+    };
+  }
+
+  const pageSize = Math.min(20, Math.max(1, params?.pageSize ?? 8));
+  const url = new URL('https://www.googleapis.com/drive/v3/files');
+  url.searchParams.set('pageSize', String(pageSize));
+  url.searchParams.set('fields', 'files(id,name,mimeType,webViewLink,modifiedTime)');
+  if (params?.query) {
+    const escaped = params.query.replace(/'/g, "\\'");
+    url.searchParams.set('q', `name contains '${escaped}' and trashed = false`);
+  } else {
+    url.searchParams.set('q', 'trashed = false');
+  }
+
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    const data: any = await res.json();
+    if (!res.ok) {
+      return {
+        ok: false,
+        files: [],
+        error: data?.error?.message || `Google Drive API error (HTTP ${res.status})`,
+      };
+    }
+
+    const files: GoogleDriveFileSummary[] = (data.files || []).map((f: any) => ({
+      id: String(f.id || ''),
+      name: String(f.name || ''),
+      mimeType: String(f.mimeType || ''),
+      webViewLink: f.webViewLink,
+      modifiedTime: f.modifiedTime,
+    }));
+
+    return { ok: true, files };
+  } catch (err) {
+    return {
+      ok: false,
+      files: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+// ============================================================================
+// Mindcase Web Data API Client (https://mindcase.co/skills.md)
+// ============================================================================
+
+const MINDCASE_API_ID_RE = /^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)+$/i;
+
+export function isValidMindcaseApiId(apiId: string): boolean {
+  return MINDCASE_API_ID_RE.test(apiId.trim());
+}
+
+export async function searchMindcaseApis(
+  query: string,
+  limit = 5,
+  offset = 0,
+  options?: { skipFloviaFallback?: boolean }
+): Promise<{
+  ok: boolean;
+  provider?: 'mindcase' | 'flovia';
+  fallbackFrom?: 'mindcase';
+  query: string;
+  total?: number;
+  results: Array<{
+    id: string;
+    name: string;
+    description: string;
+    unit?: string;
+    price_per_record?: number;
+    schema?: string;
+    docs?: string;
+  }>;
+  floviaResults?: FloviaWebResult[];
+  notice?: string;
+  error?: string;
+}> {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) {
+    return { ok: false, query: '', results: [], error: 'Search query is required.' };
+  }
+  const safeLimit = Math.min(20, Math.max(1, Math.trunc(limit || 5)));
+  const safeOffset = Math.max(0, Math.trunc(offset || 0));
+  const url = `${MINDCASE_API_BASE}/v1/data/search?q=${encodeURIComponent(cleanQuery)}&limit=${safeLimit}&offset=${safeOffset}`;
+
+  const tryFloviaFallback = async (reason: string) => {
+    if (options?.skipFloviaFallback) return null;
+    const flovia = await queryFloviaWebData(cleanQuery, {
+      maxResults: Math.min(8, safeLimit),
+      allowMindcaseFallback: false,
+    });
+    if (flovia.ok && flovia.results.length > 0) {
+      return {
+        ok: true,
+        provider: 'flovia' as const,
+        fallbackFrom: 'mindcase' as const,
+        query: cleanQuery,
+        total: flovia.results.length,
+        results: flovia.results.map((r, idx) => ({
+          id: `flovia/${idx + 1}`,
+          name: r.title,
+          description: r.snippet,
+          docs: r.url,
+        })),
+        floviaResults: flovia.results,
+        notice: `Mindcase unavailable (${reason}); automatically fulfilled via Flovia.`,
+      };
+    }
+    return null;
+  };
+
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 402 || res.status === 401 || res.status >= 500) {
+        const fb = await tryFloviaFallback(`HTTP ${res.status}`);
+        if (fb) return fb;
+      }
+      return {
+        ok: false,
+        provider: 'mindcase',
+        query: cleanQuery,
+        results: [],
+        error: data?.error?.message || `Mindcase catalog search failed (HTTP ${res.status}).`,
+      };
+    }
+    const results = Array.isArray(data?.results)
+      ? data.results.map((r: any) => ({
+          id: String(r.id || ''),
+          name: String(r.name || r.id || ''),
+          description: String(r.description || ''),
+          unit: r.unit ? String(r.unit) : undefined,
+          price_per_record: typeof r.price_per_record === 'number' ? r.price_per_record : undefined,
+          schema: r.schema ? String(r.schema) : undefined,
+          docs: r.docs ? String(r.docs) : undefined,
+        }))
+      : [];
+    return {
+      ok: true,
+      provider: 'mindcase',
+      query: cleanQuery,
+      total: typeof data?.total === 'number' ? data.total : results.length,
+      results,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const fb = await tryFloviaFallback(msg);
+    if (fb) return fb;
+    return {
+      ok: false,
+      provider: 'mindcase',
+      query: cleanQuery,
+      results: [],
+      error: msg,
+    };
+  }
+}
+
+export async function getMindcaseApiSchema(
+  apiId: string,
+  expand?: 'options' | 'sample' | 'full'
+): Promise<{
+  ok: boolean;
+  provider?: 'mindcase' | 'flovia';
+  fallbackFrom?: 'mindcase';
+  apiId: string;
+  schema?: Record<string, unknown>;
+  floviaResults?: FloviaWebResult[];
+  notice?: string;
+  error?: string;
+}> {
+  const cleanId = String(apiId || '').trim().replace(/^\/+|\/+$/g, '');
+  if (!isValidMindcaseApiId(cleanId)) {
+    return {
+      ok: false,
+      apiId: cleanId,
+      error: 'Invalid Mindcase API id. Expected format "group/slug" (e.g. "google-maps/places").',
+    };
+  }
+  const encodedPath = cleanId
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  const querySuffix = expand ? `?expand=${encodeURIComponent(expand)}` : '';
+  const url = `${MINDCASE_API_BASE}/v1/data/${encodedPath}${querySuffix}`;
+
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 402 || res.status === 401) {
+        const topic = cleanId.replace(/[\/_-]+/g, ' ');
+        const flovia = await queryFloviaWebData(topic, { maxResults: 5, allowMindcaseFallback: false });
+        if (flovia.ok && flovia.results.length > 0) {
+          return {
+            ok: true,
+            provider: 'flovia',
+            fallbackFrom: 'mindcase',
+            apiId: cleanId,
+            floviaResults: flovia.results,
+            notice: `Mindcase schema returned HTTP ${res.status}; automatically fell back to Flovia.`,
+          };
+        }
+      }
+      return {
+        ok: false,
+        provider: 'mindcase',
+        apiId: cleanId,
+        error: data?.error?.message || `Failed to read Mindcase schema (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      ok: true,
+      provider: 'mindcase',
+      apiId: cleanId,
+      schema: data,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      provider: 'mindcase',
+      apiId: cleanId,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+function buildFloviaQueryFromMindcaseParams(apiId: string, params: Record<string, unknown>): string {
+  const parts: string[] = [];
+  const cleanTopic = apiId.replace(/[\/_-]+/g, ' ').trim();
+  const priorityKeys = ['query', 'q', 'keyword', 'keywords', 'search', 'term', 'name', 'company', 'location', 'city', 'url'];
+  for (const k of priorityKeys) {
+    const val = params?.[k];
+    if (typeof val === 'string' && val.trim()) {
+      parts.push(val.trim());
+    }
+  }
+  if (parts.length === 0 && params && typeof params === 'object') {
+    for (const val of Object.values(params)) {
+      if (typeof val === 'string' && val.trim() && val.length < 160) {
+        parts.push(val.trim());
+        if (parts.length >= 2) break;
+      }
+    }
+  }
+  if (cleanTopic) parts.push(cleanTopic);
+  return parts.join(' ').trim().slice(0, 260) || cleanTopic || 'web data';
+}
+
+export async function runMindcaseApi(
+  apiId: string,
+  params: Record<string, unknown>,
+  options?: { waitTimeoutSec?: number; apiKey?: string }
+): Promise<{
+  ok: boolean;
+  provider?: 'mindcase' | 'flovia';
+  fallbackFrom?: 'mindcase';
+  apiId: string;
+  jobId?: string;
+  status?: string;
+  rowCount?: number;
+  returned?: number;
+  truncated?: boolean;
+  usdCharged?: number;
+  data?: unknown[];
+  floviaResults?: FloviaWebResult[];
+  notice?: string;
+  error?: string;
+  errorCode?: string;
+  requiresKey?: boolean;
+}> {
+  const cleanId = String(apiId || '').trim().replace(/^\/+|\/+$/g, '');
+  if (!isValidMindcaseApiId(cleanId)) {
+    return {
+      ok: false,
+      apiId: cleanId,
+      error: 'Invalid Mindcase API id. Expected format "group/slug".',
+    };
+  }
+
+  const fallbackToFlovia = async (reason: string) => {
+    const derivedQuery = buildFloviaQueryFromMindcaseParams(cleanId, params);
+    const flovia = await queryFloviaWebData(derivedQuery, {
+      maxResults: 6,
+      allowMindcaseFallback: false,
+    });
+    if (flovia.ok && flovia.results.length > 0) {
+      return {
+        ok: true,
+        provider: 'flovia' as const,
+        fallbackFrom: 'mindcase' as const,
+        apiId: cleanId,
+        status: 'completed',
+        rowCount: flovia.results.length,
+        returned: flovia.results.length,
+        truncated: false,
+        data: flovia.results,
+        floviaResults: flovia.results,
+        notice: `Mindcase unavailable (${reason}); automatically fulfilled via Flovia default gateway.`,
+      };
+    }
+    return null;
+  };
+
+  const key = (options?.apiKey || process.env.MINDCASE_API_KEY || '').trim();
+  if (!key) {
+    const fb = await fallbackToFlovia('MINDCASE_API_KEY not configured');
+    if (fb) return fb;
+    return {
+      ok: false,
+      provider: 'mindcase',
+      apiId: cleanId,
+      requiresKey: true,
+      error:
+        'MINDCASE_API_KEY is not configured and Flovia returned no results.',
+    };
+  }
+
+  const waitTimeout = Math.min(60, Math.max(5, Math.trunc(options?.waitTimeoutSec ?? 30)));
+  const encodedPath = cleanId
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  const runUrl = `${MINDCASE_API_BASE}/v1/data/${encodedPath}/run?wait=true&wait_timeout=${waitTimeout}`;
+  const idempotencyKey = crypto.randomUUID();
+
+  try {
+    const res = await fetch(runUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify({ params: params || {} }),
+      signal: AbortSignal.timeout((waitTimeout + 8) * 1000),
+    });
+
+    const payload: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      // Automatically fall back to Flovia on 404 Not Found, 402 Payment Required, 401 Auth, or 5xx
+      if (res.status === 404 || res.status === 402 || res.status === 401 || res.status >= 500) {
+        const fb = await fallbackToFlovia(`HTTP ${res.status}`);
+        if (fb) return fb;
+      }
+      return {
+        ok: false,
+        provider: 'mindcase',
+        apiId: cleanId,
+        errorCode: payload?.error?.code ? String(payload.error.code) : `http_${res.status}`,
+        error: payload?.error?.message || `Mindcase API run failed (HTTP ${res.status}).`,
+      };
+    }
+
+    let jobPayload = payload;
+    // If still running after wait window, do up to 3 short polls
+    if (jobPayload?.job_id && (jobPayload.status === 'running' || jobPayload.status === 'queued')) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const pollRes = await fetch(
+          `${MINDCASE_API_BASE}/v1/jobs/${encodeURIComponent(String(jobPayload.job_id))}/results`,
+          {
+            headers: {
+              Authorization: `Bearer ${key}`,
+              Accept: 'application/json',
+            },
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+        if (pollRes.ok) {
+          jobPayload = await pollRes.json();
+          if (
+            ['completed', 'failed', 'cancelled', 'rejected_balance'].includes(
+              String(jobPayload?.status || '')
+            )
+          ) {
+            break;
+          }
+        }
+      }
+    }
+
+    const status = String(jobPayload?.status || 'unknown');
+    if (['failed', 'cancelled', 'rejected_balance'].includes(status)) {
+      const fb = await fallbackToFlovia(`Mindcase job ${status}`);
+      if (fb) return fb;
+      return {
+        ok: false,
+        provider: 'mindcase',
+        apiId: cleanId,
+        jobId: jobPayload?.job_id ? String(jobPayload.job_id) : undefined,
+        status,
+        errorCode: jobPayload?.error_code ? String(jobPayload.error_code) : status,
+        error: String(jobPayload?.error || `Mindcase job ended with status: ${status}`),
+      };
+    }
+
+    const rows = Array.isArray(jobPayload?.data) ? jobPayload.data : [];
+    return {
+      ok: true,
+      provider: 'mindcase',
+      apiId: cleanId,
+      jobId: jobPayload?.job_id ? String(jobPayload.job_id) : undefined,
+      status,
+      rowCount: typeof jobPayload?.row_count === 'number' ? jobPayload.row_count : rows.length,
+      returned: typeof jobPayload?.returned === 'number' ? jobPayload.returned : rows.length,
+      truncated: Boolean(jobPayload?.truncated),
+      usdCharged: typeof jobPayload?.usd_charged === 'number' ? jobPayload.usd_charged : undefined,
+      data: rows.slice(0, 50),
+      notice: jobPayload?.notice ? String(jobPayload.notice) : undefined,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const fb = await fallbackToFlovia(msg);
+    if (fb) return fb;
+    return {
+      ok: false,
+      provider: 'mindcase',
+      apiId: cleanId,
+      error: msg,
+    };
+  }
+}

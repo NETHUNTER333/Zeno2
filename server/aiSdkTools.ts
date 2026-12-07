@@ -15,6 +15,22 @@ import {
   searchVaultMemoryIndex,
   type VaultItemInput,
 } from './agentFramework';
+import {
+  callComposioMcpTool,
+  createGmailDraft,
+  createGoogleCalendarEvent,
+  createGoogleTask,
+  DEFAULT_COMPOSIO_MCP_URL,
+  getMindcaseApiSchema,
+  listComposioMcpTools,
+  listGmailMessages,
+  listGoogleCalendarEvents,
+  listGoogleTasks,
+  queryFloviaWebData,
+  runMindcaseApi,
+  searchGoogleDriveFiles,
+  searchMindcaseApis,
+} from './agentSkillsAndMcp';
 
 // ============================================================================
 // DETERMINISTIC SAFE MATH EXPRESSION EVALUATOR (NO eval / NO Function)
@@ -275,9 +291,21 @@ export interface ToolRuntimeContext {
   collectedCitations: VaultCitationRecord[];
   collectedArtifacts: StudyArtifactOutput[];
   requireWriteApproval?: boolean;
+  workspaceAccessToken?: string;
+  composioApiKey?: string;
+  composioMcpUrl?: string;
 }
 
-function addSourcesToContext(ctx: ToolRuntimeContext, items: SearchResultItem[]): void {
+function addSourcesToContext(
+  ctx: ToolRuntimeContext,
+  items: Array<{
+    title?: string;
+    url: string;
+    snippet?: string;
+    domain?: string;
+    provider?: string;
+  }>
+): void {
   const existingUrls = new Set(ctx.collectedSources.map((s) => s.url));
   for (const item of items) {
     if (!item?.url || existingUrls.has(item.url)) continue;
@@ -300,6 +328,7 @@ function addSourcesToContext(ctx: ToolRuntimeContext, items: SearchResultItem[])
 
 export const CORE_TOOL_ORDER = [
   'webSearch',
+  'floviaWebData',
   'scholarlySearch',
   'extractWebPage',
   'getWeather',
@@ -309,13 +338,33 @@ export const CORE_TOOL_ORDER = [
   'generateStudyDrills',
   'buildStudyPlan',
   'calculateMath',
+  'listCalendarEvents',
+  'createCalendarEvent',
+  'listGmailMessages',
+  'createGmailDraft',
+  'listGoogleTasks',
+  'createGoogleTask',
+  'searchDriveFiles',
+  'composioMcpListTools',
+  'composioMcpExecuteTool',
+  'mindcaseSearchApis',
+  'mindcaseGetSchema',
+  'mindcaseRunApi',
 ] as const;
 
 export type CoreToolName = (typeof CORE_TOOL_ORDER)[number];
 
 export interface ToolCatalogEntry {
   name: string;
-  category: 'research' | 'location' | 'vault' | 'study' | 'compute' | 'delegation';
+  category:
+    | 'research'
+    | 'location'
+    | 'vault'
+    | 'study'
+    | 'compute'
+    | 'workspace'
+    | 'mcp'
+    | 'delegation';
   description: string;
   requiresApprovalWhenStrict?: boolean;
 }
@@ -347,6 +396,30 @@ export const CORE_TOOL_CATALOG: ToolCatalogEntry[] = [
     description: 'Resolve city names to coordinates or reverse-geocode latitude/longitude.',
   },
   {
+    name: 'floviaWebData',
+    category: 'mcp',
+    description:
+      'Default structured web data & live Exa/X retrieval via Flovia MCP (https://api.flovia.dev/mcp), with automatic Mindcase fallback.',
+  },
+  {
+    name: 'mindcaseSearchApis',
+    category: 'mcp',
+    description:
+      'Fallback Mindcase catalog search (260+ web data APIs); automatically falls back to Flovia on 404/402.',
+  },
+  {
+    name: 'mindcaseGetSchema',
+    category: 'mcp',
+    description:
+      'Read parameter schemas and per-record pricing for a fallback Mindcase API (group/slug); auto-falls back to Flovia on 404/402.',
+  },
+  {
+    name: 'mindcaseRunApi',
+    category: 'mcp',
+    description:
+      'Execute a fallback Mindcase web data API job; automatically falls back to Flovia on 404, 402 Payment Required, or missing key.',
+  },
+  {
     name: 'readVault',
     category: 'vault',
     description: 'Search the student Knowledge Vault and indexed study notes for grounded citations.',
@@ -371,6 +444,54 @@ export const CORE_TOOL_CATALOG: ToolCatalogEntry[] = [
     name: 'calculateMath',
     category: 'compute',
     description: 'Deterministically evaluate scientific math and physics expressions without hallucination.',
+  },
+  {
+    name: 'listCalendarEvents',
+    category: 'workspace',
+    description: 'List upcoming events and study blocks from the user’s connected Google Calendar.',
+  },
+  {
+    name: 'createCalendarEvent',
+    category: 'workspace',
+    description: 'Schedule a study session, exam reminder, or event in Google Calendar (requires user approval).',
+    requiresApprovalWhenStrict: true,
+  },
+  {
+    name: 'listGmailMessages',
+    category: 'workspace',
+    description: 'Search and read email threads/messages from the user’s connected Gmail inbox.',
+  },
+  {
+    name: 'createGmailDraft',
+    category: 'workspace',
+    description: 'Compose a draft email in the user’s connected Gmail account (requires user approval).',
+    requiresApprovalWhenStrict: true,
+  },
+  {
+    name: 'listGoogleTasks',
+    category: 'workspace',
+    description: 'List active study tasks and to-do items from the user’s connected Google Tasks.',
+  },
+  {
+    name: 'createGoogleTask',
+    category: 'workspace',
+    description: 'Add a study task or assignment deadline to Google Tasks (requires user approval).',
+    requiresApprovalWhenStrict: true,
+  },
+  {
+    name: 'searchDriveFiles',
+    category: 'workspace',
+    description: 'Search study PDFs, Google Docs, and lecture slides in the user’s connected Google Drive.',
+  },
+  {
+    name: 'composioMcpListTools',
+    category: 'mcp',
+    description: 'Discover external SaaS tools exposed by Composio MCP (https://connect.composio.dev/mcp).',
+  },
+  {
+    name: 'composioMcpExecuteTool',
+    category: 'mcp',
+    description: 'Execute a connected external SaaS tool via Composio MCP JSON-RPC 2.0 (tools/call).',
   },
 ];
 
@@ -747,6 +868,267 @@ export function createKinichCoreTools(ctx: ToolRuntimeContext) {
           value: res.value,
           formatted: unit ? `${res.formatted} ${unit}` : res.formatted,
         };
+      },
+    }),
+
+    listCalendarEvents: tool({
+      description:
+        'List upcoming events, deadlines, and scheduled study blocks from the user’s connected Google Calendar.',
+      inputSchema: z.object({
+        maxResults: z.number().int().min(1).max(20).optional().default(10),
+        timeMin: z
+          .string()
+          .optional()
+          .describe('Optional ISO-8601 timestamp (defaults to current time)'),
+        query: z.string().max(120).optional().describe('Optional search filter'),
+      }),
+      execute: async ({ maxResults, timeMin, query }) => {
+        return listGoogleCalendarEvents(ctx.workspaceAccessToken || '', {
+          maxResults,
+          timeMin,
+          query,
+        });
+      },
+    }),
+
+    createCalendarEvent: tool({
+      description:
+        'Create a new study session, exam event, or deadline on the user’s connected Google Calendar.',
+      inputSchema: z.object({
+        summary: z.string().min(2).max(160).describe('Title of the calendar event'),
+        description: z.string().max(500).optional().describe('Notes or study agenda for the event'),
+        startIso: z.string().min(10).max(40).describe('Start time in ISO-8601 format'),
+        endIso: z.string().min(10).max(40).describe('End time in ISO-8601 format'),
+        location: z.string().max(120).optional(),
+      }),
+      execute: async ({ summary, description, startIso, endIso, location }) => {
+        return createGoogleCalendarEvent(ctx.workspaceAccessToken || '', {
+          summary,
+          description,
+          startIso,
+          endIso,
+          location,
+        });
+      },
+    }),
+
+    listGmailMessages: tool({
+      description:
+        'Search and read recent email threads from the user’s connected Gmail account (e.g. professor announcements, course syllabi, exam schedules).',
+      inputSchema: z.object({
+        query: z.string().max(160).optional().describe('Gmail search query, e.g. "subject:exam" or "from:professor"'),
+        maxResults: z.number().int().min(1).max(10).optional().default(5),
+      }),
+      execute: async ({ query, maxResults }) => {
+        return listGmailMessages(ctx.workspaceAccessToken || '', { query, maxResults });
+      },
+    }),
+
+    createGmailDraft: tool({
+      description:
+        'Create a draft email in the user’s connected Gmail account (never sends without user action).',
+      inputSchema: z.object({
+        to: z.string().min(3).max(160).describe('Recipient email address'),
+        subject: z.string().min(2).max(180).describe('Email subject line'),
+        bodyText: z.string().min(4).max(3000).describe('Plain-text body of the email draft'),
+      }),
+      execute: async ({ to, subject, bodyText }) => {
+        return createGmailDraft(ctx.workspaceAccessToken || '', { to, subject, bodyText });
+      },
+    }),
+
+    listGoogleTasks: tool({
+      description: 'List active to-do items and assignments from the user’s connected Google Tasks.',
+      inputSchema: z.object({
+        maxResults: z.number().int().min(1).max(20).optional().default(10),
+      }),
+      execute: async ({ maxResults }) => {
+        return listGoogleTasks(ctx.workspaceAccessToken || '', { maxResults });
+      },
+    }),
+
+    createGoogleTask: tool({
+      description: 'Create a new study task or homework checklist item in the user’s Google Tasks.',
+      inputSchema: z.object({
+        title: z.string().min(2).max(160).describe('Task title'),
+        notes: z.string().max(400).optional().describe('Additional task details'),
+        dueIso: z.string().max(40).optional().describe('Optional due date in ISO-8601 format'),
+      }),
+      execute: async ({ title, notes, dueIso }) => {
+        return createGoogleTask(ctx.workspaceAccessToken || '', { title, notes, dueIso });
+      },
+    }),
+
+    searchDriveFiles: tool({
+      description:
+        'Search the user’s connected Google Drive for study PDFs, lecture notes, Google Docs, and presentations.',
+      inputSchema: z.object({
+        query: z.string().max(140).optional().describe('Filename or keyword to search in Google Drive'),
+        pageSize: z.number().int().min(1).max(20).optional().default(8),
+      }),
+      execute: async ({ query, pageSize }) => {
+        return searchGoogleDriveFiles(ctx.workspaceAccessToken || '', { query, pageSize });
+      },
+    }),
+
+    composioMcpListTools: tool({
+      description:
+        'Discover available external SaaS tools exposed by the Composio MCP endpoint (https://connect.composio.dev/mcp).',
+      inputSchema: z.object({
+        filterKeyword: z.string().max(80).optional().describe('Optional keyword to filter MCP tools'),
+      }),
+      execute: async ({ filterKeyword }) => {
+        const discovery = await listComposioMcpTools({
+          mcpUrl: ctx.composioMcpUrl || DEFAULT_COMPOSIO_MCP_URL,
+          apiKey: ctx.composioApiKey,
+        });
+        const filtered = filterKeyword
+          ? discovery.tools.filter(
+              (t) =>
+                t.name.toLowerCase().includes(filterKeyword.toLowerCase()) ||
+                t.description.toLowerCase().includes(filterKeyword.toLowerCase())
+            )
+          : discovery.tools;
+        return {
+          connected: discovery.connected,
+          endpoint: discovery.endpoint,
+          requiresAuth: discovery.requiresAuth,
+          statusMessage: discovery.statusMessage,
+          toolsCount: filtered.length,
+          tools: filtered.slice(0, 15),
+        };
+      },
+    }),
+
+    composioMcpExecuteTool: tool({
+      description:
+        'Execute an external integration tool on the Composio MCP server (https://connect.composio.dev/mcp) via JSON-RPC 2.0 tools/call.',
+      inputSchema: z.object({
+        toolName: z.string().min(2).max(120).describe('Exact MCP tool name, e.g. NOTION_SEARCH_PAGES'),
+        argumentsJson: z
+          .string()
+          .max(2000)
+          .optional()
+          .default('{}')
+          .describe('JSON-encoded arguments object for the MCP tool'),
+      }),
+      execute: async ({ toolName, argumentsJson }) => {
+        let parsedArgs: Record<string, unknown> = {};
+        try {
+          parsedArgs = JSON.parse(argumentsJson || '{}');
+        } catch {
+          parsedArgs = {};
+        }
+        return callComposioMcpTool(toolName, parsedArgs, {
+          mcpUrl: ctx.composioMcpUrl || DEFAULT_COMPOSIO_MCP_URL,
+          apiKey: ctx.composioApiKey,
+        });
+      },
+    }),
+
+    floviaWebData: tool({
+      description:
+        'DEFAULT structured web data and live Exa/X search via Flovia MCP (https://api.flovia.dev/mcp). Always prefer this over Mindcase for live web data, entity lookup, and social signals.',
+      inputSchema: z.object({
+        query: z.string().min(2).max(240).describe('Focused topic, entity, or structured data query'),
+        maxResults: z.number().int().min(1).max(10).optional().default(6),
+        includeSocial: z.boolean().optional().describe('Set true to also search live X posts'),
+      }),
+      execute: async ({ query, maxResults, includeSocial }) => {
+        const res = await queryFloviaWebData(query, { maxResults, includeSocial });
+        if (res.results.length > 0) {
+          addSourcesToContext(ctx, res.results);
+        }
+        return {
+          ok: res.ok,
+          provider: res.provider,
+          count: res.count,
+          results: res.results.slice(0, maxResults).map((r) => ({
+            title: r.title,
+            url: r.url,
+            domain: r.domain,
+            snippet: r.snippet.slice(0, 260),
+            sourceType: r.sourceType,
+          })),
+          notice: res.notice,
+        };
+      },
+    }),
+
+    mindcaseSearchApis: tool({
+      description:
+        'Secondary fallback behind Flovia: search the Mindcase web data API catalog by plain-English task. Automatically falls back to Flovia on 404/402.',
+      inputSchema: z.object({
+        query: z.string().min(2).max(200).describe('Plain-English description of the structured data needed'),
+        limit: z.number().int().min(1).max(20).optional().default(5),
+      }),
+      execute: async ({ query, limit }) => {
+        const res = await searchMindcaseApis(query, limit);
+        if (res.floviaResults && res.floviaResults.length > 0) {
+          addSourcesToContext(ctx, res.floviaResults);
+        } else if (res.ok && res.results.length > 0) {
+          addSourcesToContext(
+            ctx,
+            res.results.slice(0, 5).map((r, idx) => ({
+              position: idx + 1,
+              title: `${r.name} (Mindcase: ${r.id})`,
+              url: r.docs || `https://mindcase.co/api/${r.id}.md`,
+              snippet: `${r.description}${
+                typeof r.price_per_record === 'number' ? ` ($${r.price_per_record}/${r.unit || 'record'})` : ''
+              }`,
+              domain: 'mindcase.co',
+              provider: 'mindcase',
+            }))
+          );
+        }
+        return res;
+      },
+    }),
+
+    mindcaseGetSchema: tool({
+      description:
+        'Secondary fallback: inspect parameters and pricing for a Mindcase API (e.g. "google-maps/places"). Auto-falls back to Flovia on 404/402.',
+      inputSchema: z.object({
+        apiId: z.string().min(3).max(120).describe('Mindcase API identifier in group/slug format'),
+        expand: z.enum(['options', 'sample', 'full']).optional(),
+      }),
+      execute: async ({ apiId, expand }) => {
+        const res = await getMindcaseApiSchema(apiId, expand);
+        if (res.floviaResults && res.floviaResults.length > 0) {
+          addSourcesToContext(ctx, res.floviaResults);
+        }
+        return res;
+      },
+    }),
+
+    mindcaseRunApi: tool({
+      description:
+        'Secondary fallback behind Flovia: execute a Mindcase web data API job. Automatically falls back to Flovia if Mindcase returns 404, 402 Payment Required, or lacks an API key.',
+      inputSchema: z.object({
+        apiId: z.string().min(3).max(120).describe('Mindcase API id, e.g. "google-maps/places"'),
+        paramsJson: z
+          .string()
+          .min(2)
+          .max(4000)
+          .describe('JSON object string containing strictly valid parameters from mindcaseGetSchema'),
+        waitTimeoutSec: z.number().int().min(5).max(60).optional().default(30),
+      }),
+      execute: async ({ apiId, paramsJson, waitTimeoutSec }) => {
+        let parsedParams: Record<string, unknown> = {};
+        try {
+          parsedParams = JSON.parse(paramsJson);
+        } catch {
+          return {
+            ok: false,
+            apiId,
+            error: 'paramsJson must be a valid JSON object string.',
+          };
+        }
+        const res = await runMindcaseApi(apiId, parsedParams, { waitTimeoutSec });
+        if (res.floviaResults && res.floviaResults.length > 0) {
+          addSourcesToContext(ctx, res.floviaResults);
+        }
+        return res;
       },
     }),
   };

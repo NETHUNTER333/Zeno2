@@ -1,0 +1,8 @@
+{
+  "runId": "a0cd4532cacd",
+  "route": [
+    "authenticate/start",
+    "deployment/choose-local",
+    "research/gather"
+  ]
+}

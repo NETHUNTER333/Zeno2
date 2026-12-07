@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "uibrik": {
+      "url": "https://uibrik.com/mcp"
+    },
+    "mindcase": {
+      "url": "https://mcp.mindcase.co/"
+    }
+  }
+}

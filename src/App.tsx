@@ -53,57 +53,76 @@ import type { GrowthHubTab } from './components/KinichGrowthHubModal';
 import { StreakReminderToast } from './components/StreakReminderToast';
 import { AchievementToast } from './components/AchievementToast';
 import { RouteSkeleton, ModalSkeleton } from './components/Skeleton';
-import { GrokChatMessage } from './components/GrokChatMessage';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 
-const AccountWorkspacePage = lazy(() =>
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return lazy(() =>
+    factory().catch(async (firstErr) => {
+      await new Promise((r) => setTimeout(r, 300));
+      try {
+        return await factory();
+      } catch {
+        throw firstErr;
+      }
+    })
+  );
+}
+
+const GrokChatMessage = lazyWithRetry(() =>
+  import('./components/GrokChatMessage').then((m) => ({ default: m.GrokChatMessage }))
+);
+const AccountWorkspacePage = lazyWithRetry(() =>
   import('./components/AccountWorkspacePage').then((m) => ({ default: m.AccountWorkspacePage }))
 );
-const PricingModal = lazy(() =>
+const PricingModal = lazyWithRetry(() =>
   import('./components/PricingModal').then((m) => ({ default: m.PricingModal }))
 );
-const StudyWorkspace = lazy(() =>
+const StudyWorkspace = lazyWithRetry(() =>
   import('./components/StudyWorkspace').then((m) => ({ default: m.StudyWorkspace }))
 );
-const HitaishiStagePage = lazy(() =>
+const HitaishiStagePage = lazyWithRetry(() =>
   import('./components/hitaishi/HitaishiStagePage').then((m) => ({
     default: m.HitaishiStagePage,
   }))
 );
-const QuickOnboardingModal = lazy(() =>
+const QuickOnboardingModal = lazyWithRetry(() =>
   import('./components/QuickOnboardingModal').then((m) => ({ default: m.QuickOnboardingModal }))
 );
-const ShareExportStudioModal = lazy(() =>
+const ShareExportStudioModal = lazyWithRetry(() =>
   import('./components/ShareExportStudioModal').then((m) => ({ default: m.ShareExportStudioModal }))
 );
-const DeepResearchModal = lazy(() =>
+const DeepResearchModal = lazyWithRetry(() =>
   import('./components/DeepResearchModal').then((m) => ({ default: m.DeepResearchModal }))
 );
-const PageExtractModal = lazy(() =>
+const PageExtractModal = lazyWithRetry(() =>
   import('./components/PageExtractModal').then((m) => ({ default: m.PageExtractModal }))
 );
-const InbuiltPdfViewer = lazy(() =>
+const InbuiltPdfViewer = lazyWithRetry(() =>
   import('./components/InbuiltPdfViewer').then((m) => ({ default: m.InbuiltPdfViewer }))
 );
-const KinichGrowthHubModal = lazy(() =>
+const KinichGrowthHubModal = lazyWithRetry(() =>
   import('./components/KinichGrowthHubModal').then((m) => ({ default: m.KinichGrowthHubModal }))
 );
-const PublicArtifactView = lazy(() =>
+const PublicArtifactView = lazyWithRetry(() =>
   import('./components/PublicArtifactView').then((m) => ({ default: m.PublicArtifactView }))
 );
-const SideChatWorkspace = lazy(() =>
+const SideChatWorkspace = lazyWithRetry(() =>
   import('./components/SideChatWorkspace').then((m) => ({ default: m.SideChatWorkspace }))
 );
-const InstantSnapSolveModal = lazy(() =>
+const InstantSnapSolveModal = lazyWithRetry(() =>
   import('./components/InstantSnapSolveModal').then((m) => ({
     default: m.InstantSnapSolveModal,
   }))
 );
-const VideoGenerateModal = lazy(() =>
+const VideoGenerateModal = lazyWithRetry(() =>
   import('./components/VideoGenerateModal').then((m) => ({
     default: m.VideoGenerateModal,
   }))
 );
+import { AgentSkillsConnectorsModal } from './components/AgentSkillsConnectorsModal';
+import { getComposioSessionConfig } from './lib/workspaceToken';
 import { DeleteThreadConfirmDialog, DeleteThreadTarget } from './components/DeleteThreadConfirmDialog';
 import {
   captureReferralFromUrlIfPresent,
@@ -670,6 +689,7 @@ export default function App() {
   const nsfwMode = false;
   const [isResearchMode, setIsResearchMode] = useState(false);
   const [agentMode, setAgentMode] = useState<AgentOrchestrationMode | null>(null);
+  const [isSkillsConnectorsOpen, setIsSkillsConnectorsOpen] = useState(false);
   const [isSideChatOpen, setIsSideChatOpen] = useState(false);
 
   // Listen for cross-workspace Hitaishi launches and thread syncs
@@ -1928,8 +1948,14 @@ export default function App() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    // Detect Agent Squad mode (UI toggle or /agent, /research-agent, /study-agent, /council slash commands)
-    const slashAgentMatch = query.trim().match(/^\/(agent|research-agent|study-agent|council)\b\s*([\s\S]*)$/i);
+    // Detect Agent Squad mode (UI toggle or /agent, /research-agent, /study-agent, /council, /skill:<id> slash commands)
+    const slashAgentMatch = query
+      .trim()
+      .match(/^\/(agent|research-agent|study-agent|council|skill:[a-z0-9_-]+)\b\s*([\s\S]*)$/i);
+    const explicitSkillFromSlash =
+      slashAgentMatch && slashAgentMatch[1].toLowerCase().startsWith('skill:')
+        ? [slashAgentMatch[1].toLowerCase().slice('skill:'.length)]
+        : undefined;
     const resolvedAgentMode: AgentOrchestrationMode | null = slashAgentMatch
       ? slashAgentMatch[1].toLowerCase() === 'research-agent'
         ? 'research'
@@ -1942,10 +1968,14 @@ export default function App() {
 
     if (resolvedAgentMode) {
       const effectivePrompt = (slashAgentMatch?.[2]?.trim() || query).trim();
+      const requestedModelId = selectedModel.geminiModel || selectedModel.id;
       const initialTrace: AgentOrchestrationTrace = {
         mode: resolvedAgentMode,
         status: 'running',
+        selectedModelRequested: requestedModelId,
         totalSteps: 0,
+        activatedSkills: [],
+        callbacksTrace: [],
         handoffs: [],
         toolCalls: [],
       };
@@ -1965,7 +1995,8 @@ export default function App() {
 
       patchOrchestratedMessage((m) => ({
         ...m,
-        modelUsed: `Kinich Agent Squad (${resolvedAgentMode})`,
+        loadingMode: undefined,
+        modelUsed: `Kinich Agent Squad · ${selectedModel.name}`,
         orchestrationTrace: initialTrace,
       }));
 
@@ -1979,6 +2010,7 @@ export default function App() {
             content: stripInjectedClockNote(m.content).slice(0, 1500),
           }));
 
+        const composioCfg = getComposioSessionConfig();
         const resp = await fetchKinichApi('/api/agents/orchestrate', {
           method: 'POST',
           headers: authHeaders,
@@ -1987,6 +2019,10 @@ export default function App() {
             prompt: effectivePrompt,
             mode: resolvedAgentMode,
             stream: true,
+            selectedModel: requestedModelId,
+            activeSkillIds: explicitSkillFromSlash,
+            composioMcpUrl: composioCfg.mcpUrl,
+            composioApiKey: composioCfg.apiKey || undefined,
             history: historyPayload,
             vaultItems: KnowledgeVaultStore.getAll().slice(0, 30),
             agentMemory: Object.values(AgentMemoryStore.getAllMemories()).flat().slice(0, 20),
@@ -2002,14 +2038,42 @@ export default function App() {
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let receivedDone = false;
+        let receivedText = false;
 
         const applySseEvent = (eventName: string, payload: any) => {
+          if (eventName === 'done') {
+            receivedDone = true;
+            if (typeof payload?.text === 'string' && payload.text.trim()) {
+              receivedText = true;
+            }
+          } else if (eventName === 'text_delta' && typeof payload?.delta === 'string' && payload.delta.trim()) {
+            receivedText = true;
+          }
           patchOrchestratedMessage((m) => {
             const prevTrace: AgentOrchestrationTrace = m.orchestrationTrace || initialTrace;
             if (eventName === 'orchestrator_start') {
               return {
                 ...m,
-                orchestrationTrace: { ...prevTrace, runId: payload?.runId, status: 'running' },
+                orchestrationTrace: {
+                  ...prevTrace,
+                  runId: payload?.runId,
+                  status: 'running',
+                  activatedSkills: Array.isArray(payload?.activatedSkills)
+                    ? payload.activatedSkills
+                    : prevTrace.activatedSkills,
+                },
+              };
+            }
+            if (eventName === 'skill_activated') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  activatedSkills: Array.isArray(payload?.skills)
+                    ? payload.skills
+                    : prevTrace.activatedSkills,
+                },
               };
             }
             if (eventName === 'agent_handoff') {
@@ -2103,11 +2167,18 @@ export default function App() {
                 orchestrationTrace: {
                   ...prevTrace,
                   status: 'completed',
+                  selectedModelRequested: payload?.selectedModelRequested ?? prevTrace.selectedModelRequested,
                   modelUsed: payload?.modelUsed,
                   providerUsed: payload?.providerUsed,
                   totalSteps: payload?.totalSteps ?? prevTrace.totalSteps,
                   totalTokens: payload?.totalTokens,
                   durationMs: payload?.durationMs,
+                  activatedSkills: Array.isArray(payload?.activatedSkills)
+                    ? payload.activatedSkills
+                    : prevTrace.activatedSkills,
+                  callbacksTrace: Array.isArray(payload?.callbacksTrace)
+                    ? payload.callbacksTrace
+                    : prevTrace.callbacksTrace,
                   handoffs: Array.isArray(payload?.handoffs) ? payload.handoffs : prevTrace.handoffs,
                   toolCalls: Array.isArray(payload?.toolCalls) ? payload.toolCalls : prevTrace.toolCalls,
                   verification: payload?.verification ?? prevTrace.verification,
@@ -2124,6 +2195,12 @@ export default function App() {
                   ...prevTrace,
                   status: 'error',
                   error: payload?.error,
+                  handoffs: prevTrace.handoffs.map((h) =>
+                    h.status === 'running' ? { ...h, status: 'error', summary: payload?.error || 'Stopped' } : h
+                  ),
+                  toolCalls: prevTrace.toolCalls.map((tc) =>
+                    tc.status === 'running' ? { ...tc, status: 'error', error: payload?.error || 'Stopped' } : tc
+                  ),
                 },
               };
             }
@@ -2152,16 +2229,46 @@ export default function App() {
           }
         }
 
-        patchOrchestratedMessage((m) => ({
-          ...m,
-          isStreaming: false,
-          orchestrationTrace: m.orchestrationTrace
-            ? {
-                ...m.orchestrationTrace,
-                status: m.orchestrationTrace.status === 'running' ? 'completed' : m.orchestrationTrace.status,
-              }
-            : undefined,
-        }));
+        patchOrchestratedMessage((m) => {
+          const incompleteDrop = !receivedDone && !receivedText && !(m.content && m.content.trim());
+          const settledStatus = incompleteDrop
+            ? 'error'
+            : m.orchestrationTrace?.status === 'running'
+            ? 'completed'
+            : m.orchestrationTrace?.status || 'completed';
+          return {
+            ...m,
+            content: incompleteDrop
+              ? 'The agent stream disconnected before finishing. Please try again.'
+              : m.content,
+            isStreaming: false,
+            orchestrationTrace: m.orchestrationTrace
+              ? {
+                  ...m.orchestrationTrace,
+                  status: settledStatus,
+                  handoffs: m.orchestrationTrace.handoffs.map((h) =>
+                    h.status === 'running'
+                      ? {
+                          ...h,
+                          status: incompleteDrop ? 'error' : 'completed',
+                          ...(incompleteDrop ? { summary: 'Stream disconnected' } : {}),
+                        }
+                      : h
+                  ),
+                  toolCalls: m.orchestrationTrace.toolCalls.map((tc) =>
+                    tc.status === 'running'
+                      ? {
+                          ...tc,
+                          status: incompleteDrop ? 'error' : 'completed',
+                          ...(incompleteDrop ? { error: 'Stream disconnected' } : {}),
+                        }
+                      : tc
+                  ),
+                  ...(incompleteDrop ? { error: 'Stream closed before synthesis finished' } : {}),
+                }
+              : undefined,
+          };
+        });
       } catch (err: any) {
         const errMsg =
           err?.name === 'AbortError'
@@ -2172,7 +2279,17 @@ export default function App() {
           content: m.content || errMsg,
           isStreaming: false,
           orchestrationTrace: m.orchestrationTrace
-            ? { ...m.orchestrationTrace, status: 'error', error: errMsg }
+            ? {
+                ...m.orchestrationTrace,
+                status: 'error',
+                error: errMsg,
+                handoffs: m.orchestrationTrace.handoffs.map((h) =>
+                  h.status === 'running' ? { ...h, status: 'error', summary: errMsg } : h
+                ),
+                toolCalls: m.orchestrationTrace.toolCalls.map((tc) =>
+                  tc.status === 'running' ? { ...tc, status: 'error', error: errMsg } : tc
+                ),
+              }
             : undefined,
         }));
       } finally {
@@ -2611,6 +2728,269 @@ export default function App() {
       return;
     }
 
+    // If Agent Squad mode is active, regenerate via Agent Squad with live AgentRuns trace (never regular Thinking pill)
+    const regenTargetUser = [...contextMessages].reverse().find((m) => m.role === 'user');
+    const regenPromptText = regenTargetUser ? stripInjectedClockNote(regenTargetUser.content).trim() : '';
+
+    if (agentMode && regenPromptText) {
+      const requestedModelId = targetModel.geminiModel || targetModel.id;
+      const initialTrace: AgentOrchestrationTrace = {
+        mode: agentMode,
+        status: 'running',
+        selectedModelRequested: requestedModelId,
+        totalSteps: 0,
+        activatedSkills: [],
+        callbacksTrace: [],
+        handoffs: [],
+        toolCalls: [],
+      };
+      const patchRegenAgentMsg = (updater: (msg: ChatMessageType) => ChatMessageType) => {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === currentThreadId
+              ? {
+                  ...t,
+                  messages: t.messages.map((m) => (m.id === assistantMsgId ? updater(m) : m)),
+                }
+              : t
+          )
+        );
+      };
+
+      patchRegenAgentMsg((m) => ({
+        ...m,
+        content: '',
+        isStreaming: true,
+        loadingMode: undefined,
+        sources: undefined,
+        images: undefined,
+        personaWiki: undefined,
+        videos: undefined,
+        arxivPapers: undefined,
+        githubRepos: undefined,
+        xPosts: undefined,
+        searchQueries: undefined,
+        toolsUsed: undefined,
+        timing: undefined,
+        modelUsed: `Kinich Agent Squad · ${targetModel.name}`,
+        orchestrationTrace: initialTrace,
+      }));
+
+      setIsRunning(true);
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        const authHeaders = await getAuthHeaders();
+        const historyPayload = contextMessages
+          .slice(0, -1)
+          .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
+          .slice(-8)
+          .map((m) => ({
+            role: m.role as 'user' | 'assistant',
+            content: stripInjectedClockNote(m.content).slice(0, 1500),
+          }));
+        const composioCfg = getComposioSessionConfig();
+        const resp = await fetchKinichApi('/api/agents/orchestrate', {
+          method: 'POST',
+          headers: authHeaders,
+          signal: controller.signal,
+          body: JSON.stringify({
+            prompt: regenPromptText,
+            mode: agentMode,
+            stream: true,
+            selectedModel: requestedModelId,
+            composioMcpUrl: composioCfg.mcpUrl,
+            composioApiKey: composioCfg.apiKey || undefined,
+            history: historyPayload,
+            vaultItems: KnowledgeVaultStore.getAll().slice(0, 30),
+            agentMemory: Object.values(AgentMemoryStore.getAllMemories()).flat().slice(0, 20),
+            preferredLanguage: UserAccountStore.getPersonalization().preferredLanguage || 'English',
+          }),
+        });
+
+        if (!resp.ok || !resp.body) {
+          const errJson = await resp.json().catch(() => ({}));
+          throw new Error(errJson?.error || `Agent orchestration failed (HTTP ${resp.status})`);
+        }
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let receivedDone = false;
+        let receivedText = false;
+
+        const applyRegenSse = (eventName: string, payload: any) => {
+          if (eventName === 'done') {
+            receivedDone = true;
+            if (typeof payload?.text === 'string' && payload.text.trim()) receivedText = true;
+          } else if (eventName === 'text_delta' && typeof payload?.delta === 'string' && payload.delta.trim()) {
+            receivedText = true;
+          }
+          patchRegenAgentMsg((m) => {
+            const prevTrace: AgentOrchestrationTrace = m.orchestrationTrace || initialTrace;
+            if (eventName === 'orchestrator_start') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  runId: payload?.runId,
+                  status: 'running',
+                  activatedSkills: Array.isArray(payload?.activatedSkills) ? payload.activatedSkills : prevTrace.activatedSkills,
+                },
+              };
+            }
+            if (eventName === 'agent_handoff') {
+              const exists = prevTrace.handoffs.some((h) => h.id === payload?.id);
+              const nextHandoffs = exists
+                ? prevTrace.handoffs.map((h) => (h.id === payload.id ? { ...h, ...payload } : h))
+                : [...prevTrace.handoffs, payload];
+              return { ...m, orchestrationTrace: { ...prevTrace, handoffs: nextHandoffs } };
+            }
+            if (eventName === 'tool_call_start') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  toolCalls: [
+                    ...prevTrace.toolCalls,
+                    {
+                      id: payload.id,
+                      agentId: payload.agentId,
+                      agentName: payload.agentName,
+                      toolName: payload.toolName,
+                      argsPreview: payload.argsPreview || '',
+                      status: 'running',
+                    },
+                  ],
+                },
+              };
+            }
+            if (eventName === 'tool_call_result') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  toolCalls: prevTrace.toolCalls.map((tc) =>
+                    tc.id === payload.id
+                      ? { ...tc, status: payload.status || 'completed', durationMs: payload.durationMs, resultPreview: payload.resultPreview, error: payload.error }
+                      : tc
+                  ),
+                },
+              };
+            }
+            if (eventName === 'verification') {
+              return { ...m, orchestrationTrace: { ...prevTrace, verification: payload } };
+            }
+            if (eventName === 'text_delta') {
+              return { ...m, content: `${m.content || ''}${payload?.delta || ''}` };
+            }
+            if (eventName === 'done') {
+              return {
+                ...m,
+                content: payload?.text || m.content,
+                sources: Array.isArray(payload?.sources) && payload.sources.length > 0 ? payload.sources : m.sources,
+                isStreaming: false,
+                modelUsed: payload?.modelUsed ? `Agent Squad · ${payload.modelUsed}` : m.modelUsed,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  status: 'completed',
+                  selectedModelRequested: payload?.selectedModelRequested ?? prevTrace.selectedModelRequested,
+                  modelUsed: payload?.modelUsed,
+                  providerUsed: payload?.providerUsed,
+                  totalSteps: payload?.totalSteps ?? prevTrace.totalSteps,
+                  totalTokens: payload?.totalTokens,
+                  durationMs: payload?.durationMs,
+                  handoffs: Array.isArray(payload?.handoffs) ? payload.handoffs : prevTrace.handoffs,
+                  toolCalls: Array.isArray(payload?.toolCalls) ? payload.toolCalls : prevTrace.toolCalls,
+                  verification: payload?.verification ?? prevTrace.verification,
+                  pendingApproval: payload?.pendingApproval ?? prevTrace.pendingApproval,
+                },
+              };
+            }
+            if (eventName === 'error') {
+              return {
+                ...m,
+                content: m.content || payload?.error || 'Agent orchestration failed.',
+                isStreaming: false,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  status: 'error',
+                  error: payload?.error,
+                  handoffs: prevTrace.handoffs.map((h) => (h.status === 'running' ? { ...h, status: 'error', summary: payload?.error || 'Stopped' } : h)),
+                  toolCalls: prevTrace.toolCalls.map((tc) => (tc.status === 'running' ? { ...tc, status: 'error', error: payload?.error || 'Stopped' } : tc)),
+                },
+              };
+            }
+            return m;
+          });
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            const lines = frame.split('\n');
+            let eventName = 'message';
+            let dataStr = '';
+            for (const line of lines) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+            }
+            if (!dataStr) continue;
+            try {
+              applyRegenSse(eventName, JSON.parse(dataStr));
+            } catch {}
+          }
+        }
+
+        patchRegenAgentMsg((m) => {
+          const incompleteDrop = !receivedDone && !receivedText && !(m.content && m.content.trim());
+          return {
+            ...m,
+            content: incompleteDrop ? 'The agent stream disconnected before finishing. Please try again.' : m.content,
+            isStreaming: false,
+            orchestrationTrace: m.orchestrationTrace
+              ? {
+                  ...m.orchestrationTrace,
+                  status: incompleteDrop ? 'error' : m.orchestrationTrace.status === 'running' ? 'completed' : m.orchestrationTrace.status,
+                  handoffs: m.orchestrationTrace.handoffs.map((h) =>
+                    h.status === 'running' ? { ...h, status: incompleteDrop ? 'error' : 'completed', ...(incompleteDrop ? { summary: 'Stream disconnected' } : {}) } : h
+                  ),
+                  toolCalls: m.orchestrationTrace.toolCalls.map((tc) =>
+                    tc.status === 'running' ? { ...tc, status: incompleteDrop ? 'error' : 'completed', ...(incompleteDrop ? { error: 'Stream disconnected' } : {}) } : tc
+                  ),
+                  ...(incompleteDrop ? { error: 'Stream closed before synthesis finished' } : {}),
+                }
+              : undefined,
+          };
+        });
+      } catch (err: any) {
+        const errMsg = err?.name === 'AbortError' ? '_Agent orchestration paused._' : err?.message || 'Agent orchestration failed.';
+        patchRegenAgentMsg((m) => ({
+          ...m,
+          content: m.content || errMsg,
+          isStreaming: false,
+          orchestrationTrace: m.orchestrationTrace
+            ? {
+                ...m.orchestrationTrace,
+                status: 'error',
+                error: errMsg,
+                handoffs: m.orchestrationTrace.handoffs.map((h) => (h.status === 'running' ? { ...h, status: 'error', summary: errMsg } : h)),
+                toolCalls: m.orchestrationTrace.toolCalls.map((tc) => (tc.status === 'running' ? { ...tc, status: 'error', error: errMsg } : tc)),
+              }
+            : undefined,
+        }));
+      } finally {
+        setIsRunning(false);
+        abortControllerRef.current = null;
+      }
+      return;
+    }
+
     // Set existing assistant message to streaming state in-place, clearing any previous media/gallery
     setThreads((prev) =>
       prev.map((t) =>
@@ -2633,6 +3013,7 @@ export default function App() {
                       searchQueries: undefined,
                       toolsUsed: undefined,
                       timing: undefined,
+                      orchestrationTrace: undefined,
                       modelUsed: targetModel.name,
                     }
                   : m
@@ -3439,6 +3820,7 @@ export default function App() {
                         onToggleResearchMode={(enabled) => setIsResearchMode(enabled)}
                         agentMode={agentMode}
                         onSelectAgentMode={(mode) => setAgentMode(mode)}
+                        onOpenSkillsConnectors={() => setIsSkillsConnectorsOpen(true)}
                         onOpenDeepResearch={(topic) => {
                           UserAccountStore.recordDeepResearchRun();
                           setDeepResearchState({
@@ -3521,26 +3903,28 @@ export default function App() {
                         </div>
                       )}
 
-                      {messages.map((msg) => (
-                        <GrokChatMessage
-                          key={msg.id}
-                          message={msg}
-                          threadId={activeThread?.id}
-                          threadTitle={activeThread?.title}
-                          onRetry={(modelOverride) => handleRegenerateMessage(msg.id, modelOverride)}
-                          onEdit={(content) => handleEditMessage(msg.id, content)}
-                          onAskKinich={(prompt) => handleSend(prompt)}
-                          onOpenShareStudio={(targetMsg, tab) =>
-                            setShareStudioState({
-                              isOpen: true,
-                              initialTab: tab || 'quote',
-                              quoteMessage: targetMsg,
-                            })
-                          }
-                          theme={theme}
-                          nsfwMode={nsfwMode}
-                        />
-                      ))}
+                      <Suspense fallback={null}>
+                        {messages.map((msg) => (
+                          <GrokChatMessage
+                            key={msg.id}
+                            message={msg}
+                            threadId={activeThread?.id}
+                            threadTitle={activeThread?.title}
+                            onRetry={(modelOverride) => handleRegenerateMessage(msg.id, modelOverride)}
+                            onEdit={(content) => handleEditMessage(msg.id, content)}
+                            onAskKinich={(prompt) => handleSend(prompt)}
+                            onOpenShareStudio={(targetMsg, tab) =>
+                              setShareStudioState({
+                                isOpen: true,
+                                initialTab: tab || 'quote',
+                                quoteMessage: targetMsg,
+                              })
+                            }
+                            theme={theme}
+                            nsfwMode={nsfwMode}
+                          />
+                        ))}
+                      </Suspense>
                       <div ref={messagesEndRef} />
                     </div>
                   </div>
@@ -3648,6 +4032,7 @@ export default function App() {
                           Hitaishi Stage
                         </span>
                       </button>
+
                       <div className="w-full relative z-10">
                         <ChatInput
                         onSend={handleSend}
@@ -3669,6 +4054,7 @@ export default function App() {
                         onToggleResearchMode={(enabled) => setIsResearchMode(enabled)}
                         agentMode={agentMode}
                         onSelectAgentMode={(mode) => setAgentMode(mode)}
+                        onOpenSkillsConnectors={() => setIsSkillsConnectorsOpen(true)}
                         onOpenDeepResearch={(topic) => {
                           UserAccountStore.recordDeepResearchRun();
                           setDeepResearchState({
@@ -4379,6 +4765,21 @@ export default function App() {
             isDark={isDark}
           />
         </Suspense>
+      )}
+      {isSkillsConnectorsOpen && (
+        <AgentSkillsConnectorsModal
+          isOpen={isSkillsConnectorsOpen}
+          onClose={() => setIsSkillsConnectorsOpen(false)}
+          isDark={isDark}
+          selectedModelName={`${selectedModel.name} (${selectedModel.geminiModel || selectedModel.id})`}
+          onRunAgentPrompt={(promptText) => {
+            if (!agentMode) {
+              setAgentMode('auto');
+            }
+            setCurrentView('chat');
+            void handleSend(promptText);
+          }}
+        />
       )}
     </div>
     </>

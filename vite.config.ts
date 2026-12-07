@@ -89,6 +89,15 @@ export default defineConfig(() => {
         '@livliv-dev/player/body',
         'motion/react',
         'lucide-react',
+        'react-markdown',
+        'remark-gfm',
+        'remark-math',
+        'rehype-katex',
+        'rehype-raw',
+        'katex',
+        'katex/contrib/mhchem',
+        'thinking-orbs',
+        'prismjs',
       ],
       exclude: ['phonon-tts'],
     },
@@ -101,22 +110,17 @@ export default defineConfig(() => {
         output: {
           manualChunks(id: string) {
             if (!id.includes('node_modules')) return undefined;
+            if (/[\\/]node_modules[\\/](react|react-dom|scheduler|clsx|tailwind-merge|class-variance-authority)[\\/]/.test(id)) {
+              return 'react-vendor';
+            }
             if (/[\\/]node_modules[\\/](firebase|@firebase)[\\/]/.test(id)) {
               return 'firebase';
             }
-            if (
-              /[\\/]node_modules[\\/](react-markdown|remark-|rehype-|katex|unified|micromark|mdast-|hast-|unist-|vfile|property-information|space-separated-tokens|comma-separated-tokens|decode-named-character-reference|character-entities|ccount|escape-string-regexp|markdown-table|zwitch|longest-streak|bail|trough|is-plain-obj|devlop|html-void-elements|stringify-entities|trim-lines|parse-entities)/.test(
-                id
-              )
-            ) {
-              return 'markdown-katex';
+            if (/[\\/]node_modules[\\/](motion|motion-dom|motion-utils|framer-motion)[\\/]/.test(id)) {
+              return 'motion';
             }
-            if (
-              /[\\/]node_modules[\\/](react|react-dom|scheduler|@base-ui|lucide-react|@sentry|@vercel|zod|motion|motion-dom|motion-utils|framer-motion)[\\/]/.test(
-                id
-              )
-            ) {
-              return 'react-vendor';
+            if (/[\\/]node_modules[\\/](@sentry|@vercel)[\\/]/.test(id)) {
+              return 'telemetry';
             }
             return undefined;
           },
