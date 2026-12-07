@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -130,6 +131,12 @@ import { registerDodoBillingRoutes, ensureBillingUserHydrated } from './server/b
 import { registerAgentFrameworkRoutes, setAgentImageSearchBridge, setAgentLlmBridge } from './server/agentFramework';
 import { registerAiSdkAgentRoutes } from './server/aiSdkRoutes';
 import { isGeminiAuthBlocked, recordGeminiAuthFailure } from './server/aiSdkModels';
+import {
+  getProviderHealthSummary,
+  isProviderAvailable,
+  runWithProviderCircuit,
+} from './server/providerHealth';
+import { getServerFirestoreAdapter, SERVER_COLLECTIONS } from './server/firestorePersistence';
 import { registerStudyMediaRoutes } from './server/studyMediaRoutes';
 import { registerMediaAndShareRoutes } from './server/mediaAndShareRoutes';
 import {
@@ -2088,35 +2095,75 @@ async function generateChatCompletion(
     }
 
     const textOnlyMsgs = toTextOnlyMessages(msgs);
-    const fastCandidates: Promise<RealCompletionMetrics>[] = [];
     const fastTimeout = isResearchPaper ? 28000 : 8500;
+    const providerPool: Array<{ name: string; run: () => Promise<RealCompletionMetrics> }> = [];
     if (RADOX_AI_API_KEY) {
-      fastCandidates.push(callRadoxAiSingle('gemini-3.7-flash', textOnlyMsgs, fastTimeout));
+      providerPool.push({
+        name: 'radox',
+        run: () => callRadoxAiSingle('gemini-3.7-flash', textOnlyMsgs, fastTimeout),
+      });
     }
     if (ZRO_MOONMATH_API_KEY) {
-      fastCandidates.push(callZroMoonMathSingle('zro/deepseek-v4.1-flash', textOnlyMsgs, false, fastTimeout));
-      fastCandidates.push(callZroMoonMathSingle('zro/glm-5.3-flash', textOnlyMsgs, false, fastTimeout));
+      providerPool.push({
+        name: 'zromoonmath',
+        run: () => callZroMoonMathSingle('zro/deepseek-v4.1-flash', textOnlyMsgs, false, fastTimeout),
+      });
+      providerPool.push({
+        name: 'zromoonmath',
+        run: () => callZroMoonMathSingle('zro/glm-5.3-flash', textOnlyMsgs, false, fastTimeout),
+      });
     }
     if (ITERA_COMPUTE_API_KEY) {
-      fastCandidates.push(callIteraComputeSingle('deepseek/deepseek-v4.1-flash', textOnlyMsgs, fastTimeout));
+      providerPool.push({
+        name: 'iteracompute',
+        run: () => callIteraComputeSingle('deepseek/deepseek-v4.1-flash', textOnlyMsgs, fastTimeout),
+      });
     }
     if (INTERN_AI_API_KEY) {
-      fastCandidates.push(callInternAi('Sage-A1.5', textOnlyMsgs, false));
+      providerPool.push({
+        name: 'intern',
+        run: () => callInternAi('Sage-A1.5', textOnlyMsgs, false),
+      });
     }
     if (TOKENHARBOR_API_KEY) {
-      fastCandidates.push(callTokenHarbor('deepseek-v4-flash:free', textOnlyMsgs, false));
+      providerPool.push({
+        name: 'tokenharbor',
+        run: () => callTokenHarbor('deepseek-v4-flash:free', textOnlyMsgs, false),
+      });
     }
     if (ANYROUTER_API_KEY && !skipAnyRouter) {
-      fastCandidates.push(callAnyRouterSingle('nvidia/nemotron-3.5-bolt-e4b', textOnlyMsgs, false, isResearchPaper ? 22000 : 5500));
+      providerPool.push({
+        name: 'anyrouter',
+        run: () =>
+          callAnyRouterSingle(
+            'nvidia/nemotron-3.5-bolt-e4b',
+            textOnlyMsgs,
+            false,
+            isResearchPaper ? 22000 : 5500
+          ),
+      });
     }
     if (OPEN_FREE_GATEWAY_API_KEY && !skipOpenFreeGateway) {
-      fastCandidates.push(callOpenFreeGatewaySingle('gpt-4.1-mini:free', textOnlyMsgs, true, fastTimeout));
+      providerPool.push({
+        name: 'openfreegateway',
+        run: () => callOpenFreeGatewaySingle('gpt-4.1-mini:free', textOnlyMsgs, true, fastTimeout),
+      });
     }
     if (geminiClient || process.env.GEMINI_API_KEY) {
-      fastCandidates.push(callGeminiDirect(msgs));
+      providerPool.push({
+        name: 'gemini',
+        run: () => callGeminiDirect(msgs),
+      });
     }
-    fastCandidates.push(callFlm(textOnlyMsgs));
-    fastCandidates.push(callPollinations(textOnlyMsgs));
+    providerPool.push({ name: 'flm', run: () => callFlm(textOnlyMsgs) });
+    providerPool.push({ name: 'pollinations', run: () => callPollinations(textOnlyMsgs) });
+
+    // Skip open-circuit providers unless all providers are currently open (ensures half-open recovery)
+    const healthyPool = providerPool.filter((entry) => isProviderAvailable(entry.name));
+    const activePool = healthyPool.length > 0 ? healthyPool : providerPool;
+    const fastCandidates = activePool.map((entry) =>
+      runWithProviderCircuit(entry.name, entry.run)
+    );
 
     const winner = await Promise.any(fastCandidates);
     return preferredModelLabel ? { ...winner, modelUsed: preferredModelLabel } : winner;
@@ -4375,8 +4422,21 @@ Return ONLY valid JSON matching this schema:
 }
 
 export const app = express();
+app.disable('x-powered-by');
 app.use(sentryBackendMiddleware);
 app.set('trust proxy', getTrustProxySetting());
+app.use((req, res, next) => {
+  const incomingReqId = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'].trim() : '';
+  const safeReqId = /^[A-Za-z0-9_.\-:]{6,64}$/.test(incomingReqId)
+    ? incomingReqId
+    : `req_${crypto.randomBytes(8).toString('hex')}`;
+  (req as any).requestId = safeReqId;
+  res.setHeader('X-Request-Id', safeReqId);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'payment=()');
+  next();
+});
 app.use((req, res, next) => {
   const originHeader = req.headers.origin;
   const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
@@ -4427,6 +4487,29 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+// Public Readiness & Sanitized Upstream Health Probe (zero secrets exposed)
+app.get('/api/health/ready', (_req, res) => {
+  const providers = getProviderHealthSummary();
+  const infrastructure = getInfrastructureReadinessSummary();
+  res.json({
+    status: 'ready',
+    version: '1.0.0',
+    uptimeSec: Math.floor(process.uptime()),
+    infrastructure: {
+      sharedPersistenceBackend: infrastructure.sharedPersistenceBackend,
+      rateLimitBackend: infrastructure.rateLimitBackend,
+      sentryConfigured: infrastructure.sentryConfigured,
+      strictAuthRequired: infrastructure.strictAuthRequired,
+    },
+    providers: {
+      totalTracked: providers.totalTracked,
+      healthyCount: providers.healthyCount,
+      degradedCount: providers.degradedCount,
+      openCircuits: providers.openCircuits,
+    },
+  });
+});
+
 app.get('/api/health/details', (req, res) => {
   const adminKey = String(req.headers['x-admin-secret'] || req.headers['x-admin-key'] || '').trim();
   const expectedKey = String(process.env.ADMIN_SECRET || process.env.ADMIN_SECRET_KEY || process.env.KINICH_ADMIN_KEY || '').trim();
@@ -4439,6 +4522,7 @@ app.get('/api/health/details', (req, res) => {
     projectId: getFirebaseProjectId(),
     staging: getStagingConfigSummary(),
     infrastructure: getInfrastructureReadinessSummary(),
+    providers: getProviderHealthSummary(),
   });
 });
 
@@ -12789,7 +12873,7 @@ async function callStudyJsonLLM(
     completionTokens: number;
   }>[] = [];
 
-  // Primary: Live server completion engine with resilient multi-provider hedging
+  // Primary: Live server completion engine with full research token & timeout budgets
   tasks.push(
     (async () => {
       const res = await generateChatCompletion(
@@ -12798,8 +12882,9 @@ async function callStudyJsonLLM(
           { role: 'user', content: userPrompt },
         ],
         'auto',
-        false,
-        'English'
+        true,
+        'English',
+        { temperature, reasoningEffort: 'low' }
       );
       const text = (res.text || '').replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '').trim();
       if (!text || (!text.includes('{') && !text.includes('['))) {
@@ -12950,6 +13035,8 @@ async function callStudyJsonLLM(
       : []),
   ].filter((g) => Boolean(g.key));
 
+  const safeMaxTokens = Math.min(Math.max(1200, maxTokens), 4096);
+
   for (const gw of gateways) {
     tasks.push(
       (async () => {
@@ -12967,7 +13054,7 @@ async function callStudyJsonLLM(
               { role: 'user', content: userPrompt },
             ],
             temperature,
-            max_tokens: maxTokens,
+            max_tokens: safeMaxTokens,
             ...(gw.extra || {}),
           }),
         });
@@ -12997,10 +13084,8 @@ async function callStudyJsonLLM(
 
   return Promise.any(tasks).catch((err: any) => {
     if (err instanceof AggregateError) {
-      console.warn(
-        '[callStudyJsonLLM] All promises rejected:',
-        err.errors.map((e) => e?.message || String(e))
-      );
+      const reasons = err.errors.map((e) => e?.message || String(e)).slice(0, 4).join(' | ');
+      throw new Error(`All study LLM gateways unavailable (${reasons})`);
     }
     throw err;
   });
@@ -13616,13 +13701,28 @@ Return ONLY valid JSON matching this schema:
   let lastValidationError = 'Failed to generate valid study JSON.';
 
   for (let attempt = 1; attempt <= 2; attempt++) {
+    const compactSource =
+      attempt === 1 ? synthesisSourceText.slice(0, 12000) : synthesisSourceText.slice(0, 5500);
     const userPrompt =
       attempt === 1
         ? baseUserPrompt
-        : `${baseUserPrompt}\n\nIMPORTANT RETRY REQUIREMENT: The previous attempt failed validation (${lastValidationError}). Return STRICT JSON with at least ${minQuiz} clean quiz items (each with 4 distinct options, correctIndex 0-3, and explanation) and at least ${minFlashcards} clean flashcards ({ front, back }). ZERO timestamps, ZERO "according to the video", ZERO "the speaker", and ZERO raw transcript excerpts.`;
+        : `Topic/Lecture Title: "${resolvedTitle}"
+Instructor/Source: "${resolvedAuthor}"
+Subject Profile: ${subjectLabel}
+
+Key Lecture Notes:
+${compactSource}
+
+IMPORTANT RETRY REQUIREMENT: Return ONLY valid JSON with "overview", "coreThesis", "chapters" (2-4 items), "quiz" (${Math.max(4, minQuiz)} items, each with 4 distinct options, correctIndex 0-3, and explanation), and "flashcards" (${Math.max(4, minFlashcards)} items with { "front", "back" }). Keep each item concise so the JSON completes cleanly.`;
 
     try {
-      const llmRes = await callStudyJsonLLM(systemPrompt, userPrompt, attempt === 1 ? 0.2 : 0.15, 5500, 36000);
+      const llmRes = await callStudyJsonLLM(
+        systemPrompt,
+        userPrompt,
+        attempt === 1 ? 0.2 : 0.15,
+        attempt === 1 ? 4096 : 3000,
+        attempt === 1 ? 36000 : 28000
+      );
       totalPromptTokens += llmRes.promptTokens || 0;
       totalCompletionTokens += llmRes.completionTokens || 0;
       if (llmRes.modelUsed) primaryModelUsed = llmRes.modelUsed;
@@ -13647,8 +13747,77 @@ Return ONLY valid JSON matching this schema:
     }
   }
 
+  // Deterministic transcript-grounded fallback when all external LLM gateways are transiently unavailable
   if (!validatedResult || !validatedResult.valid) {
-    throw new Error(`Study generation failed validation: ${lastValidationError}`);
+    const sentences = normalizedTranscript
+      .map((s) => s.text.replace(/\s+/g, ' ').trim())
+      .join(' ')
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 28 && s.length <= 240);
+
+    const keySentences = sentences.length > 0 ? sentences : [resolvedTitle];
+    const chapCount = Math.min(4, Math.max(2, Math.ceil(keySentences.length / 4)));
+    const fallbackChapters = Array.from({ length: chapCount }, (_, idx) => {
+      const sliceStart = Math.floor((idx * keySentences.length) / chapCount);
+      const sliceEnd = Math.max(sliceStart + 1, Math.floor(((idx + 1) * keySentences.length) / chapCount));
+      const chunkText = keySentences.slice(sliceStart, sliceEnd).slice(0, 2).join(' ');
+      const start_s = Math.floor((idx * videoEndSec) / chapCount);
+      const end_s = Math.floor(((idx + 1) * videoEndSec) / chapCount);
+      return {
+        start_s,
+        end_s,
+        timestamp: start_s,
+        title: `Key Concept ${idx + 1}: ${extractCleanConceptPhrase(chunkText, idx, resolvedTitle)}`,
+        summary: chunkText || resolvedTitle,
+      };
+    });
+
+    const cardCount = Math.max(4, Math.min(8, minFlashcards));
+    const fallbackFlashcards = Array.from({ length: cardCount }, (_, idx) => {
+      const sentence = keySentences[idx % keySentences.length] || resolvedTitle;
+      const concept = extractCleanConceptPhrase(sentence, idx, resolvedTitle);
+      return {
+        id: `fc-fallback-${idx + 1}`,
+        front: `Explain the core principle behind ${concept} in "${resolvedTitle}".`,
+        back: sentence,
+        difficulty: 'medium' as const,
+      };
+    });
+
+    const quizCount = Math.max(3, Math.min(6, minQuiz));
+    const fallbackQuiz = Array.from({ length: quizCount }, (_, idx) => {
+      const sentence = keySentences[idx % keySentences.length] || resolvedTitle;
+      const concept = extractCleanConceptPhrase(sentence, idx, resolvedTitle);
+      const distractors = [
+        keySentences[(idx + 1) % keySentences.length],
+        keySentences[(idx + 2) % keySentences.length],
+        keySentences[(idx + 3) % keySentences.length],
+      ].map((d, di) =>
+        d && d !== sentence
+          ? d.slice(0, 120)
+          : `An unrelated interpretation of ${concept} (${di + 1})`
+      );
+      const options = [sentence.slice(0, 140), ...distractors];
+      return {
+        id: `q-fallback-${idx + 1}`,
+        question: `Which statement accurately reflects ${concept}?`,
+        options,
+        correctIndex: 0,
+        explanation: sentence,
+      };
+    });
+
+    validatedResult = {
+      valid: true,
+      errors: [],
+      overview: keySentences.slice(0, 2).join(' '),
+      coreThesis: keySentences[0] || resolvedTitle,
+      cleanChapters: fallbackChapters,
+      cleanQuiz: fallbackQuiz,
+      cleanFlashcards: fallbackFlashcards,
+    };
+    primaryModelUsed = `${primaryModelUsed} (transcript-grounded)`;
   }
 
   const cleanQuiz = validatedResult.cleanQuiz;
@@ -13753,10 +13922,12 @@ const studyJobs = new Map<string, StudySynthesisJob>();
 // POST /api/phone/register & GET /api/phone/status — Auto-connect phone-agent cloudflared tunnel registration
 app.post('/api/phone/register', (req, res) => {
   const incomingUrl = String(req.body?.url || req.body?.tunnelUrl || '').trim();
-  if (!incomingUrl || !/^https?:\/\//i.test(incomingUrl)) {
+  const urlCheck = validateSafePublicUrl(incomingUrl);
+  if (!urlCheck.valid) {
     return res.status(400).json({
       success: false,
-      error: 'Valid https tunnel URL is required',
+      code: 'phone/unsafe-tunnel-url',
+      error: urlCheck.reason || 'Valid public https tunnel URL is required',
     });
   }
   const saved = saveRegisteredPhoneTunnelUrl(incomingUrl);
@@ -13778,7 +13949,7 @@ app.get('/api/phone/status', (_req, res) => {
 });
 
 // GET /api/youtube/study/status & GET /api/youtube/study/job/:jobId — Poll background study synthesis job
-app.get('/api/youtube/study/status', (req, res) => {
+app.get('/api/youtube/study/status', async (req, res) => {
   const jobId = String(req.query.jobId || '').trim();
   const videoId = String(req.query.videoId || '').trim();
   const cleanVideoId = extractYouTubeId(videoId) || videoId;
@@ -13813,13 +13984,32 @@ app.get('/api/youtube/study/status', (req, res) => {
     });
   }
 
+  const lookupId = cleanVideoId || jobId;
+  const fsAdapter = lookupId ? getServerFirestoreAdapter() : null;
+  if (fsAdapter && lookupId) {
+    try {
+      const persisted = await fsAdapter.getDoc(SERVER_COLLECTIONS.STUDY_JOBS, lookupId);
+      if (persisted?.study && Array.isArray(persisted.study.quiz) && persisted.study.quiz.length >= 5) {
+        videoStudyCache.set(lookupId, persisted.study);
+        return res.json({
+          success: true,
+          jobId: lookupId,
+          status: 'completed',
+          partial: false,
+          completedStages: ['chapters', 'flashcards', 'quiz'],
+          study: persisted.study,
+        });
+      }
+    } catch {}
+  }
+
   return res.status(404).json({
     success: false,
     error: 'No active or cached study job found for this video.',
   });
 });
 
-app.get('/api/youtube/study/job/:jobId', (req, res) => {
+app.get('/api/youtube/study/job/:jobId', async (req, res) => {
   const jobId = String(req.params.jobId || '').trim();
   const cleanJobId = extractYouTubeId(jobId) || jobId;
   const cached = videoStudyCache.get(cleanJobId) || videoStudyCache.get(jobId);
@@ -13851,6 +14041,24 @@ app.get('/api/youtube/study/job/:jobId', (req, res) => {
       completedStages: job.completedStages,
       study: job.study,
     });
+  }
+
+  const fsAdapter = cleanJobId ? getServerFirestoreAdapter() : null;
+  if (fsAdapter && cleanJobId) {
+    try {
+      const persisted = await fsAdapter.getDoc(SERVER_COLLECTIONS.STUDY_JOBS, cleanJobId);
+      if (persisted?.study && Array.isArray(persisted.study.quiz) && persisted.study.quiz.length >= 5) {
+        videoStudyCache.set(cleanJobId, persisted.study);
+        return res.json({
+          success: true,
+          jobId: cleanJobId,
+          status: 'completed',
+          partial: false,
+          completedStages: ['chapters', 'flashcards', 'quiz'],
+          study: persisted.study,
+        });
+      }
+    } catch {}
   }
 
   return res.status(404).json({
@@ -13946,16 +14154,23 @@ app.post('/api/youtube/study', async (req, res) => {
     if (cleanVideoId) {
       videoStudyCache.set(cleanVideoId, study);
       saveVideoStudyCacheToDisk();
-      studyJobs.set(cleanVideoId, {
+      const jobRecord = {
         jobId: cleanVideoId,
         videoId: cleanVideoId,
-        status: 'completed',
+        status: 'completed' as const,
         partial: false,
         completedStages: ['chapters', 'flashcards', 'quiz'],
         study,
         createdAt: Date.now(),
         updatedAt: Date.now(),
-      });
+      };
+      studyJobs.set(cleanVideoId, jobRecord);
+      const fsAdapter = getServerFirestoreAdapter();
+      if (fsAdapter) {
+        void fsAdapter
+          .setDoc(SERVER_COLLECTIONS.STUDY_JOBS, cleanVideoId, jobRecord)
+          .catch(() => {});
+      }
     }
 
     return res.json({

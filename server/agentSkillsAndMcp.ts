@@ -7,6 +7,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { validateSafePublicUrl } from './config';
 import { searchWebReliable } from './searchProviders';
 
 export interface AgentSkillDefinition {
@@ -1078,6 +1079,17 @@ export async function listComposioMcpTools(options?: {
   apiKey?: string;
 }): Promise<ComposioMcpDiscoveryResult> {
   const endpoint = (options?.mcpUrl || DEFAULT_FLOVIA_MCP_URL || DEFAULT_COMPOSIO_MCP_URL).trim();
+  const safeCheck = validateSafePublicUrl(endpoint);
+  if (!safeCheck.valid) {
+    return {
+      connected: false,
+      endpoint,
+      requiresAuth: false,
+      statusMessage: safeCheck.reason || 'Blocked unsafe MCP endpoint URL.',
+      tools: [],
+      latencyMs: 0,
+    };
+  }
   const isUibrik = /uibrik\.com\/mcp/i.test(endpoint);
   const isMindcase = /mcp\.mindcase\.co/i.test(endpoint);
   const isFlovia = /flovia\.dev\/mcp/i.test(endpoint);
@@ -1242,6 +1254,16 @@ export async function callComposioMcpTool(
   latencyMs: number;
 }> {
   const endpoint = (options?.mcpUrl || DEFAULT_FLOVIA_MCP_URL || DEFAULT_COMPOSIO_MCP_URL).trim();
+  const safeCheck = validateSafePublicUrl(endpoint);
+  if (!safeCheck.valid) {
+    return {
+      ok: false,
+      endpoint,
+      toolName,
+      error: safeCheck.reason || 'Blocked unsafe MCP endpoint URL.',
+      latencyMs: 0,
+    };
+  }
   const isUibrik = /uibrik\.com\/mcp/i.test(endpoint);
   const isMindcase = /mcp\.mindcase\.co/i.test(endpoint);
   const isFlovia = /flovia\.dev\/mcp/i.test(endpoint);

@@ -18,6 +18,8 @@ export const SERVER_COLLECTIONS = {
   REFERRALS: '_server_referrals',
   REFERRAL_REWARDS: '_server_referral_rewards',
   RATE_LIMITS: '_server_rate_limits',
+  AGENT_APPROVALS: '_server_agent_approvals',
+  STUDY_JOBS: '_server_study_jobs',
 } as const;
 
 export interface ServerDocTransaction {

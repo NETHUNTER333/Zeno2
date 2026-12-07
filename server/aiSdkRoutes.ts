@@ -7,6 +7,7 @@ import {
   type OrchestrationMode,
 } from './aiSdkOrchestrator';
 import { getEffectiveServerUserPlan } from './billingEngine';
+import { validateSafePublicUrl } from './config';
 import {
   DAILY_AGENT_TOKEN_CAPS,
   getUserAgentUsage,
@@ -251,8 +252,17 @@ export function registerAiSdkAgentRoutes(app: Express): void {
         error: parsed.error.issues[0]?.message || 'Invalid Composio MCP test payload.',
       });
     }
+    const mcpEndpoint = parsed.data.mcpUrl || DEFAULT_COMPOSIO_MCP_URL;
+    const urlCheck = validateSafePublicUrl(mcpEndpoint);
+    if (!urlCheck.valid) {
+      return res.status(400).json({
+        ok: false,
+        code: 'agents/unsafe-mcp-url',
+        error: urlCheck.reason || 'MCP endpoint must be a valid public HTTP/HTTPS URL.',
+      });
+    }
     const discovery = await listComposioMcpTools({
-      mcpUrl: parsed.data.mcpUrl || DEFAULT_COMPOSIO_MCP_URL,
+      mcpUrl: mcpEndpoint,
       apiKey: extractComposioKey(req, parsed.data.apiKey),
     });
     return res.json({
@@ -306,6 +316,16 @@ export function registerAiSdkAgentRoutes(app: Express): void {
     }
 
     const body = parsed.data;
+    if (body.composioMcpUrl) {
+      const mcpCheck = validateSafePublicUrl(body.composioMcpUrl);
+      if (!mcpCheck.valid) {
+        return res.status(400).json({
+          ok: false,
+          code: 'agents/unsafe-mcp-url',
+          error: mcpCheck.reason || 'Custom MCP URL must be a valid public HTTP/HTTPS URL.',
+        });
+      }
+    }
     const authenticatedUid = req.auth?.uid || req.firebaseUid || null;
     const userId = authenticatedUid || body.clientSessionId || 'anon_student';
     const userTier: 'free' | 'spark' | 'fire' = authenticatedUid

@@ -165,7 +165,11 @@ export function classifyRouteTier(routePath: string): RateLimitTier {
     routePath === '/youtube/study' ||
     routePath.startsWith('/study/') ||
     routePath === '/hitaishi/companion' ||
-    routePath.startsWith('/hitaishi/')
+    routePath.startsWith('/hitaishi/') ||
+    routePath === '/agents/orchestrate' ||
+    routePath === '/agents/orchestrate/approve' ||
+    routePath === '/agents/on-message' ||
+    routePath === '/agents/on-save'
   ) {
     return 'ai_generation';
   }
@@ -178,7 +182,10 @@ export function classifyRouteTier(routePath: string): RateLimitTier {
     routePath === '/treg/search' ||
     routePath === '/treg/extract' ||
     routePath === '/treg/call' ||
-    routePath === '/arxiv/search'
+    routePath === '/arxiv/search' ||
+    routePath.startsWith('/agents/connectors/') ||
+    routePath === '/agents/skills/install' ||
+    routePath === '/agents/skills/toggle'
   ) {
     return 'search_and_extract';
   }

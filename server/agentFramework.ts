@@ -7,6 +7,11 @@ import { getEffectiveServerUserPlan } from './billingEngine';
 import { verifyChatQuotaBeforeExecution, recordServerQuotaConsumption } from './rateLimiter';
 import { sanitizeProviderIdentityLeak } from './prompts';
 import { isUnverifiedCommunityProxyAllowed } from './config';
+import {
+  isProviderAvailable,
+  recordProviderFailure,
+  recordProviderSuccess,
+} from './providerHealth';
 import { isGeminiAuthBlocked, recordGeminiAuthFailure } from './aiSdkModels';
 import { runAiSdkQuickAgentReply } from './aiSdkOrchestrator';
 import {
@@ -557,8 +562,12 @@ export async function callAgentLlm(options: AgentLlmCallOptions): Promise<AgentL
 
   // Try external non-Gemini providers if available
 
-  // Try external non-Gemini providers first if available
-  for (const provider of externalProviders) {
+  // Try external non-Gemini providers first if available (skip open circuits unless all are open)
+  const healthyProviders = externalProviders.filter((p) => isProviderAvailable(p.name));
+  const candidateProviders = healthyProviders.length > 0 ? healthyProviders : externalProviders;
+
+  for (const provider of candidateProviders) {
+    const startedAt = Date.now();
     try {
       const messages: Array<{ role: string; content: string }> = [];
       const sysPrompt = options.systemPrompt || (options.responseMimeType === 'application/json' ? 'You are a master STEM tutor. Output strict valid JSON only.' : undefined);
@@ -595,6 +604,7 @@ export async function callAgentLlm(options: AgentLlmCallOptions): Promise<AgentL
           const tokensUsed =
             Number(data?.usage?.total_tokens) ||
             Math.ceil((options.prompt.length + text.length) / 4);
+          recordProviderSuccess(provider.name, Date.now() - startedAt);
           return {
             text,
             provider: provider.name,
@@ -602,11 +612,14 @@ export async function callAgentLlm(options: AgentLlmCallOptions): Promise<AgentL
             tokensUsed,
           };
         }
+        recordProviderFailure(provider.name, 'Empty completion response');
       } else {
         const errBody = await res.text().catch(() => '');
+        recordProviderFailure(provider.name, `HTTP ${res.status}`);
         console.warn(`[callAgentLlm] Provider ${provider.name} failed with HTTP ${res.status}:`, errBody.slice(0, 200));
       }
     } catch (err: any) {
+      recordProviderFailure(provider.name, err);
       console.warn(`[callAgentLlm] Provider ${provider.name} error:`, err?.message);
     }
   }

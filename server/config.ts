@@ -354,15 +354,22 @@ export function validateSafePublicUrl(rawUrl: string): { valid: boolean; url?: U
     return { valid: false, reason: 'Only http: and https: protocols are allowed' };
   }
 
+  if (parsed.username || parsed.password) {
+    return { valid: false, reason: 'Embedded URL credentials are not allowed' };
+  }
+
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
     host === 'localhost' ||
     host === '0.0.0.0' ||
+    host === '::' ||
     host === '::1' ||
     host === '0:0:0:0:0:0:0:1' ||
     host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
     host.endsWith('.internal') ||
-    host === 'metadata.google.internal'
+    host === 'metadata.google.internal' ||
+    host === 'metadata'
   ) {
     return { valid: false, reason: 'Loopback and internal hosts are not allowed' };
   }
@@ -384,9 +391,20 @@ export function validateSafePublicUrl(rawUrl: string): { valid: boolean; url?: U
     }
   }
 
-  // Check IPv6 loopback/unique-local/link-local
+  // Check IPv6 loopback/unique-local/link-local and IPv4-mapped private addresses
   if (host.includes(':')) {
-    if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('::ffff:127.')) {
+    if (
+      host.startsWith('fe80:') ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('::ffff:127.') ||
+      host.startsWith('::ffff:10.') ||
+      host.startsWith('::ffff:192.168.') ||
+      host.startsWith('::ffff:169.254.') ||
+      host.startsWith('::ffff:0.') ||
+      /^::ffff:172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^::ffff:(7f|0a|a9fe|c0a8|ac1[0-9a-f]|0000)/i.test(host)
+    ) {
       return { valid: false, reason: 'Private IPv6 addresses are not allowed' };
     }
   }

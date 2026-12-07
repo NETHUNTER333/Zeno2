@@ -7,5 +7,6 @@
   "messagingSenderId": "129041528700",
   "measurementId": "",
   "oAuthClientId": "129041528700-0ud5ba14sirc78qgktuausb7svra8tql.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "recaptchaSiteKey": "",
+  "firestoreDatabaseId": "ai-studio-zeno-07b7e642-7c47-4acb-833f-ea0fb4f2013b"
 }

@@ -41,6 +41,7 @@ import {
   matchSkillsForPrompt,
   type AgentSkillDefinition,
 } from './agentSkillsAndMcp';
+import { getServerFirestoreAdapter, SERVER_COLLECTIONS } from './firestorePersistence';
 
 // ============================================================================
 // TYPES & INTERNAL AGENT REGISTRY
@@ -396,7 +397,26 @@ function pruneExpiredApprovals(): void {
   }
 }
 
-function createPendingApprovalTicket(params: {
+export async function persistPendingApprovalTicket(
+  ticket: PendingToolApprovalTicket
+): Promise<void> {
+  const adapter = getServerFirestoreAdapter();
+  if (!adapter) return;
+  try {
+    await adapter.setDoc(SERVER_COLLECTIONS.AGENT_APPROVALS, ticket.approvalId, {
+      ...ticket,
+      resolved: Boolean(ticket.resolved),
+    });
+  } catch {
+    // Non-fatal fallback: local in-memory ticket remains valid on this node
+  }
+}
+
+export function resetPendingApprovalsMemoryForTests(): void {
+  pendingApprovalStore.clear();
+}
+
+export function createPendingApprovalTicket(params: {
   runId: string;
   userId: string;
   agentId: InternalAgentId;
@@ -423,12 +443,32 @@ function createPendingApprovalTicket(params: {
     expiresAt: now + APPROVAL_TTL_MS,
   };
   pendingApprovalStore.set(approvalId, ticket);
+  void persistPendingApprovalTicket(ticket);
   return ticket;
 }
 
 export function getPendingApprovalTicket(approvalId: string): PendingToolApprovalTicket | null {
   pruneExpiredApprovals();
   return pendingApprovalStore.get(approvalId) || null;
+}
+
+async function loadPendingApprovalTicket(approvalId: string): Promise<PendingToolApprovalTicket | null> {
+  const local = getPendingApprovalTicket(approvalId);
+  if (local) return local;
+  const adapter = getServerFirestoreAdapter();
+  if (!adapter) return null;
+  try {
+    const raw = await adapter.getDoc(SERVER_COLLECTIONS.AGENT_APPROVALS, approvalId);
+    if (!raw || typeof raw !== 'object') return null;
+    const ticket = raw as PendingToolApprovalTicket;
+    if (ticket.resolved || !ticket.expiresAt || ticket.expiresAt <= Date.now()) {
+      return null;
+    }
+    pendingApprovalStore.set(ticket.approvalId, ticket);
+    return ticket;
+  } catch {
+    return null;
+  }
 }
 
 // ============================================================================
@@ -2004,7 +2044,7 @@ export async function resolvePendingToolApproval(params: {
   result?: unknown;
   error?: string;
 }> {
-  const ticket = getPendingApprovalTicket(params.approvalId);
+  const ticket = await loadPendingApprovalTicket(params.approvalId);
   if (!ticket) {
     return { ok: false, approved: false, error: 'Approval request expired or not found.' };
   }
@@ -2017,6 +2057,7 @@ export async function resolvePendingToolApproval(params: {
 
   ticket.resolved = true;
   pendingApprovalStore.delete(ticket.approvalId);
+  await persistPendingApprovalTicket(ticket);
 
   if (!params.approved) {
     return {
