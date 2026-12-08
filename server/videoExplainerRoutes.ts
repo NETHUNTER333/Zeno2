@@ -184,9 +184,15 @@ export function registerVideoExplainerRoutes(
       const topic = String(req.body?.topic || '').trim();
       const sourceText = String(req.body?.sourceText || '').trim().slice(0, 12000);
       const sourceUrl = String(req.body?.sourceUrl || '').trim();
-      const rawStyle = String(req.body?.style || 'map-collage').toLowerCase();
-      const style: 'map-collage' | 'motion' | 'illustrated' | '3d' =
-        rawStyle === 'map-collage' || rawStyle === 'illustrated' || rawStyle === '3d' ? rawStyle : 'motion';
+      const rawStyle = String(req.body?.style || 'cel-story').toLowerCase();
+      const style: 'cel-story' | 'map-collage' | 'stickman' | 'motion' | 'illustrated' | '3d' =
+        rawStyle === 'cel-story' ||
+        rawStyle === 'map-collage' ||
+        rawStyle === 'stickman' ||
+        rawStyle === 'illustrated' ||
+        rawStyle === '3d'
+          ? rawStyle
+          : 'motion';
       const targetDurationSec = Math.min(600, Math.max(30, Math.round(Number(req.body?.targetDurationSec) || 60)));
       const webGrounded = req.body?.webGrounded !== false;
 
@@ -407,7 +413,11 @@ export function registerVideoExplainerRoutes(
           scenes: mergedRevisedScenes,
         },
         String(project.topic || project.title || 'Explainer'),
-        project.style === 'map-collage' || project.style === 'illustrated' || project.style === '3d'
+        project.style === 'cel-story' ||
+          project.style === 'map-collage' ||
+          project.style === 'stickman' ||
+          project.style === 'illustrated' ||
+          project.style === '3d'
           ? project.style
           : 'motion',
         Array.isArray(project.sources) ? project.sources : [],

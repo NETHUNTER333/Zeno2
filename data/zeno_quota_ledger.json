@@ -1,5 +1,5 @@
 {
-  "updatedAt": 1796710415872,
+  "updatedAt": 1796733900455,
   "records": {
     "ip:127.0.0.1": {
       "quotaDate": "2026-12-08",
@@ -7,14 +7,29 @@
       "uid": null,
       "plan": "spark",
       "billingCycle": "monthly",
-      "messagesUsed": 14,
+      "messagesUsed": 16,
       "filesUploaded": 14,
-      "searchesUsed": 0,
+      "searchesUsed": 2,
       "deepResearchUsed": 0,
       "pdfStudyUsed": 0,
-      "tokensUsed": 154820,
-      "updatedAt": 1796710415872,
+      "tokensUsed": 158050,
+      "updatedAt": 1796733900455,
       "windowStartAt": 1796709376531
+    },
+    "ip:169.254.169.126": {
+      "quotaDate": "2026-12-08",
+      "principalKey": "ip:169.254.169.126",
+      "uid": null,
+      "plan": "spark",
+      "billingCycle": "monthly",
+      "messagesUsed": 471,
+      "filesUploaded": 4,
+      "searchesUsed": 239,
+      "deepResearchUsed": 45,
+      "pdfStudyUsed": 152,
+      "tokensUsed": 1345054,
+      "updatedAt": 1796732589566,
+      "windowStartAt": 1796732579924
     }
   },
   "plans": {

@@ -22,7 +22,6 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('[ErrorBoundary] Unhandled UI error:', error, errorInfo);
     const msg = String(error?.message || '');
     const isChunkLoadErr =
       /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(
@@ -38,6 +37,7 @@ export class ErrorBoundary extends Component<Props, State> {
         }
       } catch {}
     }
+    console.error('[ErrorBoundary] Unhandled UI error:', error, errorInfo);
     Sentry.captureException(error, {
       extra: { componentStack: errorInfo.componentStack },
     });

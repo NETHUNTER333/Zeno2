@@ -2,7 +2,13 @@
 // VIDEO EXPLAINER PRODUCTION ENGINE (Multi-Act Planning, Map Story Collage & Calibration)
 // ============================================================================
 
-export type ExplainerStyleOption = 'map-collage' | 'motion' | 'illustrated' | '3d';
+export type ExplainerStyleOption =
+  | 'cel-story'
+  | 'map-collage'
+  | 'stickman'
+  | 'motion'
+  | 'illustrated'
+  | '3d';
 
 export interface ExplainerWebSource {
   title: string;
@@ -21,7 +27,7 @@ export interface ExplainerActPlan {
 }
 
 export const SYSTEM_EXPLAINER_DIRECTOR_PROMPT =
-  'You are an expert educational documentary director, cartographic storyteller, and subject-matter professor. Teach the FULL subject thoroughly with concrete domain terminology, real numbers, dates, places, mechanisms, and examples — NEVER write shallow high-level summaries or generic filler. Return ONLY strict valid JSON with no markdown fences, no commentary, and no prose outside the JSON object.';
+  'You are an expert educational documentary director, 2D cel-animation short-film director, cartographic storyteller, and subject-matter professor. Teach the FULL subject thoroughly with concrete domain terminology, real numbers, dates, places, mechanisms, and vivid physical details — NEVER write shallow high-level summaries or generic filler. Return ONLY strict valid JSON with no markdown fences, no commentary, and no prose outside the JSON object.';
 
 export function extractExplainerPayloadFromRawText(rawText: string): {
   title?: string;
@@ -206,6 +212,45 @@ export function buildExplainerActPrompt(
   const wordsMax = Math.max(44, Math.round(avgSceneSec * 2.8));
   const minutesLabel = Math.round((targetDurationSec / 60) * 10) / 10;
 
+  if (style === 'cel-story') {
+    const celShotCount = targetDurationSec <= 50 ? 10 : act.sceneCount;
+    const celShotSec = Math.max(4, Math.round(act.actDurationSec / celShotCount));
+    return [
+      `Direct Act ${act.actNumber} of ${act.totalActs} for a 2D Cel-Animated Story Short (${targetDurationSec}s total) with hand-drawn bold black ink outlines, crosshatch shading, flat painted background with warm dusty palette (peach, ochre, burnt orange), and burned-in #FFD60A pop-in captions.`,
+      `SUBJECT: ${effectiveTopic}`,
+      groundingBlock ? `\n${groundingBlock}\n` : '',
+      `2D CEL-ANIMATED STORY SHORT SKILL RULES:`,
+      `- Generate ${celShotCount} crisp, present-tense storyteller shots (~${celShotSec}s each, ~10-14 words per shot line, ~2.5 words/s).`,
+      `- Hard cuts on every sentence, with "crash-zoom" on shots 1 and 5 as the two tension spikes. Put the key historical year in celMeta.onScreenYear on shot 3.`,
+      `- Every shot has visualType: "cel-shot", accentColor: "#FFD60A", and celMeta with shotNumber, timeRange (e.g. "0-4s"), cameraMove ("crash-zoom" | "slow-push-in" | "static" | "quick-pan" | "slow-pull-back"), actionPrompt (detailed visual description of the 2D cel frame), and motif ("wave-street" | "riveted-tank" | "paint-leak" | "groaning-rivets" | "tank-burst" | "firehouse-tracks" | "rescuers-lanterns" | "blaming-suit" | "packed-courtroom" | "golden-aftermath").`,
+      `Return ONLY valid JSON:`,
+      `{`,
+      act.actNumber === 1
+        ? `  "title": "Punchy story title with strange physical detail",\n  "summary": "1 sentence overview of the 2D cel-animated story short",\n  "musicMood": "cinematic",`
+        : `  "act": ${act.actNumber},`,
+      `  "scenes": [`,
+      `    {`,
+      `      "id": "scene-${act.startIndex}",`,
+      `      "kicker": "SHOT 01 · 0-4s · CRASH-ZOOM",`,
+      `      "title": "Punchy Shot Headline",`,
+      `      "subtitle": "Camera move + visual action note",`,
+      `      "durationSec": ${celShotSec},`,
+      `      "narration": "Present-tense storyteller line (~10-14 words) with vivid physical detail.",`,
+      `      "visualType": "cel-shot",`,
+      `      "accentColor": "#FFD60A",`,
+      `      "celMeta": {`,
+      `        "shotNumber": ${act.startIndex},`,
+      `        "timeRange": "0-4s",`,
+      `        "cameraMove": "crash-zoom",`,
+      `        "actionPrompt": "Hand-drawn 2D cel shot with bold ink outlines, crosshatch shading, warm peach and burnt orange palette.",`,
+      `        "motif": "wave-street"`,
+      `      }`,
+      `    }`,
+      `  ]`,
+      `}`,
+    ].join('\n');
+  }
+
   if (style === 'map-collage') {
     return [
       `Direct Act ${act.actNumber} of ${act.totalActs} for a FULL ${minutesLabel}-minute (${targetDurationSec}s total) "Map Story Collage" video drawn on ONE engraved paper map (#EFEBE3 board, #1D1C20 ink, #F1EDE4 beige sheets, #EDBD2E accent yellow).`,
@@ -294,6 +339,45 @@ export function buildExplainerActPrompt(
   ].join('\n');
 }
 
+const DEFAULT_CEL_CAMERA_MOVES: ReadonlyArray<
+  'crash-zoom' | 'slow-push-in' | 'static' | 'quick-pan' | 'slow-pull-back'
+> = [
+  'crash-zoom',
+  'slow-push-in',
+  'static',
+  'slow-push-in',
+  'crash-zoom',
+  'quick-pan',
+  'slow-push-in',
+  'static',
+  'slow-push-in',
+  'slow-pull-back',
+];
+
+const DEFAULT_CEL_MOTIFS: ReadonlyArray<
+  | 'wave-street'
+  | 'riveted-tank'
+  | 'paint-leak'
+  | 'groaning-rivets'
+  | 'tank-burst'
+  | 'firehouse-tracks'
+  | 'rescuers-lanterns'
+  | 'blaming-suit'
+  | 'packed-courtroom'
+  | 'golden-aftermath'
+> = [
+  'wave-street',
+  'riveted-tank',
+  'paint-leak',
+  'groaning-rivets',
+  'tank-burst',
+  'firehouse-tracks',
+  'rescuers-lanterns',
+  'blaming-suit',
+  'packed-courtroom',
+  'golden-aftermath',
+];
+
 const DEFAULT_MAP_BEATS: ReadonlyArray<{
   beatLabel: string;
   visualType: string;
@@ -324,19 +408,26 @@ export function normalizeExplainerProject(
   sourceText = ''
 ) {
   const safeTargetSec = Math.min(600, Math.max(30, Math.round(Number(targetDurationSec) || 60)));
+  const isCelStory = style === 'cel-story';
   const isMapCollage = style === 'map-collage';
-  const targetSceneCount = Math.max(
-    isMapCollage ? 7 : 5,
-    Math.min(
-      36,
-      Math.round(
-        safeTargetSec /
-          (safeTargetSec >= 480 ? 17.5 : safeTargetSec >= 300 ? 16 : safeTargetSec >= 180 ? 15 : 9)
-      )
-    )
-  );
+  const isStickman = style === 'stickman';
+  const targetSceneCount =
+    isCelStory && safeTargetSec <= 50
+      ? 10
+      : Math.max(
+          isCelStory ? 10 : isMapCollage ? 7 : 5,
+          Math.min(
+            36,
+            Math.round(
+              safeTargetSec /
+                (safeTargetSec >= 480 ? 17.5 : safeTargetSec >= 300 ? 16 : safeTargetSec >= 180 ? 15 : 9)
+            )
+          )
+        );
 
   const validVisualTypes = new Set([
+    'cel-shot',
+    'stickman-scene',
     'kinetic-title',
     'bar-chart',
     'flow-route',
@@ -362,7 +453,9 @@ export function normalizeExplainerProject(
     'map-payoff',
   ];
   const visualCycle = ['metric-grid', 'flow-route', 'bar-chart', 'device-card', 'quote-clipping', '3d-orbit'];
-  const palette = isMapCollage
+  const palette = isCelStory
+    ? ['#FFD60A', '#FFD60A', '#FFD60A', '#FFD60A']
+    : isMapCollage
     ? ['#EDBD2E', '#EDBD2E', '#EDBD2E', '#EDBD2E']
     : ['#38bdf8', '#a78bfa', '#34d399', '#f59e0b', '#f472b6', '#60a5fa'];
 
@@ -377,11 +470,17 @@ export function normalizeExplainerProject(
         };
 
   const rawScenes = Array.isArray(parsed?.scenes) ? parsed.scenes : [];
-  const defaultSceneSec = Math.max(8, Math.min(24, Math.round(safeTargetSec / targetSceneCount)));
+  const defaultSceneSec = isCelStory
+    ? Math.max(4, Math.min(12, Math.round(safeTargetSec / targetSceneCount)))
+    : Math.max(8, Math.min(24, Math.round(safeTargetSec / targetSceneCount)));
 
   const scenes: any[] = rawScenes.slice(0, 42).map((s: any, idx: number) => {
     const mapBeat = DEFAULT_MAP_BEATS[idx % DEFAULT_MAP_BEATS.length];
-    const visualType = isMapCollage
+    const visualType = isCelStory
+      ? 'cel-shot'
+      : isStickman
+      ? 'stickman-scene'
+      : isMapCollage
       ? validVisualTypes.has(s?.visualType) && String(s?.visualType).startsWith('map-')
         ? s.visualType
         : mapVisualCycle[idx % mapVisualCycle.length]
@@ -395,18 +494,19 @@ export function normalizeExplainerProject(
 
     const narration = String(
       s?.narration ||
-        `In this chapter on ${s?.title || fallbackTopic}, we trace the key geography, mechanisms, real figures, and lasting consequences across the map.`
+        `In this chapter on ${s?.title || fallbackTopic}, we trace the key geography, mechanisms, real figures, and lasting consequences.`
     )
       .trim()
       .slice(0, 1200);
     const wordCount = narration.split(/\s+/).filter(Boolean).length;
-    const spokenEstimateSec = Math.round(wordCount / 2.25);
+    const spokenEstimateSec = Math.round(wordCount / (isCelStory ? 2.5 : 2.25));
     const rawDur = Number(s?.durationSec);
+    const minSceneDur = isCelStory ? 3 : 7;
     const durationSec = Math.min(
       34,
       Math.max(
-        7,
-        Number.isFinite(rawDur) && rawDur >= 6
+        minSceneDur,
+        Number.isFinite(rawDur) && rawDur >= (isCelStory ? 3 : 6)
           ? Math.round(Math.max(rawDur, spokenEstimateSec * 0.9))
           : Math.max(defaultSceneSec, spokenEstimateSec)
       )
@@ -446,17 +546,32 @@ export function normalizeExplainerProject(
             },
           ];
 
+    const rawCel = s?.celMeta && typeof s.celMeta === 'object' ? s.celMeta : null;
+    const defaultCameraMove = DEFAULT_CEL_CAMERA_MOVES[idx % DEFAULT_CEL_CAMERA_MOVES.length];
+    const defaultMotif = DEFAULT_CEL_MOTIFS[idx % DEFAULT_CEL_MOTIFS.length];
+    const yearMatch = narration.match(/\b(1[6-9]\d{2}|20\d{2})\b/);
+
     return {
       id: `scene-${idx + 1}`,
-      title: String(s?.title || `${fallbackTopic} — Chapter ${idx + 1}`).slice(0, 76),
-      kicker: isMapCollage
+      title: String(s?.title || `${fallbackTopic} — ${isCelStory ? `Shot ${idx + 1}` : `Chapter ${idx + 1}`}`).slice(
+        0,
+        76
+      ),
+      kicker: isCelStory
+        ? String(
+            s?.kicker ||
+              `SHOT ${String(idx + 1).padStart(2, '0')} · ${(rawCel?.cameraMove || defaultCameraMove).toUpperCase()}`
+          ).slice(0, 38)
+        : isMapCollage
         ? String(s?.kicker || `${figLabel} · ${mapBeat.beatLabel}`).slice(0, 38)
         : String(s?.kicker || `Chapter ${String(idx + 1).padStart(2, '0')}`).slice(0, 38),
       subtitle: String(s?.subtitle || '').slice(0, 128),
       durationSec,
       narration,
       visualType,
-      accentColor: isMapCollage
+      accentColor: isCelStory
+        ? '#FFD60A'
+        : isMapCollage
         ? '#EDBD2E'
         : typeof s?.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(s.accentColor)
         ? s.accentColor
@@ -465,6 +580,22 @@ export function normalizeExplainerProject(
         typeof s?.sourceAttribution === 'string' && s.sourceAttribution.trim()
           ? s.sourceAttribution.trim().slice(0, 80)
           : sourceMatch?.domain || undefined,
+      celMeta: isCelStory
+        ? {
+            shotNumber: idx + 1,
+            timeRange: String(rawCel?.timeRange || `${idx * 4}-${(idx + 1) * 4}s`),
+            cameraMove: DEFAULT_CEL_CAMERA_MOVES.includes(rawCel?.cameraMove)
+              ? rawCel.cameraMove
+              : defaultCameraMove,
+            actionPrompt: String(
+              rawCel?.actionPrompt ||
+                `2D cel-animated shot: ${s?.title || fallbackTopic} — ${narration.slice(0, 140)}`
+            ).slice(0, 260),
+            onScreenYear:
+              rawCel?.onScreenYear || (idx === 2 && yearMatch ? yearMatch[1] : undefined),
+            motif: DEFAULT_CEL_MOTIFS.includes(rawCel?.motif) ? rawCel.motif : defaultMotif,
+          }
+        : undefined,
       mapMeta: isMapCollage
         ? {
             figLabel: String(rawMap?.figLabel || figLabel).slice(0, 14),
@@ -520,7 +651,9 @@ export function normalizeExplainerProject(
     };
   });
 
-  const minRequiredScenes = Math.max(isMapCollage ? 7 : 5, Math.ceil(safeTargetSec / 22));
+  const minRequiredScenes = isCelStory
+    ? targetSceneCount
+    : Math.max(isMapCollage ? 7 : 5, Math.ceil(safeTargetSec / 22));
   if (scenes.length < minRequiredScenes) {
     const cleanTopic = fallbackTopic.slice(0, 62);
     const sourceSnippets = [
@@ -555,9 +688,11 @@ export function normalizeExplainerProject(
         subtitle: isMapCollage
           ? 'Featured territory paints yellow as the opening date lands in ransom letters'
           : `Complete ${Math.max(1, Math.round(safeTargetSec / 60))}-minute chaptered study lesson`,
-        visualType: isMapCollage ? 'map-hook' : 'kinetic-title',
+        visualType: isCelStory ? 'cel-shot' : isStickman ? 'stickman-scene' : isMapCollage ? 'map-hook' : 'kinetic-title',
         buildNarration: (t, sn) =>
-          `Welcome to this complete, chapter-by-chapter breakdown of ${t}. ${sn ? sn.slice(0, 180) : `We trace the origins, key locations, turning points, quantitative facts, and lasting consequences step by step.`}`,
+          isCelStory
+            ? `A massive force of ${t} roars down the street as the first warning signs appear.`
+            : `Welcome to this complete, chapter-by-chapter breakdown of ${t}. ${sn ? sn.slice(0, 180) : `We trace the origins, key locations, turning points, quantitative facts, and lasting consequences step by step.`}`,
         buildData: () => ({}),
       },
       {
@@ -566,9 +701,11 @@ export function normalizeExplainerProject(
         subtitle: isMapCollage
           ? 'Pulling back across the engraved map with a great-circle distance arc'
           : 'Essential definitions, scope, and guiding principles',
-        visualType: isMapCollage ? 'map-arc' : 'metric-grid',
+        visualType: isCelStory ? 'cel-shot' : isStickman ? 'stickman-scene' : isMapCollage ? 'map-arc' : 'metric-grid',
         buildNarration: (t, sn) =>
-          `Pulling back across the full scale of ${t} reveals why distance, geography, and foundational structure shaped every decision that followed. ${sn ? sn.slice(0, 175) : `Anchoring these core coordinates makes the entire sequence clear.`}`,
+          isCelStory
+            ? `The towering structure of ${t} looms over the harbor, casting long shadows across the brick streets.`
+            : `Pulling back across the full scale of ${t} reveals why distance, geography, and foundational structure shaped every decision that followed. ${sn ? sn.slice(0, 175) : `Anchoring these core coordinates makes the entire sequence clear.`}`,
         buildData: () => ({
           metrics: [
             { value: '01 Core', label: 'Primary definitions & roles' },
@@ -581,9 +718,11 @@ export function normalizeExplainerProject(
         kicker: isMapCollage ? 'CAUSES' : 'Step-by-Step Process',
         title: `Driving Forces Behind ${cleanTopic.slice(0, 32)}`,
         subtitle: 'Sequential arrows, dated tags, and converging pressures',
-        visualType: isMapCollage ? 'map-causes' : 'flow-route',
+        visualType: isCelStory ? 'cel-shot' : isStickman ? 'stickman-scene' : isMapCollage ? 'map-causes' : 'flow-route',
         buildNarration: (t, sn) =>
-          `Now let's trace the converging forces that set ${t} in motion. ${sn ? sn.slice(0, 175) : `Each stage feeds directly into the next: initial pressures trigger the core movement, strategic constraints narrow the options, and the decisive moment arrives.`}`,
+          isCelStory
+            ? `Built fast and never properly tested. When ${t} leaks, they cover up the warning signs.`
+            : `Now let's trace the converging forces that set ${t} in motion. ${sn ? sn.slice(0, 175) : `Each stage feeds directly into the next: initial pressures trigger the core movement, strategic constraints narrow the options, and the decisive moment arrives.`}`,
         buildData: () => ({
           steps: [
             { label: 'Initiation', detail: 'Starting signals & conditions' },
@@ -597,9 +736,11 @@ export function normalizeExplainerProject(
         kicker: isMapCollage ? 'THE EVENT' : 'Key Factors',
         title: `The Pivotal Turning Point in ${cleanTopic.slice(0, 26)}`,
         subtitle: 'Zooming into the decisive moment and the big true number',
-        visualType: isMapCollage ? 'map-event' : 'bar-chart',
+        visualType: isCelStory ? 'cel-shot' : isStickman ? 'stickman-scene' : isMapCollage ? 'map-event' : 'bar-chart',
         buildNarration: (t, sn) =>
-          `Zooming directly into the pivotal center of ${t}: here the key figures and mechanisms lock into place. ${sn ? sn.slice(0, 175) : `Comparing the primary numbers side by side shows why this turning point changed everything that came after.`}`,
+          isCelStory
+            ? `Then it bursts. The pressure inside ${t} erupts outward in a sudden, unstoppable wave.`
+            : `Zooming directly into the pivotal center of ${t}: here the key figures and mechanisms lock into place. ${sn ? sn.slice(0, 175) : `Comparing the primary numbers side by side shows why this turning point changed everything that came after.`}`,
         buildData: () => ({
           bars: [
             { label: 'Primary Driver', value: 92, displayValue: 'High' },
@@ -613,9 +754,11 @@ export function normalizeExplainerProject(
         kicker: isMapCollage ? 'THE REACTION' : 'Deep Reference',
         title: `Contemporary Clippings & Evidence on ${cleanTopic.slice(0, 22)}`,
         subtitle: 'Grounded primary sources and archival clippings',
-        visualType: isMapCollage ? 'map-reaction' : 'quote-clipping',
+        visualType: isCelStory ? 'cel-shot' : isStickman ? 'stickman-scene' : isMapCollage ? 'map-reaction' : 'quote-clipping',
         buildNarration: (t, sn) =>
-          `Looking directly at the contemporary record on ${t} shows how observers reacted in real time. ${sn ? sn.slice(0, 175) : `Primary clippings and archival evidence separate popular myths from what actually happened on the ground.`}`,
+          isCelStory
+            ? `Thousands of witnesses testify in packed courtrooms, proving what really caused ${t}.`
+            : `Looking directly at the contemporary record on ${t} shows how observers reacted in real time. ${sn ? sn.slice(0, 175) : `Primary clippings and archival evidence separate popular myths from what actually happened on the ground.`}`,
         buildData: (t, dom, sn) => ({
           quote: {
             text: sn
@@ -630,9 +773,11 @@ export function normalizeExplainerProject(
         kicker: isMapCollage ? 'CONSEQUENCES' : 'Structured Breakdown',
         title: `Consequences & Milestones of ${cleanTopic.slice(0, 26)}`,
         subtitle: 'Ink X marks and high-yield checkpoints across the map',
-        visualType: isMapCollage ? 'map-consequences' : 'device-card',
+        visualType: isCelStory ? 'cel-shot' : isStickman ? 'stickman-scene' : isMapCollage ? 'map-consequences' : 'device-card',
         buildNarration: (t, sn) =>
-          `Next come the ripple effects of ${t}, marked across each key site in chronological order. ${sn ? sn.slice(0, 170) : `Tracing these dated milestones in order helps you reconstruct the full chain of cause and effect from memory.`}`,
+          isCelStory
+            ? `Rescuers wade through the aftermath of ${t} as the city reckons with the human cost.`
+            : `Next come the ripple effects of ${t}, marked across each key site in chronological order. ${sn ? sn.slice(0, 170) : `Tracing these dated milestones in order helps you reconstruct the full chain of cause and effect from memory.`}`,
         buildData: (t) => ({
           deviceLines: [
             `Topic: ${t.slice(0, 44)}`,
@@ -647,9 +792,11 @@ export function normalizeExplainerProject(
         kicker: isMapCollage ? 'PAYOFF' : 'Mastery Synthesis',
         title: `The Final Payoff: ${cleanTopic.slice(0, 36)}`,
         subtitle: 'Bringing every figure and chapter together into one unified picture',
-        visualType: isMapCollage ? 'map-payoff' : 'metric-grid',
+        visualType: isCelStory ? 'cel-shot' : isStickman ? 'stickman-scene' : isMapCollage ? 'map-payoff' : 'metric-grid',
         buildNarration: (t) =>
-          `To bring together everything we covered on ${t}: from the opening hook and wide distance arc to the decisive turning point and long-term consequences, every piece of the map locks into one unforgettable story.`,
+          isCelStory
+            ? `Now, new laws stand because of ${t}, leaving a lasting mark that locals still remember today.`
+            : `To bring together everything we covered on ${t}: from the opening hook and wide distance arc to the decisive turning point and long-term consequences, every piece of the map locks into one unforgettable story.`,
         buildData: () => ({
           metrics: [
             { value: `${Math.max(1, Math.round(safeTargetSec / 60))} min`, label: 'Full lesson runtime' },
@@ -671,6 +818,8 @@ export function normalizeExplainerProject(
       const extraData = bp.buildData(cleanTopic, src?.domain || 'Study Reference', src?.text, idx);
       const mapBeat = DEFAULT_MAP_BEATS[idx % DEFAULT_MAP_BEATS.length];
       const figLabel = `FIG. ${String(idx + 1).padStart(2, '0')}`;
+      const celCamMove = DEFAULT_CEL_CAMERA_MOVES[idx % DEFAULT_CEL_CAMERA_MOVES.length];
+      const celMotif = DEFAULT_CEL_MOTIFS[idx % DEFAULT_CEL_MOTIFS.length];
 
       scenes.push({
         id: `scene-${idx + 1}`,
@@ -678,15 +827,27 @@ export function normalizeExplainerProject(
           idx >= chapterBlueprints.length
             ? `${bp.title} — Part ${Math.floor(idx / chapterBlueprints.length) + 1}`
             : bp.title,
-        kicker: isMapCollage
+        kicker: isCelStory
+          ? `SHOT ${String(idx + 1).padStart(2, '0')} · ${celCamMove.toUpperCase()}`.slice(0, 38)
+          : isMapCollage
           ? `${figLabel} · ${bp.kicker}`.slice(0, 38)
           : `${String(idx + 1).padStart(2, '0')} · ${bp.kicker}`.slice(0, 38),
         subtitle: bp.subtitle,
         durationSec: defaultSceneSec,
         narration: bp.buildNarration(cleanTopic, src?.text),
         visualType: bp.visualType,
-        accentColor: isMapCollage ? '#EDBD2E' : palette[idx % palette.length],
+        accentColor: isCelStory ? '#FFD60A' : isMapCollage ? '#EDBD2E' : palette[idx % palette.length],
         sourceAttribution: src?.domain || undefined,
+        celMeta: isCelStory
+          ? {
+              shotNumber: idx + 1,
+              timeRange: `${idx * 4}-${(idx + 1) * 4}s`,
+              cameraMove: celCamMove,
+              actionPrompt: `2D cel-animated shot (${celCamMove}): ${bp.title} — bold black ink outlines, crosshatch shading, warm peach and burnt orange palette.`,
+              onScreenYear: idx === 2 ? '1919' : undefined,
+              motif: celMotif,
+            }
+          : undefined,
         mapMeta: isMapCollage
           ? {
               figLabel,
@@ -727,12 +888,13 @@ export function normalizeExplainerProject(
     sc.id = `scene-${i + 1}`;
   });
 
+  const minCalibratedDur = isCelStory ? 3 : 6;
   const rawTotal = scenes.reduce((sum, sc) => sum + (Number(sc.durationSec) || defaultSceneSec), 0);
-  if (rawTotal > 0 && Math.abs(rawTotal - safeTargetSec) > Math.max(5, safeTargetSec * 0.03)) {
+  if (rawTotal > 0 && Math.abs(rawTotal - safeTargetSec) > Math.max(isCelStory ? 1 : 5, safeTargetSec * 0.03)) {
     const scale = safeTargetSec / rawTotal;
     scenes.forEach((sc) => {
       sc.durationSec = Math.max(
-        6,
+        minCalibratedDur,
         Math.min(36, Math.round((Number(sc.durationSec) || defaultSceneSec) * scale))
       );
     });
@@ -744,13 +906,25 @@ export function normalizeExplainerProject(
       if (diff > 0 && sc.durationSec < 36) {
         sc.durationSec += 1;
         diff -= 1;
-      } else if (diff < 0 && sc.durationSec > 6) {
+      } else if (diff < 0 && sc.durationSec > minCalibratedDur) {
         sc.durationSec -= 1;
         diff += 1;
       }
       cursor++;
       safety++;
     }
+  }
+
+  if (isCelStory) {
+    let runningSec = 0;
+    scenes.forEach((sc, i) => {
+      const nextSec = runningSec + sc.durationSec;
+      if (sc.celMeta) {
+        sc.celMeta.shotNumber = i + 1;
+        sc.celMeta.timeRange = `${runningSec}-${nextSec}s`;
+      }
+      runningSec = nextSec;
+    });
   }
 
   return {
@@ -760,13 +934,40 @@ export function normalizeExplainerProject(
     style,
     summary: String(
       parsed?.summary ||
-        `${Math.max(1, Math.round(safeTargetSec / 60))}-minute full chaptered ${style} study video on ${fallbackTopic}`
+        (isCelStory
+          ? `${safeTargetSec}s 10-shot 2D cel-animated story short on ${fallbackTopic}`
+          : `${Math.max(1, Math.round(safeTargetSec / 60))}-minute full chaptered ${style} study video on ${fallbackTopic}`)
     ).slice(0, 220),
     musicMood: (['ambient', 'upbeat', 'editorial', 'cinematic'].includes(parsed?.musicMood || '')
       ? parsed.musicMood
+      : isCelStory
+      ? 'cinematic'
       : 'editorial') as 'ambient' | 'upbeat' | 'editorial' | 'cinematic',
     scenes,
     sources: webSources.slice(0, 6),
+    productionPackage: isCelStory
+      ? {
+          titles: [
+            `${String(parsed?.title || fallbackTopic).slice(0, 48)} 🌊`,
+            `The True Story Behind ${fallbackTopic.slice(0, 32)} 🟤`,
+            `What Really Happened in ${fallbackTopic.slice(0, 32)} 😨`,
+          ],
+          styleLockPrompt:
+            'Hand-drawn 2D cel animation still, cinematic film frame. Bold uneven black ink outlines, angular expressive character design, crosshatch ink shading on the face and clothes, flat painted background with soft gradient, warm dusty palette of peach, ochre and burnt orange, one strong warm light source, high contrast. Medium close-up, 9:16. No text, no logos, no watermark.',
+          shotPrefixPrompt:
+            '2D cel-animated shot in the exact style of the reference image: bold ink outlines, crosshatch shading, flat painted background, same character design and palette. Limited animation: held pose with subtle movement. Cinematic framing. No on-screen text, no logos, no speech.',
+          cutReasons:
+            'Hard cuts on every sentence, with crash-zooms on shots 1 and 5 as the two spikes. The year goes on screen in shot 3.',
+          voiceSpec:
+            'Calm, slightly dramatic male storyteller, mid-pace (about 2.5 words/s), present tense, with a one-beat pause before the turning-point burst.',
+          musicSpec:
+            'Tense cinematic underscore, low strings and soft percussion, no vocals, builds slightly toward the end, kept low (-20 dB under voice).',
+          captionSpec:
+            'Yellow #FFD60A, bold rounded sans-serif, thick black stroke, 1-3 words at a time, centered at 70% of screen height, pop-in 100%->110%->100% in 0.1s, burned in.',
+          ffmpegBuildPrompt:
+            'Use ffmpeg and Python to build a finished 9:16 short from this folder: clips/shot01.mp4 ... shot10.mp4, voice.mp3, music.mp3, script.txt (one line per shot).\n1. ffprobe every file and report durations first.\n2. Transcribe voice.mp3 with word-level timestamps (faster-whisper).\n3. Shot N plays while line N is spoken. Trim or slow clips (min 0.8x) to fit. Hard cuts only. Start on the first spoken word.\n4. Burn in .ass captions: 1-3 words at a time, bold rounded sans-serif, yellow #FFD60A with thick black stroke, centered at 70% of screen height, pop-in 100%->110%->100% in 0.1s.\n5. Voice at -14 LUFS, music 20 dB under and ducked while speaking, fade out last 1.5s.\n6. Export 1080x1920, 30fps, H.264 CRF 18, AAC 192k, final.mp4.\n7. Extract 5 validation frames with ffmpeg and inspect them before finishing.',
+        }
+      : undefined,
     createdAt: Date.now(),
   };
 }

@@ -1,4 +1,10 @@
-export type ExplainerStyle = 'map-collage' | 'motion' | 'illustrated' | '3d';
+export type ExplainerStyle =
+  | 'cel-story'
+  | 'map-collage'
+  | 'stickman'
+  | 'motion'
+  | 'illustrated'
+  | '3d';
 
 export type ExplainerVisualType =
   | 'kinetic-title'
@@ -14,7 +20,49 @@ export type ExplainerVisualType =
   | 'map-event'
   | 'map-reaction'
   | 'map-consequences'
-  | 'map-payoff';
+  | 'map-payoff'
+  | 'cel-shot'
+  | 'stickman-scene';
+
+export type CelCameraMove =
+  | 'crash-zoom'
+  | 'slow-push-in'
+  | 'static'
+  | 'quick-pan'
+  | 'slow-pull-back';
+
+export type CelSceneMotif =
+  | 'wave-brace'
+  | 'tank-wide'
+  | 'paint-leak'
+  | 'rivet-groan'
+  | 'tank-burst'
+  | 'firehouse-tracks'
+  | 'rescuers-lantern'
+  | 'suit-blame'
+  | 'courtroom-gavel'
+  | 'golden-street';
+
+export interface CelShotMeta {
+  shotNumber: number;
+  timeRange: string;
+  cameraMove: CelCameraMove;
+  actionPrompt: string;
+  onScreenYear?: string;
+  motif?: CelSceneMotif;
+  pauseBeforeBeat?: boolean;
+}
+
+export interface ExplainerProductionPackage {
+  titles: string[];
+  styleLockPrompt: string;
+  shotPrefixPrompt: string;
+  cutReasons: string;
+  voiceSpec: string;
+  musicSpec: string;
+  captionSpec: string;
+  ffmpegBuildPrompt: string;
+}
 
 export type MapCollagePropType =
   | 'king-smug'
@@ -94,6 +142,7 @@ export interface ExplainerScene {
   quote?: ExplainerQuoteItem;
   deviceLines?: string[];
   mapMeta?: MapStoryMeta;
+  celMeta?: CelShotMeta;
 }
 
 export interface ExplainerSource {
@@ -112,6 +161,7 @@ export interface ExplainerProject {
   musicMood: 'ambient' | 'upbeat' | 'editorial' | 'cinematic';
   scenes: ExplainerScene[];
   sources: ExplainerSource[];
+  productionPackage?: ExplainerProductionPackage;
   createdAt: number;
 }
 
@@ -127,49 +177,324 @@ export interface ReviewComment {
   createdAt: number;
 }
 
+export const DEFAULT_CEL_STYLE_LOCK_PROMPT =
+  'Hand-drawn 2D cel animation still, cinematic film frame. Bold uneven black ink outlines, angular expressive character design, crosshatch ink shading on the face and clothes, flat painted background with soft gradient, warm dusty palette of peach, ochre and burnt orange, one strong warm light source, high contrast. Boston harbor docks, January 1919. Main character: a weathered dock worker in his 40s, flat cap, soot-smudged wool coat, a bright red neckerchief. Wide-eyed, frozen mid-step, staring up at something enormous. Medium close-up, 9:16. No text, no logos, no watermark.';
+
+export const DEFAULT_CEL_SHOT_PREFIX_PROMPT =
+  '2D cel-animated shot in the exact style of the reference image: bold ink outlines, crosshatch shading, flat painted background, same character design and palette. Limited animation: held pose with subtle movement. Cinematic framing. No on-screen text, no logos, no speech.';
+
+export const DEFAULT_FFMPEG_BUILD_PROMPT = [
+  'Use ffmpeg and Python to build a finished 9:16 short from this folder: clips/shot01.mp4 ... shot10.mp4, voice.mp3, music.mp3, script.txt (one line per shot).',
+  '1. ffprobe every file and report durations first.',
+  '2. Transcribe voice.mp3 with word-level timestamps (faster-whisper).',
+  '3. Shot N plays while line N is spoken. Trim or slow clips (min 0.8x) to fit. Hard cuts only. Start on the first spoken word.',
+  '4. Burn in .ass captions: 1-3 words at a time, bold rounded sans-serif, yellow #FFD60A with thick black stroke, centered at 70% of screen height, pop-in 100%->110%->100% in 0.1s.',
+  '5. Voice at -14 LUFS, music 20 dB under and ducked while speaking, fade out last 1.5s.',
+  '6. Export 1080x1920, 30fps, H.264 CRF 18, AAC 192k, final.mp4.',
+  "7. QC: 1fps contact sheet, check captions are readable and don't cover faces, no black frames, no clip ends mid-word. Report fixes.",
+].join('\n');
+
 export const EXPLAINER_SAMPLE_TOPICS: ReadonlyArray<{
   label: string;
   badge: string;
   topic: string;
   style: ExplainerStyle;
+  durationSec?: number;
 }> = [
+  {
+    label: '1919 Boston Molasses Flood · 42s',
+    badge: '2D Cel Story',
+    topic:
+      'The 1919 Boston Molasses Flood: how a hastily built, painted-brown 2-million-gallon tank burst at 35 mph through the North End and led to modern engineering sign-offs',
+    style: 'cel-story',
+    durationSec: 42,
+  },
   {
     label: 'Alaska Purchase · 2¢ an Acre',
     badge: 'Map Story',
-    topic: 'How America bought Alaska from the Russian Empire in 1867 for $7.2 million — just 2 cents an acre before discovering billions in gold and oil',
+    topic:
+      'How America bought Alaska from the Russian Empire in 1867 for $7.2 million — just 2 cents an acre before discovering billions in gold and oil',
     style: 'map-collage',
+    durationSec: 60,
+  },
+  {
+    label: 'Quantum Tunneling · Stickman',
+    badge: 'Stickman',
+    topic:
+      'How quantum wavefunctions allow subatomic particles to tunnel through energy barriers in nuclear fusion and flash memory',
+    style: 'stickman',
+    durationSec: 60,
   },
   {
     label: 'Suez Canal · 7,000 km Shortcut',
     badge: 'Map Story',
-    topic: 'How cutting the 193-kilometer Suez Canal through Egypt redrew global shipping routes and saved 7,000 kilometers between Europe and Asia',
+    topic:
+      'How cutting the 193-kilometer Suez Canal through Egypt redrew global shipping routes and saved 7,000 kilometers between Europe and Asia',
     style: 'map-collage',
-  },
-  {
-    label: 'Silk Road & Spice Routes',
-    badge: 'Map Story',
-    topic: 'How the 6,400-kilometer Silk Road connected Chang’an, Samarkand, and Constantinople and reshaped world trade',
-    style: 'map-collage',
+    durationSec: 60,
   },
   {
     label: 'Transformer Self-Attention',
     badge: 'Motion',
     topic: 'How Transformer self-attention enables modern LLMs to reason across long context windows',
     style: 'motion',
+    durationSec: 180,
   },
   {
     label: 'Why Deep Sleep Locks In Memory',
     badge: 'Illustrated',
     topic: 'How deep slow-wave sleep and REM cycles consolidate memories in the human brain',
     style: 'illustrated',
+    durationSec: 180,
   },
   {
     label: 'Low-Earth Orbit Satellite Mesh',
-    badge: '3D Stage',
+    badge: '3D Family',
     topic: 'How low-Earth orbit satellite constellations route laser-linked internet across the globe',
     style: '3d',
+    durationSec: 180,
   },
 ];
+
+export const CEL_STORY_MOLASSES_PROJECT: ExplainerProject = {
+  id: 'cel-story-boston-molasses-1919',
+  title: 'The Day Syrup Killed 21 People',
+  topic: 'The 1919 Boston Molasses Flood — a true story with a strange physical detail',
+  style: 'cel-story',
+  summary:
+    '2D cel-animated 42-second documentary short (10 shots, 107 words): bold uneven black ink outlines, crosshatch shading, warm peach/ochre/burnt-orange palette, hard cuts, crash-zoom spikes on shots 1 & 5, and #FFD60A pop-in captions.',
+  musicMood: 'cinematic',
+  createdAt: Date.now(),
+  productionPackage: {
+    titles: [
+      'The Day Syrup Killed 21 People 🌊',
+      'They Painted the Leak Brown 🟤',
+      'A Wave of Molasses Hit Boston 😨',
+    ],
+    styleLockPrompt: DEFAULT_CEL_STYLE_LOCK_PROMPT,
+    shotPrefixPrompt: DEFAULT_CEL_SHOT_PREFIX_PROMPT,
+    cutReasons:
+      'Hard cuts on every sentence, with crash-zooms on shots 1 and 5 as the two spikes. The year (1919) goes on screen in shot 3.',
+    voiceSpec:
+      'Calm, slightly dramatic male storyteller, mid-pace (~2.5 words/s), present tense, with a one-beat pause before "Then it bursts."',
+    musicSpec:
+      'Tense cinematic underscore, low strings and soft percussion, no vocals, builds slightly toward the end, kept low (-20 dB under -14 LUFS voice).',
+    captionSpec:
+      'Yellow #FFD60A, bold rounded sans-serif, thick black stroke, 1–3 words at a time, centered at 70% of screen height, pop-in 100%->110%->100% in 0.1s.',
+    ffmpegBuildPrompt: DEFAULT_FFMPEG_BUILD_PROMPT,
+  },
+  sources: [
+    {
+      title: 'Boston Public Library · Great Molasses Flood of January 15, 1919',
+      url: 'https://www.bpl.org/',
+      domain: 'bpl.org',
+      snippet:
+        'On January 15, 1919, a 50-foot Purity Distilling Company storage tank burst on Commercial Street in Boston’s North End, releasing 2.3 million gallons of molasses.',
+    },
+    {
+      title: 'Massachusetts Historical Society · US Industrial Alcohol Trial Records',
+      url: 'https://www.masshist.org/',
+      domain: 'masshist.org',
+      snippet:
+        'Investigators heard over 3,000 witnesses and established that the tank steel was half the required thickness and had never been hydrostatically tested.',
+    },
+  ],
+  scenes: [
+    {
+      id: 'scene-1',
+      kicker: 'SHOT 01 · 0–4s · CRASH-ZOOM',
+      title: 'A Wall of Syrup Twenty-Five Feet High',
+      subtitle: 'Towering brown wave fills a narrow brick street as the red-neckerchief dock worker braces',
+      durationSec: 4,
+      narration: 'A wall of syrup, twenty-five feet high, roars down a Boston street.',
+      visualType: 'cel-shot',
+      accentColor: '#FFD60A',
+      sourceAttribution: 'Commercial Street, Boston · Jan 1919',
+      celMeta: {
+        shotNumber: 1,
+        timeRange: '0-4s',
+        cameraMove: 'crash-zoom',
+        actionPrompt:
+          'A towering brown wave of glossy molasses fills a narrow brick street, the red-neckerchief man in the foreground bracing, low sun rim light.',
+        motif: 'wave-brace',
+      },
+    },
+    {
+      id: 'scene-2',
+      kicker: 'SHOT 02 · 4–8s · SLOW PUSH-IN',
+      title: 'The Giant Tank Over the North End',
+      subtitle: 'Wide shot of the riveted steel tank beside brick tenements and harbor pier',
+      durationSec: 4,
+      narration: 'A giant tank of molasses looms over the North End.',
+      visualType: 'cel-shot',
+      accentColor: '#FFD60A',
+      sourceAttribution: 'Purity Distilling Tank · 529 Commercial St',
+      celMeta: {
+        shotNumber: 2,
+        timeRange: '4-8s',
+        cameraMove: 'slow-push-in',
+        actionPrompt:
+          'Wide shot, a huge riveted steel tank beside brick tenements and a pier, long shadows, painted sky gradient.',
+        motif: 'tank-wide',
+      },
+    },
+    {
+      id: 'scene-3',
+      kicker: 'SHOT 03 · 8–12s · STATIC · YEAR ON SCREEN',
+      title: '1919: Painted Brown to Hide the Leaks',
+      subtitle: "Close-up of a worker's hand brushing thick brown paint over a dark molasses streak",
+      durationSec: 4,
+      narration: "1919. It's built fast. Never properly tested. When it leaks, they just paint it brown.",
+      visualType: 'cel-shot',
+      accentColor: '#FFD60A',
+      sourceAttribution: 'Trial Testimony · Tank Maintenance Log',
+      celMeta: {
+        shotNumber: 3,
+        timeRange: '8-12s',
+        cameraMove: 'static',
+        actionPrompt:
+          "Close-up, a worker's hand brushes thick brown paint over a dark streak running down the tank's side.",
+        onScreenYear: '1919',
+        motif: 'paint-leak',
+      },
+    },
+    {
+      id: 'scene-4',
+      kicker: 'SHOT 04 · 12–16s · SLOW PUSH-IN',
+      title: 'January 15th: The Rivets Start to Groan',
+      subtitle: 'Close-up of trembling steel rivets as warm air expands the fermenting syrup',
+      durationSec: 4,
+      narration: 'January 15th. The air turns warm. The rivets start to groan.',
+      visualType: 'cel-shot',
+      accentColor: '#FFD60A',
+      sourceAttribution: 'Boston Weather Bureau · 40°F Spike',
+      celMeta: {
+        shotNumber: 4,
+        timeRange: '12-16s',
+        cameraMove: 'slow-push-in',
+        actionPrompt:
+          "Close-up of the tank's rivets, one trembling and a thin line of syrup seeping out, warm light.",
+        motif: 'rivet-groan',
+      },
+    },
+    {
+      id: 'scene-5',
+      kicker: 'SHOT 05 · 16–20s · CRASH-ZOOM',
+      title: 'Two Million Gallons at 35 Miles an Hour',
+      subtitle: 'The steel wall splits open as rivets shear and a tidal wave erupts outward',
+      durationSec: 4,
+      narration: 'Then it bursts. Two million gallons. Thirty-five miles an hour.',
+      visualType: 'cel-shot',
+      accentColor: '#FFD60A',
+      sourceAttribution: 'Structural Failure Report · 12:40 PM',
+      celMeta: {
+        shotNumber: 5,
+        timeRange: '16-20s',
+        cameraMove: 'crash-zoom',
+        actionPrompt:
+          'The tank wall splits open, a brown wave erupts outward, rivets flying, debris hanging in the air.',
+        motif: 'tank-burst',
+        pauseBeforeBeat: true,
+      },
+    },
+    {
+      id: 'scene-6',
+      kicker: 'SHOT 06 · 20–24s · QUICK PAN',
+      title: 'Crushing Engine 31 & Bending Steel Tracks',
+      subtitle: 'The wave slams the wooden firehouse sideways and buckles elevated girders',
+      durationSec: 4,
+      narration: 'It crushes a firehouse and bends steel train tracks.',
+      visualType: 'cel-shot',
+      accentColor: '#FFD60A',
+      sourceAttribution: 'Boston Elevated Railway & Engine 31',
+      celMeta: {
+        shotNumber: 6,
+        timeRange: '20-24s',
+        cameraMove: 'quick-pan',
+        actionPrompt:
+          'Wave slams a wooden firehouse sideways, elevated train tracks bending like wire.',
+        motif: 'firehouse-tracks',
+      },
+    },
+    {
+      id: 'scene-7',
+      kicker: 'SHOT 07 · 24–28s · SLOW PUSH-IN',
+      title: 'Waist-Deep at Dusk: Twenty-One Lives Lost',
+      subtitle: 'Rescuers in wool coats wade through thickening syrup by lantern light',
+      durationSec: 4,
+      narration: 'Rescuers wade in waist-deep. Twenty-one people never come out.',
+      visualType: 'cel-shot',
+      accentColor: '#FFD60A',
+      sourceAttribution: 'Boston Harbor Rescue Records',
+      celMeta: {
+        shotNumber: 7,
+        timeRange: '24-28s',
+        cameraMove: 'slow-push-in',
+        actionPrompt:
+          'Rescuers in coats wade waist-deep through thick brown syrup, lanterns lit, grey dusk.',
+        motif: 'rescuers-lantern',
+      },
+    },
+    {
+      id: 'scene-8',
+      kicker: 'SHOT 08 · 28–32s · STATIC',
+      title: 'The Company Blames Anarchists',
+      subtitle: 'A sweating executive in a suit points an accusing finger under harsh side light',
+      durationSec: 4,
+      narration: 'The company blames anarchists.',
+      visualType: 'cel-shot',
+      accentColor: '#FFD60A',
+      sourceAttribution: 'US Industrial Alcohol Defense Claim',
+      celMeta: {
+        shotNumber: 8,
+        timeRange: '28-32s',
+        cameraMove: 'static',
+        actionPrompt:
+          'Close-up of a stern man in a suit pointing a finger, sweating, harsh side light.',
+        motif: 'suit-blame',
+      },
+    },
+    {
+      id: 'scene-9',
+      kicker: 'SHOT 09 · 32–36s · SLOW PUSH-IN',
+      title: 'Thousands of Witnesses & the Historic Verdict',
+      subtitle: "Packed courtroom benches as Auditor Hugh Ogden's gavel comes down",
+      durationSec: 4,
+      narration: 'Thousands of witnesses say otherwise. The company pays.',
+      visualType: 'cel-shot',
+      accentColor: '#FFD60A',
+      sourceAttribution: 'Massachusetts Superior Court · 1925 Verdict',
+      celMeta: {
+        shotNumber: 9,
+        timeRange: '32-36s',
+        cameraMove: 'slow-push-in',
+        actionPrompt:
+          "Packed courtroom, witnesses crowded on benches, a judge's gavel mid-air.",
+        motif: 'courtroom-gavel',
+      },
+    },
+    {
+      id: 'scene-10',
+      kicker: 'SHOT 10 · 36–42s · SLOW PULL-BACK',
+      title: "The Engineer's Signature & Sweet Summer Air",
+      subtitle: 'Golden-hour brick street in the North End as faint amber haze drifts over the cobblestones',
+      durationSec: 6,
+      narration:
+        "Now, no building goes up without an engineer's signature. Locals say the North End still smells sweet on hot days.",
+      visualType: 'cel-shot',
+      accentColor: '#FFD60A',
+      sourceAttribution: 'Modern Building Code & North End Folklore',
+      celMeta: {
+        shotNumber: 10,
+        timeRange: '36-42s',
+        cameraMove: 'slow-pull-back',
+        actionPrompt:
+          'Present-day-feeling street at golden hour, a child licks a lollipop, faint amber haze drifts over the brick street.',
+        motif: 'golden-street',
+      },
+    },
+  ],
+};
 
 export const MAP_STORY_ALASKA_PROJECT: ExplainerProject = {
   id: 'map-story-alaska-1867',
@@ -388,4 +713,4 @@ export const MAP_STORY_ALASKA_PROJECT: ExplainerProject = {
   ],
 };
 
-export const STARTER_EXPLAINER_PROJECT: ExplainerProject = MAP_STORY_ALASKA_PROJECT;
+export const STARTER_EXPLAINER_PROJECT: ExplainerProject = CEL_STORY_MOLASSES_PROJECT;

@@ -1879,13 +1879,13 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
             />
           )}
 
-          {/* Compact ThinkingOrb Loading Pill on Left Side - only for general casual replies (no web search) */}
+          {/* Compact ThinkingOrb Loading Pill on Left Side - shows for non-search replies AND right after web search sources arrive while synthesizing the answer */}
           {message.isStreaming &&
             !cleanedContent &&
             !message.orchestrationTrace &&
             !detectImageGenerationIntent(message.searchQueries?.[0] || '') &&
-            message.loadingMode !== 'search' &&
-            (!orderedMessageSources || orderedMessageSources.length === 0) && (
+            (message.loadingMode !== 'search' ||
+              (orderedMessageSources && orderedMessageSources.length > 0)) && (
               <div className="my-2.5 flex items-center justify-start">
                 <div
                   className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border shadow-sm transition-all duration-200 ${
@@ -1909,6 +1909,8 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                       ? 'Solving visual....'
                       : message.loadingMode === 'file'
                       ? 'Reading file....'
+                      : orderedMessageSources && orderedMessageSources.length > 0
+                      ? 'Synthesizing answer....'
                       : 'Thinking....'}
                   </span>
                 </div>

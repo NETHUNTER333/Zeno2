@@ -1672,8 +1672,18 @@ export async function searchWebReliable(
 ): Promise<SearchExecutionOutcome> {
   const trimmed = String(query || '').trim();
   const isTestEnv = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
+  const isWeatherQ =
+    /\b(weather|forecast|temperature|rain|monsoon|humidity|wind\s+speed|uv\s+index|air\s+quality|aqi)\b/i.test(
+      trimmed
+    );
+  const effectiveCacheMode = !isWeatherQ && (mode === 'news' || isNewsSearchQuery(trimmed)) ? 'news' : mode;
+  const canonicalQueryKey = trimmed
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const locKey = locationInfo?.city ? `:${locationInfo.city.toLowerCase()}` : locationInfo?.countryCode ? `:${locationInfo.countryCode.toLowerCase()}` : '';
-  const cacheKey = `${mode}:${_nsfwMode ? '1' : '0'}${locKey}:${trimmed.toLowerCase()}`;
+  const cacheKey = `${effectiveCacheMode}:${_nsfwMode ? '1' : '0'}${locKey}:${canonicalQueryKey}`;
 
   if (!isTestEnv && trimmed) {
     const cached = searchOutcomeCache.get(cacheKey);

@@ -1315,6 +1315,869 @@ function draw3DOrbitCenterpiece(ctx: CanvasRenderingContext2D, cx: number, cy: n
   ctx.restore();
 }
 
+function drawCrosshatchRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  spacing = 9,
+  doubleCross = false,
+  alpha = 0.28
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.strokeStyle = `rgba(18, 13, 10, ${alpha})`;
+  ctx.lineWidth = 1.6;
+  for (let d = -h; d < w + h; d += spacing) {
+    ctx.beginPath();
+    ctx.moveTo(x + d, y);
+    ctx.lineTo(x + d - h, y + h);
+    ctx.stroke();
+    if (doubleCross) {
+      ctx.beginPath();
+      ctx.moveTo(x + d, y);
+      ctx.lineTo(x + d + h * 0.7, y + h);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawCelDockWorker(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale: number,
+  boilFrame: number,
+  bracing = true
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  const j = (s: number) => (hash01(boilFrame * 13.7 + s * 19.3) - 0.5) * 2.2;
+
+  // Soot-smudged wool coat torso
+  ctx.beginPath();
+  ctx.moveTo(-64 + j(1), 130);
+  ctx.lineTo(-52 + j(2), 16);
+  ctx.lineTo(54 + j(3), 18);
+  ctx.lineTo(68 + j(4), 130);
+  ctx.closePath();
+  ctx.fillStyle = '#382B24';
+  ctx.fill();
+  drawCrosshatchRect(ctx, -64, 16, 132, 114, 10, true, 0.35);
+  ctx.lineWidth = 4.5;
+  ctx.strokeStyle = '#110D0A';
+  ctx.stroke();
+
+  // Bright red neckerchief (#D92B2B) flapping in wind
+  ctx.beginPath();
+  ctx.moveTo(-26, 18);
+  ctx.lineTo(28, 18);
+  ctx.lineTo(64 + j(5), 42);
+  ctx.lineTo(22, 54);
+  ctx.lineTo(-18, 40);
+  ctx.closePath();
+  ctx.fillStyle = '#D92B2B';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#110D0A';
+  ctx.stroke();
+
+  // Angular expressive head & jaw
+  ctx.beginPath();
+  ctx.moveTo(-24, -42);
+  ctx.lineTo(26, -42);
+  ctx.lineTo(30, 6);
+  ctx.lineTo(0, 22);
+  ctx.lineTo(-28, 6);
+  ctx.closePath();
+  ctx.fillStyle = '#E8B088';
+  ctx.fill();
+  drawCrosshatchRect(ctx, -28, -10, 24, 30, 7, false, 0.25);
+  ctx.lineWidth = 4.2;
+  ctx.strokeStyle = '#110D0A';
+  ctx.stroke();
+
+  // Weathered flat cap
+  ctx.beginPath();
+  ctx.moveTo(-36, -36);
+  ctx.quadraticCurveTo(-4, -68, 34, -40);
+  ctx.lineTo(44, -34);
+  ctx.lineTo(-36, -36);
+  ctx.closePath();
+  ctx.fillStyle = '#2B221D';
+  ctx.fill();
+  ctx.lineWidth = 4.2;
+  ctx.strokeStyle = '#110D0A';
+  ctx.stroke();
+
+  // Wide-eyed expression staring up
+  [-11, 12].forEach((ex) => {
+    ctx.beginPath();
+    ctx.ellipse(ex, -16, 7.5, 9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFF9F0';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#110D0A';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(ex + 1.5, -19, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#110D0A';
+    ctx.fill();
+  });
+
+  // Bracing arms raised if bracing
+  if (bracing) {
+    ctx.beginPath();
+    ctx.moveTo(-50, 44);
+    ctx.lineTo(-86, -8 + j(6));
+    ctx.moveTo(52, 44);
+    ctx.lineTo(88, -12 + j(7));
+    ctx.lineWidth = 11;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#110D0A';
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function renderBurnedInPopCaptions(
+  ctx: CanvasRenderingContext2D,
+  narration: string,
+  progress: number,
+  localTime: number,
+  activeWordIndex?: number
+) {
+  const words = String(narration || '').split(/\s+/).filter(Boolean);
+  if (words.length === 0) return;
+
+  const activeIdx =
+    typeof activeWordIndex === 'number' && activeWordIndex >= 0
+      ? Math.min(words.length - 1, activeWordIndex)
+      : Math.min(words.length - 1, Math.floor(progress * words.length));
+
+  // 1-3 words at a time as specified in the FFmpeg .ass caption spec
+  const chunkSize = 3;
+  const chunkIndex = Math.floor(activeIdx / chunkSize);
+  const chunkStart = chunkIndex * chunkSize;
+  const chunkWords = words.slice(chunkStart, chunkStart + chunkSize);
+  const text = chunkWords.join(' ').toUpperCase();
+
+  // Pop-in 100% -> 110% -> 100% in 0.1s at the start of each chunk
+  const wordsPerSec = Math.max(1.8, words.length / 4);
+  const estChunkDuration = chunkSize / wordsPerSec;
+  const chunkElapsed = Math.max(0, (localTime % estChunkDuration));
+  let popScale = 1.0;
+  if (chunkElapsed < 0.05) {
+    popScale = 1.0 + (chunkElapsed / 0.05) * 0.1;
+  } else if (chunkElapsed < 0.11) {
+    popScale = 1.1 - ((chunkElapsed - 0.05) / 0.06) * 0.1;
+  }
+
+  const centerY = H * 0.72; // Centered at ~70% of screen height
+
+  ctx.save();
+  ctx.translate(W / 2, centerY);
+  ctx.scale(popScale, popScale);
+  ctx.font = '900 44px "Plus Jakarta Sans", "Outfit", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+
+  // Thick black stroke + drop shadow
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 4;
+  ctx.lineWidth = 11;
+  ctx.strokeStyle = '#0B0908';
+  ctx.strokeText(text, 0, 0);
+
+  // Yellow #FFD60A fill
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.fillStyle = '#FFD60A';
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
+}
+
+function renderCelStoryFrame(
+  ctx: CanvasRenderingContext2D,
+  project: ExplainerProject,
+  currentTime: number,
+  isPlaying: boolean,
+  showCaptions: boolean,
+  activeWordIndex?: number
+) {
+  const { scene, index, localTime, progress } = getActiveSceneAt(project, currentTime);
+  const boilFrame = Math.floor((isPlaying ? currentTime : 1) * 8);
+  const cel = scene.celMeta;
+  const move = cel?.cameraMove || (index === 0 || index === 4 ? 'crash-zoom' : index % 2 === 1 ? 'slow-push-in' : 'static');
+  const motif =
+    cel?.motif ||
+    ([
+      'wave-brace',
+      'tank-wide',
+      'paint-leak',
+      'rivet-groan',
+      'tank-burst',
+      'firehouse-tracks',
+      'rescuers-lantern',
+      'suit-blame',
+      'courtroom-gavel',
+      'golden-street',
+    ] as const)[index % 10];
+
+  ctx.clearRect(0, 0, W, H);
+
+  // 1. Flat painted background with warm dusty gradient (peach -> ochre -> burnt orange)
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+  skyGrad.addColorStop(0, '#B54B24');
+  skyGrad.addColorStop(0.48, '#D98A3C');
+  skyGrad.addColorStop(1, '#F3C69F');
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // One strong warm light source (golden sun / rim glow)
+  const sunGrad = ctx.createRadialGradient(W * 0.76, H * 0.24, 14, W * 0.76, H * 0.24, 390);
+  sunGrad.addColorStop(0, 'rgba(255, 224, 130, 0.92)');
+  sunGrad.addColorStop(0.45, 'rgba(243, 172, 88, 0.35)');
+  sunGrad.addColorStop(1, 'rgba(181, 75, 36, 0)');
+  ctx.fillStyle = sunGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle paper/cel film grain & crosshatch vignette
+  drawCrosshatchRect(ctx, 0, 0, W, 90, 14, false, 0.14);
+
+  // 2. Apply Camera Move transform (crash-zoom, slow-push-in, quick-pan, slow-pull-back, static)
+  ctx.save();
+  let camScale = 1.0;
+  let camPanX = 0;
+  let camPanY = 0;
+
+  if (move === 'crash-zoom') {
+    const spike = easeOutCubic(Math.min(1, localTime / 0.48));
+    camScale = 1.0 + spike * 0.32;
+    if (localTime < 0.45 && isPlaying) {
+      camPanX = (hash01(localTime * 91) - 0.5) * 14;
+      camPanY = (hash01(localTime * 53) - 0.5) * 14;
+    }
+  } else if (move === 'slow-push-in') {
+    camScale = 1.0 + progress * 0.16;
+  } else if (move === 'slow-pull-back') {
+    camScale = 1.18 - progress * 0.18;
+  } else if (move === 'quick-pan') {
+    camScale = 1.08;
+    camPanX = (0.5 - progress) * 110;
+  }
+
+  ctx.translate(W / 2 + camPanX, H / 2 + camPanY);
+  ctx.scale(camScale, camScale);
+  ctx.translate(-W / 2, -H / 2);
+
+  // 3. Draw 2D Cel Animation Scene Motif with bold uneven black ink outlines (#110D0A)
+  const ink = '#110D0A';
+
+  if (motif === 'wave-brace') {
+    // Narrow Boston brick street buildings left & right
+    ctx.fillStyle = '#7A311B';
+    ctx.fillRect(40, 60, 230, H - 60);
+    ctx.fillRect(W - 270, 60, 230, H - 60);
+    drawCrosshatchRect(ctx, 40, 60, 230, H - 60, 11, true, 0.32);
+    drawCrosshatchRect(ctx, W - 270, 60, 230, H - 60, 11, true, 0.32);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = ink;
+    ctx.strokeRect(40, 60, 230, H - 60);
+    ctx.strokeRect(W - 270, 60, 230, H - 60);
+
+    // Towering 25-foot glossy brown molasses wave roaring down the street
+    const waveSurge = Math.sin(localTime * 3.5) * 8;
+    ctx.beginPath();
+    ctx.moveTo(220, H);
+    ctx.lineTo(220, 175 + waveSurge);
+    ctx.bezierCurveTo(380, 75, 580, 95, 680, 165 - waveSurge);
+    ctx.bezierCurveTo(790, 90, 960, 120, W - 210, 195 + waveSurge);
+    ctx.lineTo(W - 210, H);
+    ctx.closePath();
+    const molGrad = ctx.createLinearGradient(0, 110, 0, H);
+    molGrad.addColorStop(0, '#5A2B18');
+    molGrad.addColorStop(0.45, '#36180C');
+    molGrad.addColorStop(1, '#1E0C06');
+    ctx.fillStyle = molGrad;
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    // Warm golden rim-light specular crests on the molasses wave
+    ctx.strokeStyle = '#FFD60A';
+    ctx.lineWidth = 4.5;
+    for (let c = 0; c < 4; c++) {
+      ctx.beginPath();
+      const wx = 310 + c * 175;
+      const wy = 195 + (c % 2) * 45 + waveSurge * 0.5;
+      ctx.arc(wx, wy, 48, Math.PI * 1.08, Math.PI * 1.88);
+      ctx.stroke();
+    }
+
+    // Foreground dock worker with red neckerchief bracing
+    drawCelDockWorker(ctx, W * 0.5, H - 155, 1.18, boilFrame, true);
+  } else if (motif === 'tank-wide') {
+    // Boston Harbor pier silhouette & brick tenements
+    ctx.fillStyle = '#2B1B14';
+    ctx.fillRect(0, H - 150, W, 150);
+
+    // Brick tenements on left
+    ctx.fillStyle = '#8C3B23';
+    ctx.fillRect(90, 250, 290, 320);
+    drawCrosshatchRect(ctx, 90, 250, 290, 320, 12, false, 0.35);
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = ink;
+    ctx.strokeRect(90, 250, 290, 320);
+
+    // Giant 50-foot riveted steel molasses tank looming over North End
+    const tx = 470;
+    const ty = 115;
+    const tw = 470;
+    const th = 455;
+
+    // Long shadow cast across the street
+    ctx.beginPath();
+    ctx.moveTo(tx, ty + th);
+    ctx.lineTo(120, H);
+    ctx.lineTo(tx + tw, H);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(17, 13, 10, 0.55)';
+    ctx.fill();
+
+    ctx.fillStyle = '#4B362A';
+    ctx.fillRect(tx, ty, tw, th);
+    drawCrosshatchRect(ctx, tx, ty, tw * 0.38, th, 9, true, 0.42);
+    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = ink;
+    ctx.strokeRect(tx, ty, tw, th);
+
+    // Conical roof & steel plate bands with rivets
+    ctx.beginPath();
+    ctx.moveTo(tx - 16, ty);
+    ctx.lineTo(tx + tw / 2, ty - 52);
+    ctx.lineTo(tx + tw + 16, ty);
+    ctx.closePath();
+    ctx.fillStyle = '#36261E';
+    ctx.fill();
+    ctx.stroke();
+
+    for (let r = 1; r <= 4; r++) {
+      const ry = ty + (th / 5) * r;
+      ctx.beginPath();
+      ctx.moveTo(tx, ry);
+      ctx.lineTo(tx + tw, ry);
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      for (let rx = tx + 24; rx < tx + tw - 16; rx += 32) {
+        ctx.beginPath();
+        ctx.arc(rx, ry - 7, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = ink;
+        ctx.fill();
+      }
+    }
+  } else if (motif === 'paint-leak') {
+    // Close-up of steel tank wall with leaking dark syrup streak being painted brown
+    ctx.fillStyle = '#6E5546';
+    ctx.fillRect(140, 60, W - 280, H - 120);
+    drawCrosshatchRect(ctx, 140, 60, W - 280, H - 120, 14, false, 0.22);
+    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = ink;
+    ctx.strokeRect(140, 60, W - 280, H - 120);
+
+    // Dark molasses leak streak running down seam
+    ctx.beginPath();
+    ctx.moveTo(W * 0.48, 95);
+    ctx.bezierCurveTo(W * 0.45, 240, W * 0.53, 390, W * 0.49, 590);
+    ctx.lineWidth = 36;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#210D06';
+    ctx.stroke();
+
+    // Fresh brown paint strokes brushed over the leak
+    const strokeSpread = 90 + progress * 160;
+    ctx.fillStyle = '#5C2F18';
+    drawBoilRect(ctx, W * 0.48 - 110, 210, strokeSpread, 175, boilFrame, 31, '#5C2F18', ink);
+
+    // Worker's hand & wooden paintbrush
+    const bx = W * 0.48 - 70 + progress * 120;
+    const by = 275 + Math.sin(localTime * 6) * 14;
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(-0.35);
+    ctx.fillStyle = '#3E2213';
+    ctx.fillRect(-55, -24, 55, 48);
+    ctx.strokeRect(-55, -24, 55, 48);
+    ctx.fillStyle = '#C98A4B';
+    ctx.fillRect(0, -14, 110, 28);
+    ctx.strokeRect(0, -14, 110, 28);
+    ctx.restore();
+
+    // Year "1919" goes on screen in Shot 3 (per cut reasons spec)
+    const yearLabel = cel?.onScreenYear || '1919';
+    ctx.save();
+    ctx.font = '900 118px "Fraunces", Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = ink;
+    ctx.strokeText(yearLabel, 185, 220);
+    ctx.fillStyle = '#FFD60A';
+    ctx.fillText(yearLabel, 185, 220);
+    ctx.restore();
+  } else if (motif === 'rivet-groan') {
+    // Macro close-up of steel seam and trembling rivets seeping syrup
+    ctx.fillStyle = '#523C30';
+    ctx.fillRect(100, 50, W - 200, H - 100);
+    drawCrosshatchRect(ctx, 100, 50, W - 200, H - 100, 11, true, 0.34);
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = ink;
+    ctx.strokeRect(100, 50, W - 200, H - 100);
+
+    // Vertical overlapping steel plate seam
+    ctx.beginPath();
+    ctx.moveTo(W / 2, 50);
+    ctx.lineTo(W / 2, H - 50);
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    // 3 large rivets — middle rivet trembling violently & seeping glossy syrup
+    [175, 355, 535].forEach((ry, i) => {
+      const isCenter = i === 1;
+      const jx = isCenter ? (hash01(localTime * 75 + i) - 0.5) * 11 : 0;
+      const jy = isCenter ? (hash01(localTime * 61 + i) - 0.5) * 11 : 0;
+
+      if (isCenter) {
+        // Seeping line of dark glossy syrup with amber rim light
+        ctx.beginPath();
+        ctx.moveTo(W / 2, ry + 26);
+        ctx.quadraticCurveTo(W / 2 - 14, ry + 95, W / 2 - 4, ry + 150);
+        ctx.lineWidth = 16;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#240E06';
+        ctx.stroke();
+
+        // Stress vibration arcs around the groaning rivet
+        ctx.strokeStyle = '#FFD60A';
+        ctx.lineWidth = 3.5;
+        [-1, 1].forEach((dir) => {
+          ctx.beginPath();
+          ctx.arc(W / 2 + jx, ry + jy, 58, dir > 0 ? -0.6 : 2.5, dir > 0 ? 0.6 : 3.7);
+          ctx.stroke();
+        });
+      }
+
+      ctx.beginPath();
+      ctx.arc(W / 2 + jx, ry + jy, 36, 0, Math.PI * 2);
+      ctx.fillStyle = isCenter ? '#7C351D' : '#3A2A22';
+      ctx.fill();
+      ctx.lineWidth = 5.5;
+      ctx.strokeStyle = ink;
+      ctx.stroke();
+    });
+  } else if (motif === 'tank-burst') {
+    // Tank wall splits open along jagged crack, brown wave erupts outward, rivets flying
+    ctx.fillStyle = '#3E2A20';
+    ctx.fillRect(260, 70, W - 520, H - 110);
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = ink;
+    ctx.strokeRect(260, 70, W - 520, H - 110);
+
+    // Explosive brown molasses eruption bursting from the split center
+    ctx.beginPath();
+    ctx.moveTo(W / 2, 130);
+    ctx.lineTo(130, 290);
+    ctx.lineTo(95, H);
+    ctx.lineTo(W - 95, H);
+    ctx.lineTo(W - 130, 280);
+    ctx.closePath();
+    ctx.fillStyle = '#2E140B';
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    // Jagged golden highlight burst lines
+    ctx.strokeStyle = '#FFD60A';
+    ctx.lineWidth = 4.5;
+    for (let a = 0; a < 8; a++) {
+      const ang = (a / 8) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(W / 2 + Math.cos(ang) * 45, 320 + Math.sin(ang) * 35);
+      ctx.lineTo(W / 2 + Math.cos(ang) * 240, 320 + Math.sin(ang) * 165);
+      ctx.stroke();
+    }
+
+    // Sheared rivets & steel debris hanging mid-air
+    for (let r = 0; r < 10; r++) {
+      const ang = (r / 10) * Math.PI * 2 + 0.3;
+      const dist = 140 + (r % 3) * 85 + progress * 55;
+      const rx = W / 2 + Math.cos(ang) * dist;
+      const ry = 315 + Math.sin(ang) * (dist * 0.65);
+      ctx.beginPath();
+      ctx.arc(rx, ry, 11, 0, Math.PI * 2);
+      ctx.fillStyle = '#1B1410';
+      ctx.fill();
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#FFD60A';
+      ctx.stroke();
+    }
+  } else if (motif === 'firehouse-tracks') {
+    // Tilted wooden Engine 31 firehouse slammed sideways + elevated steel train tracks bending like wire
+    ctx.save();
+    ctx.translate(360, 360);
+    ctx.rotate(-0.22);
+    ctx.fillStyle = '#8F3922';
+    ctx.fillRect(-150, -140, 280, 240);
+    drawCrosshatchRect(ctx, -150, -140, 280, 240, 10, false, 0.34);
+    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = ink;
+    ctx.strokeRect(-150, -140, 280, 240);
+    ctx.restore();
+
+    // Bending elevated railway steel girders
+    ctx.beginPath();
+    ctx.moveTo(60, 195);
+    ctx.bezierCurveTo(420, 185, 640, 410, W - 60, 315);
+    ctx.lineWidth = 18;
+    ctx.strokeStyle = '#2B221E';
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#FFD60A';
+    ctx.stroke();
+
+    // Roaring molasses surge across lower frame
+    ctx.fillStyle = '#2A1209';
+    ctx.fillRect(0, 430, W, H - 430);
+    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = ink;
+    ctx.strokeRect(0, 430, W, H - 430);
+  } else if (motif === 'rescuers-lantern') {
+    // Dusk overlay + rescuers wading waist-deep with glowing lanterns
+    ctx.fillStyle = 'rgba(26, 20, 18, 0.42)';
+    ctx.fillRect(0, 0, W, H);
+
+    // Waist-deep syrup sea
+    ctx.fillStyle = '#241008';
+    ctx.fillRect(0, 395, W, H - 395);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = ink;
+    ctx.beginPath();
+    ctx.moveTo(0, 395);
+    ctx.lineTo(W, 395);
+    ctx.stroke();
+
+    // 3 Rescuers in coats wading with warm glowing lanterns
+    [340, 640, 930].forEach((rx, idx) => {
+      const ry = 390 + (idx % 2) * 18;
+      // Coat upper body above the syrup line
+      ctx.fillStyle = '#332822';
+      ctx.beginPath();
+      ctx.moveTo(rx - 44, ry);
+      ctx.lineTo(rx - 32, ry - 115);
+      ctx.lineTo(rx + 32, ry - 115);
+      ctx.lineTo(rx + 44, ry);
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = ink;
+      ctx.stroke();
+
+      // Head & flat cap
+      ctx.beginPath();
+      ctx.arc(rx, ry - 142, 22, 0, Math.PI * 2);
+      ctx.fillStyle = '#DFA57D';
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing lantern held forward
+      const lx = rx + 58;
+      const ly = ry - 78;
+      const lGlow = ctx.createRadialGradient(lx, ly, 4, lx, ly, 95);
+      lGlow.addColorStop(0, 'rgba(255, 214, 10, 0.95)');
+      lGlow.addColorStop(0.45, 'rgba(245, 158, 11, 0.35)');
+      lGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = lGlow;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 95, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#FFD60A';
+      ctx.fillRect(lx - 11, ly - 16, 22, 32);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 3.5;
+      ctx.strokeRect(lx - 11, ly - 16, 22, 32);
+    });
+  } else if (motif === 'suit-blame') {
+    // Stern executive in suit pointing an accusing finger under harsh side light
+    ctx.fillStyle = '#231A16';
+    ctx.beginPath();
+    ctx.moveTo(W / 2 - 190, H);
+    ctx.lineTo(W / 2 - 140, 290);
+    ctx.lineTo(W / 2 + 140, 290);
+    ctx.lineTo(W / 2 + 190, H);
+    ctx.closePath();
+    ctx.fill();
+    drawCrosshatchRect(ctx, W / 2 - 190, 290, 190, H - 290, 8, true, 0.48);
+    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    // Stiff white collar & tie
+    ctx.fillStyle = '#F5EFE6';
+    ctx.beginPath();
+    ctx.moveTo(W / 2 - 42, 290);
+    ctx.lineTo(W / 2, 355);
+    ctx.lineTo(W / 2 + 42, 290);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Angular stern face with harsh side shadow & sweat drops
+    ctx.fillStyle = '#E5AB82';
+    ctx.fillRect(W / 2 - 64, 130, 128, 155);
+    drawCrosshatchRect(ctx, W / 2 - 64, 130, 64, 155, 7, true, 0.45);
+    ctx.strokeRect(W / 2 - 64, 130, 128, 155);
+
+    // Accusing pointing hand & extended index finger
+    ctx.fillStyle = '#E5AB82';
+    ctx.fillRect(W / 2 + 95, 315, 190, 36);
+    ctx.strokeRect(W / 2 + 95, 315, 190, 36);
+  } else if (motif === 'courtroom-gavel') {
+    // Packed courtroom benches + judge's gavel mid-air
+    for (let row = 0; row < 3; row++) {
+      const by = 365 + row * 105;
+      ctx.fillStyle = '#5C341E';
+      ctx.fillRect(110, by, W - 220, 56);
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = ink;
+      ctx.strokeRect(110, by, W - 220, 56);
+
+      for (let p = 0; p < 9; p++) {
+        const px = 175 + p * 115;
+        ctx.beginPath();
+        ctx.arc(px, by - 22, 20, 0, Math.PI * 2);
+        ctx.fillStyle = p % 2 === 0 ? '#3A2820' : '#4E3629';
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Judge's gavel mid-air in foreground
+    ctx.save();
+    ctx.translate(W / 2, 205);
+    ctx.rotate(-0.32 + Math.sin(localTime * 4) * 0.08);
+    ctx.fillStyle = '#4A2511';
+    ctx.fillRect(-130, -14, 180, 28);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(-130, -14, 180, 28);
+    ctx.fillRect(30, -56, 56, 112);
+    ctx.strokeRect(30, -56, 56, 112);
+    ctx.restore();
+  } else {
+    // Shot 10: Golden-hour brick street, child holding lollipop, faint amber haze drifting
+    ctx.fillStyle = '#8C3B23';
+    ctx.fillRect(70, 90, 210, H - 170);
+    ctx.fillRect(W - 280, 90, 210, H - 170);
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = ink;
+    ctx.strokeRect(70, 90, 210, H - 170);
+    ctx.strokeRect(W - 280, 90, 210, H - 170);
+
+    // Cobblestone street in warm golden light
+    ctx.fillStyle = '#C97B3B';
+    ctx.fillRect(0, H - 170, W, 170);
+    ctx.strokeRect(0, H - 170, W, 170);
+
+    // Child silhouette with glowing amber lollipop
+    const cx = W / 2;
+    const cy = H - 170;
+    ctx.fillStyle = '#2B1D16';
+    ctx.fillRect(cx - 26, cy - 110, 52, 110);
+    ctx.strokeRect(cx - 26, cy - 110, 52, 110);
+    ctx.beginPath();
+    ctx.arc(cx, cy - 136, 24, 0, Math.PI * 2);
+    ctx.fillStyle = '#E8B088';
+    ctx.fill();
+    ctx.stroke();
+
+    // Lollipop
+    ctx.beginPath();
+    ctx.moveTo(cx + 26, cy - 92);
+    ctx.lineTo(cx + 58, cy - 128);
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 62, cy - 134, 16, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFD60A';
+    ctx.fill();
+    ctx.stroke();
+
+    // Faint translucent amber haze drifting over the brick street
+    const hazeGrad = ctx.createLinearGradient(200, H - 260, W - 200, H - 90);
+    hazeGrad.addColorStop(0, 'rgba(255, 214, 10, 0.05)');
+    hazeGrad.addColorStop(0.5, 'rgba(255, 214, 10, 0.34)');
+    hazeGrad.addColorStop(1, 'rgba(255, 214, 10, 0.05)');
+    ctx.fillStyle = hazeGrad;
+    ctx.fillRect(140, H - 260, W - 280, 145);
+  }
+
+  ctx.restore(); // End camera transform
+
+  // 4. Cinematic 2D Cel Frame Border & Top Shot Slate Header
+  ctx.save();
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#110D0A';
+  ctx.strokeRect(16, 16, W - 32, H - 32);
+
+  // Top-left cel production badge
+  const shotTag = `SHOT ${String(index + 1).padStart(2, '0')}/${String(project.scenes.length).padStart(2, '0')} · ${(cel?.cameraMove || move).toUpperCase()}${cel?.timeRange ? ` · ${cel.timeRange}` : ''}`;
+  ctx.fillStyle = 'rgba(17, 13, 10, 0.88)';
+  drawRoundedRect(ctx, 40, 36, Math.min(520, shotTag.length * 11 + 36), 40, 10);
+  ctx.fill();
+  ctx.font = '700 15px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#FFD60A';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(shotTag, 56, 56);
+  ctx.restore();
+
+  // 5. Burned-In .ass Style Pop-In Captions (1-3 words, yellow #FFD60A, thick black stroke, 70% height)
+  if (showCaptions && scene.narration) {
+    renderBurnedInPopCaptions(ctx, scene.narration, progress, localTime, activeWordIndex);
+  }
+
+  // 6. Bottom progress bar
+  ctx.fillStyle = 'rgba(17, 13, 10, 0.35)';
+  ctx.fillRect(20, H - 24, W - 40, 5);
+  ctx.fillStyle = '#FFD60A';
+  ctx.fillRect(20, H - 24, (W - 40) * progress, 5);
+}
+
+function renderStickmanExplainerFrame(
+  ctx: CanvasRenderingContext2D,
+  project: ExplainerProject,
+  currentTime: number,
+  isPlaying: boolean,
+  showCaptions: boolean,
+  activeWordIndex?: number
+) {
+  const { scene, index, localTime, progress } = getActiveSceneAt(project, currentTime);
+  const boilFrame = Math.floor((isPlaying ? currentTime : 1) * 10);
+
+  ctx.clearRect(0, 0, W, H);
+  // Crisp off-white sketchbook paper canvas
+  ctx.fillStyle = '#F7F4EC';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle graph grid
+  ctx.strokeStyle = 'rgba(25, 25, 28, 0.055)';
+  ctx.lineWidth = 1;
+  for (let x = 64; x < W; x += 64) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = 64; y < H; y += 64) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+
+  drawBoilRect(ctx, 28, 28, W - 56, H - 56, boilFrame, index + 7, 'rgba(255,255,255,0.4)', '#141416');
+
+  // Top Header
+  ctx.fillStyle = '#141416';
+  ctx.font = '800 36px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(scene.title, 72, 96);
+
+  if (scene.subtitle) {
+    ctx.fillStyle = '#52525B';
+    ctx.font = '500 20px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(scene.subtitle, 72, 132);
+  }
+
+  // Expressive Hand-Inked 2D Stickman Character on Left
+  const sx = 245;
+  const sy = 365;
+  const bob = Math.sin(localTime * 4) * 4;
+  ctx.save();
+  ctx.strokeStyle = '#141416';
+  ctx.lineWidth = 6.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Head
+  ctx.beginPath();
+  ctx.arc(sx, sy - 95 + bob, 42, 0, Math.PI * 2);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.stroke();
+
+  // Eyes & expressive eyebrow
+  ctx.fillStyle = '#141416';
+  ctx.beginPath();
+  ctx.arc(sx - 12, sy - 102 + bob, 4.5, 0, Math.PI * 2);
+  ctx.arc(sx + 14, sy - 102 + bob, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Spine
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - 53 + bob);
+  ctx.lineTo(sx, sy + 75);
+  ctx.stroke();
+
+  // Left arm on hip, right arm pointing with pointer stick at diagram board
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - 22 + bob);
+  ctx.lineTo(sx - 48, sy + 22);
+  ctx.lineTo(sx - 18, sy + 48);
+  ctx.moveTo(sx, sy - 22 + bob);
+  ctx.lineTo(sx + 68, sy - 42 + bob);
+  ctx.lineTo(sx + 135, sy - 68 + bob);
+  ctx.stroke();
+
+  // Legs
+  ctx.beginPath();
+  ctx.moveTo(sx, sy + 75);
+  ctx.lineTo(sx - 44, sy + 185);
+  ctx.moveTo(sx, sy + 75);
+  ctx.lineTo(sx + 44, sy + 185);
+  ctx.stroke();
+  ctx.restore();
+
+  // Whiteboard Diagram Box on Right
+  const bx = 430;
+  const by = 175;
+  const bw = 750;
+  const bh = 330;
+  drawBoilRect(ctx, bx, by, bw, bh, boilFrame, index + 33, '#FFFFFF', '#141416');
+
+  const bulletLines =
+    scene.steps?.map((st, i) => `${i + 1}. ${st.label}: ${st.detail}`) ||
+    scene.deviceLines ||
+    wrapLines(ctx, scene.narration, bw - 90, 4);
+
+  ctx.textAlign = 'left';
+  bulletLines.slice(0, 4).forEach((line, li) => {
+    ctx.fillStyle = li === 0 ? '#141416' : '#27272A';
+    ctx.font = li === 0 ? '700 24px "Plus Jakarta Sans", sans-serif' : '600 21px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(String(line).slice(0, 62), bx + 42, by + 76 + li * 66);
+  });
+
+  if (showCaptions && scene.narration) {
+    renderBurnedInPopCaptions(ctx, scene.narration, progress, localTime, activeWordIndex);
+  }
+}
+
 function renderExplainerFrame(
   ctx: CanvasRenderingContext2D,
   project: ExplainerProject,
@@ -1324,6 +2187,14 @@ function renderExplainerFrame(
   activeWordIndex?: number
 ) {
   const style: ExplainerStyle = project.style;
+  if (style === 'cel-story' || project.scenes[0]?.visualType === 'cel-shot') {
+    renderCelStoryFrame(ctx, project, currentTime, isPlaying, showCaptions, activeWordIndex);
+    return;
+  }
+  if (style === 'stickman' || project.scenes[0]?.visualType === 'stickman-scene') {
+    renderStickmanExplainerFrame(ctx, project, currentTime, isPlaying, showCaptions, activeWordIndex);
+    return;
+  }
   if (style === 'map-collage' || String(project.scenes[0]?.visualType || '').startsWith('map-')) {
     renderMapStoryCollageFrame(ctx, project, currentTime, isPlaying, showCaptions, activeWordIndex);
     return;

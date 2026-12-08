@@ -1531,7 +1531,7 @@ ${fullTranscriptText}`;
               content: `Translate the following timestamped transcript paragraphs into ${lang.label}. Keep each [MM:SS] prefix intact on its own line:\n\n${sampleText}`,
             },
           ],
-          webSearch: true,
+          webSearch: false,
           searchMode: 'organic',
           model: 'zro/deepseek-v4.1-flash',
         }),

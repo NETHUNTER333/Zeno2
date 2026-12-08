@@ -240,7 +240,7 @@ async function readTextFileAsString(file: File): Promise<string> {
 }
 
 // Process any uploaded file with support for unlimited formats and large sizes
-async function processUploadedFile(file: File): Promise<ChatAttachment> {
+export async function processUploadedFile(file: File): Promise<ChatAttachment> {
   const isImage = file.type.startsWith('image/') || /\.(png|jpg|jpeg|webp|gif|svg|bmp|ico|tiff)$/i.test(file.name);
   const isPdf = file.type.includes('pdf') || /\.pdf$/i.test(file.name);
   const isAudioOrVideo =

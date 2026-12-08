@@ -1,8 +1,9 @@
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { app } from '../server';
+import { app, extractTopicFromText, resolveCoreTopic } from '../server';
 import { resetAllRateLimiters } from '../server/rateLimiter';
 import { searchWebReliable } from '../server/searchProviders';
+import { evaluateWebSearchIntent } from '../src/lib/webSearchIntentRouter';
 
 describe('Phase 5 & 6 — Search Provider Reliability, SSRF Protection, and Chat Regression', () => {
   const originalTregToken = process.env.TREG_TOKEN;
@@ -125,6 +126,7 @@ describe('Phase 5 & 6 — Search Provider Reliability, SSRF Protection, and Chat
       'http://localhost:8080/admin',
       'http://169.254.169.254/latest/meta-data/iam/security-credentials/',
       'http://10.0.0.12/internal',
+      'http://192.168.1.1/router',
       'file:///etc/passwd',
     ];
 
@@ -160,4 +162,114 @@ describe('Phase 5 & 6 — Search Provider Reliability, SSRF Protection, and Chat
     expect(badAttachmentRes.status).toBe(400);
     expect(badAttachmentRes.body.code).toBe('validation/invalid-messages');
   });
+
+  it('does not trigger online web search or attach unrelated images on WhatsApp bio/emoji relationship queries', async () => {
+    const calledUrls: string[] = [];
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      calledUrls.push(urlStr);
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: '✨💌 usually gives a sweet, affectionate vibe, though a WhatsApp bio alone does not prove it was meant for one specific person.',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as any;
+
+    const res = await request(app)
+      .post('/api/chat')
+      .send({
+        messages: [
+          {
+            role: 'user',
+            content: 'She has ✨💌 in her WhatsApp bio, does it mean she kept it specifically for me?',
+          },
+        ],
+        searchQuery: 'She has ✨💌 in her WhatsApp bio, does it mean she kept it specifically for me?',
+        webSearch: true,
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.searchSources ?? []).toEqual([]);
+    expect(res.body.images ?? []).toEqual([]);
+    const searchOrImageCalls = calledUrls.filter((u) =>
+      /treg\.to|duckduckgo\.com|wikipedia\.org|wikimedia\.org|tinyfish\.io|reddit\.com/i.test(u)
+    );
+    expect(searchOrImageCalls).toEqual([]);
+  });
+
+  it('classifies dynamic web search intent accurately: triggers only on latest/temporal, profile/entity, or explicit search commands', async () => {
+    // Queries that MUST NOT trigger online web search
+    const nonSearchQueries = [
+      'hey bro how are you doing',
+      'She has ✨💌 in her WhatsApp bio, did she keep it for me?',
+      'should I text my crush back or wait?',
+      'explain how photosynthesis works in simple terms',
+      'write a React hook for debouncing input',
+      'solve 3x + 9 = 24',
+      'write a short story about an astronaut',
+    ];
+    for (const q of nonSearchQueries) {
+      const decision = evaluateWebSearchIntent(q);
+      expect(decision.shouldSearch, `Expected shouldSearch=false for "${q}"`).toBe(false);
+    }
+
+    // Queries that MUST trigger online web search (latest, profile, live prices, explicit search)
+    const searchQueries = [
+      'latest AI news this week',
+      'who is Jensen Huang and what is his profile',
+      'Sam Altman biography and net worth',
+      'current Bitcoin price today',
+      'search online for React 19 release notes',
+      'weather forecast in Tokyo today',
+    ];
+    for (const q of searchQueries) {
+      const decision = evaluateWebSearchIntent(q);
+      expect(decision.shouldSearch, `Expected shouldSearch=true for "${q}"`).toBe(true);
+    }
+
+    // Verify /api/search/live also returns empty sources immediately on non-search chat messages
+    const liveRes = await request(app)
+      .post('/api/search/live')
+      .send({
+        query: 'She has ✨💌 in her WhatsApp bio, does it mean she likes me?',
+        searchMode: 'organic',
+      });
+    expect(liveRes.status).toBe(200);
+    expect(liveRes.body.sources).toEqual([]);
+  });
+
+  it('preserves multi-turn conversation context and normalizes repetitive follow-up queries about exam applications', () => {
+    const noisyFollowUp =
+      'Like broo like application like for to write exam to write exam for exam to write exam any news research online for 2027';
+    const cleaned = extractTopicFromText(noisyFollowUp);
+    expect(cleaned.toLowerCase()).not.toContain('broo');
+    expect(cleaned.toLowerCase()).toContain('application');
+    expect(cleaned.toLowerCase()).toContain('registration');
+    expect(cleaned.toLowerCase()).toContain('2027');
+
+    const threadMessages = [
+      { role: 'user', content: 'How should I prepare for the NEET UG medical entrance exam?' },
+      {
+        role: 'assistant',
+        content: '## NEET UG Preparation Strategy\n1. Master NCERT Biology, Physics, and Chemistry.\n2. Practice mock tests under timed conditions.',
+      },
+      { role: 'user', content: noisyFollowUp },
+    ];
+
+    const resolvedTopic = resolveCoreTopic(noisyFollowUp, threadMessages);
+    expect(resolvedTopic.toLowerCase()).toContain('neet');
+    expect(resolvedTopic.toLowerCase()).toContain('application');
+    expect(resolvedTopic.toLowerCase()).toContain('2027');
+  });
 });
+
+
+
+

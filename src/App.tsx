@@ -54,25 +54,45 @@ import { StreakReminderToast } from './components/StreakReminderToast';
 import { AchievementToast } from './components/AchievementToast';
 import { RouteSkeleton, ModalSkeleton } from './components/Skeleton';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
+import { evaluateWebSearchIntent } from './lib/webSearchIntentRouter';
+
+import { GrokChatMessage } from './components/GrokChatMessage';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
   factory: () => Promise<{ default: T }>
 ): React.LazyExoticComponent<T> {
-  return lazy(() =>
-    factory().catch(async (firstErr) => {
-      await new Promise((r) => setTimeout(r, 300));
+  return lazy(async () => {
+    const delays = [350, 800, 1500, 2400];
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
       try {
         return await factory();
-      } catch {
-        throw firstErr;
+      } catch (err) {
+        lastError = err;
+        if (attempt < delays.length) {
+          await new Promise((r) => setTimeout(r, delays[attempt]));
+        }
       }
-    })
-  );
+    }
+    const msg = String((lastError as any)?.message || '');
+    if (
+      typeof window !== 'undefined' &&
+      /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg)
+    ) {
+      try {
+        const lastReload = Number(sessionStorage.getItem('kinich_chunk_reload_at') || '0');
+        if (Date.now() - lastReload > 10_000) {
+          sessionStorage.setItem('kinich_chunk_reload_at', String(Date.now()));
+          window.location.reload();
+        }
+      } catch {}
+      const FallbackEmpty: React.FC<any> = () => null;
+      return { default: FallbackEmpty as unknown as T };
+    }
+    throw lastError;
+  });
 }
 
-const GrokChatMessage = lazyWithRetry(() =>
-  import('./components/GrokChatMessage').then((m) => ({ default: m.GrokChatMessage }))
-);
 const AccountWorkspacePage = lazyWithRetry(() =>
   import('./components/AccountWorkspacePage').then((m) => ({ default: m.AccountWorkspacePage }))
 );
@@ -1876,7 +1896,13 @@ export default function App() {
       : mode === 'news' || isNewsQuery
       ? 'news'
       : 'organic';
-    const hasSearchIntent = !isClockQuery && !isCasualOrGreeting;
+    const searchIntentDecision = evaluateWebSearchIntent(query, {
+      webSearchEnabled: mode !== 'off',
+      isResearchMode: isClockQuery ? false : isResearchMode,
+      searchMode: mode === 'news' ? 'news' : 'organic',
+      hasAttachments: hasAnyAtt,
+    });
+    const hasSearchIntent = !isClockQuery && !isCasualOrGreeting && searchIntentDecision.shouldSearch;
 
     const computedLoadingMode: 'vision' | 'file' | 'search' | 'thinking' = hasImageAtt
       ? 'vision'
@@ -2370,6 +2396,13 @@ export default function App() {
           signal: controller.signal,
           body: JSON.stringify({
             query: standaloneSearchQuery,
+            messages: [
+              ...allPriorMessages.slice(-6).map((m) => ({
+                role: m.role,
+                content: stripInjectedClockNote(m.content || '').slice(0, 600),
+              })),
+              { role: 'user', content: query },
+            ],
             searchMode: effectiveMode,
             nsfwMode,
             isResearchMode,
@@ -2461,7 +2494,7 @@ export default function App() {
               sources: m.role === 'assistant' && Array.isArray(m.sources) ? m.sources.slice(0, 6) : undefined,
             };
           }),
-          searchQuery: standaloneSearchQuery,
+          searchQuery: hasSearchIntent ? standaloneSearchQuery : undefined,
           webSearch: isClockQuery ? false : hasSearchIntent,
           searchMode: effectiveMode,
           model: activeModel.geminiModel,
@@ -3105,7 +3138,13 @@ export default function App() {
               attachments: m.attachments,
             };
           }),
-          webSearch: isRegenClockQuery || isRegenCasualOrGreeting ? false : true,
+          webSearch:
+            isRegenClockQuery || isRegenCasualOrGreeting
+              ? false
+              : evaluateWebSearchIntent(regenQuery, {
+                  webSearchEnabled: searchMode !== 'off',
+                  searchMode: searchMode === 'news' ? 'news' : 'organic',
+                }).shouldSearch,
           isRegenerate: true,
           searchMode: searchMode === 'news' ? 'news' : 'organic',
           model: targetModel.geminiModel,
@@ -3313,7 +3352,13 @@ export default function App() {
             content: m.content,
             attachments: m.attachments,
           })),
-          webSearch: isEditClockQ || isEditCasual ? false : true,
+          webSearch:
+            isEditClockQ || isEditCasual
+              ? false
+              : evaluateWebSearchIntent(query, {
+                  webSearchEnabled: searchMode !== 'off',
+                  searchMode: searchMode === 'news' ? 'news' : 'organic',
+                }).shouldSearch,
           searchMode: searchMode === 'news' ? 'news' : 'organic',
           model: selectedModel.geminiModel,
           modelLabel: `${selectedModel.id} ${selectedModel.name}`,

@@ -7,6 +7,7 @@ import { GoogleGenAI, ThinkingLevel, Modality } from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import fs from 'fs';
 import { z } from 'zod';
+import { evaluateWebSearchIntent } from './src/lib/webSearchIntentRouter';
 
 const loadOptionalJsonFile = (relPath: string): Record<string, any> => {
   try {
@@ -446,7 +447,118 @@ function isMissingImageOrFileRefusal(text: string): boolean {
   );
 }
 
-async function generateGeminiContentWithFallback(contents: any, isResearchMode = false) {
+function buildCompactFlmMessages(
+  input: Array<{ role: string; content: any }> | string
+): Array<{ role: string; content: string }> {
+  const priorTurnsSummary: string[] = [];
+  if (Array.isArray(input)) {
+    const nonSystem = input.filter((m) => m.role !== 'system');
+    const historyMsgs = nonSystem.slice(0, -1).slice(-6);
+    for (const m of historyMsgs) {
+      const rawTxt =
+        typeof m.content === 'string'
+          ? m.content
+          : Array.isArray(m.content)
+          ? m.content.map((p: any) => p?.text || '').join(' ')
+          : '';
+      const cleanTxt = rawTxt
+        .split(/\n*(?:--- LIVE FETCHED CONTEXT|\[WEB SEARCH REFERENCES|\[LANGUAGE DIRECTIVE)/i)[0]
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 180);
+      if (cleanTxt) {
+        priorTurnsSummary.push(`${m.role === 'assistant' ? 'Assistant' : 'User'}: ${cleanTxt}`);
+      }
+    }
+  }
+
+  const fullText =
+    typeof input === 'string'
+      ? input
+      : input
+          .filter((m) => m.role !== 'system')
+          .map((m) =>
+            typeof m.content === 'string'
+              ? m.content
+              : Array.isArray(m.content)
+              ? m.content.map((p: any) => p?.text || '').join('\n')
+              : ''
+          )
+          .join('\n');
+
+  const reqMatch =
+    fullText.match(/User Request:\s*([^\n]+)/i) ||
+    fullText.match(/User Question:\s*([^\n]+)/i) ||
+    fullText.match(/USER QUERY:\s*([^\n]+)/i);
+  const subjMatch = fullText.match(/Resolved Core Subject:\s*"([^"]+)"/i);
+  let coreQuestion = reqMatch ? reqMatch[1].trim() : '';
+  if (!coreQuestion) {
+    const cleaned = fullText
+      .split(/\n*(?:--- LIVE FETCHED CONTEXT|\[WEB SEARCH REFERENCES|Web References:|\[VERIFIED REAL-TIME|\[LANGUAGE DIRECTIVE|\[MANDATORY LENGTH|=== USER ATTACHED)/i)[0]
+      .trim();
+    const lines = cleaned
+      .split('\n')
+      .map((l) => l.replace(/^User:\s*/i, '').trim())
+      .filter(Boolean);
+    coreQuestion = (lines[lines.length - 1] || cleaned || 'Answer the user request').slice(0, 260);
+  } else {
+    coreQuestion = coreQuestion.slice(0, 260);
+  }
+  if (subjMatch && subjMatch[1] && !coreQuestion.toLowerCase().includes(subjMatch[1].toLowerCase())) {
+    coreQuestion = `${coreQuestion} (Conversation Subject: ${subjMatch[1]})`;
+  }
+
+  const compactSources: string[] = [];
+  const seenIndices = new Set<string>();
+
+  for (const m of fullText.matchAll(/\[(\d+)\]\s*Title:\s*"([^"]+)"(?:\s*\|\s*Source:\s*([^\n|]+))?/gi)) {
+    const idx = m[1];
+    if (seenIndices.has(idx) || compactSources.length >= 5) continue;
+    seenIndices.add(idx);
+    const title = (m[2] || '').replace(/\s+/g, ' ').trim().slice(0, 68);
+    const domain = (m[3] || '').replace(/https?:\/\/(www\.)?/i, '').trim().slice(0, 22);
+    if (title) {
+      compactSources.push(`[${idx}] ${title}${domain ? ` (${domain})` : ''}`);
+    }
+  }
+
+  if (compactSources.length === 0) {
+    for (const m of fullText.matchAll(/\[(\d+)\]\s*(?!Title:)([^\n(]+?)(?:\s*\(([^)\n]+)\))?:\s*([^\n]+)/gi)) {
+      const idx = m[1];
+      if (seenIndices.has(idx) || compactSources.length >= 5) continue;
+      seenIndices.add(idx);
+      const title = (m[2] || '').replace(/\s+/g, ' ').trim().slice(0, 68);
+      const domain = (m[3] || '').replace(/https?:\/\/(www\.)?/i, '').trim().slice(0, 22);
+      if (title) {
+        compactSources.push(`[${idx}] ${title}${domain ? ` (${domain})` : ''}`);
+      }
+    }
+  }
+
+  const contextBlock =
+    priorTurnsSummary.length > 0
+      ? `Prior Chat Context:\n${priorTurnsSummary.join('\n')}\n\nCurrent Question: `
+      : '';
+
+  const userContent =
+    compactSources.length > 0
+      ? `${contextBlock}${coreQuestion}\nSources:\n${compactSources.join('\n')}\nAnswer directly in the context of the conversation with [1]..[${compactSources.length}] citations.`
+      : `${contextBlock}${coreQuestion}`.slice(0, 1200);
+
+  return [
+    {
+      role: 'system',
+      content:
+        'You are Kinich AI. Maintain full continuity with the Prior Chat Context. Answer clearly and completely in English markdown. Cite sources inline as [1], [2], [3].',
+    },
+    {
+      role: 'user',
+      content: userContent.slice(0, 1400),
+    },
+  ];
+}
+
+async function generateGeminiContentWithFallback(contents: any, isResearchMode = false, sdkOnly = false) {
   const client =
     geminiClient ||
     (process.env.GEMINI_API_KEY
@@ -633,7 +745,7 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
     }
   }
 
-  if (!hasInlineMedia && promptText.trim()) {
+  if (!sdkOnly && !hasInlineMedia && promptText.trim()) {
     const fastGateways = [
       // Skip tiny-context FLM anonymous proxy on attached files or large prompts where it truncates/drops file content
       ...(!hasAttachedFileContext && !isLargePrompt
@@ -642,6 +754,7 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
               url: `${FLM_BASE_URL}/chat/completions`,
               key: 'flm_anonymous',
               model: 'auto',
+              isFlm: true,
               extra: {},
             },
           ]
@@ -650,42 +763,49 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
         url: `${RADOX_AI_BASE_URL}/chat/completions`,
         key: RADOX_AI_API_KEY,
         model: 'gemini-3.7-flash',
+        isFlm: false,
         extra: {},
       },
       {
         url: `${ZRO_MOONMATH_BASE_URL}/chat/completions`,
         key: ZRO_MOONMATH_API_KEY,
         model: 'zro/deepseek-v4.1-flash',
+        isFlm: false,
         extra: { chat_template_kwargs: { enable_thinking: isResearch } },
       },
       {
         url: `${ZRO_MOONMATH_BASE_URL}/chat/completions`,
         key: ZRO_MOONMATH_API_KEY,
         model: 'zro/glm-5.3-flash',
+        isFlm: false,
         extra: { chat_template_kwargs: { enable_thinking: isResearch } },
       },
       {
         url: `${ITERA_COMPUTE_BASE_URL}/chat/completions`,
         key: ITERA_COMPUTE_API_KEY,
         model: 'deepseek/deepseek-v4.1-flash',
+        isFlm: false,
         extra: { chat_template_kwargs: { enable_thinking: isResearch } },
       },
       {
         url: `${TOKENHARBOR_BASE_URL}/chat/completions`,
         key: TOKENHARBOR_API_KEY,
         model: 'deepseek-v4.1-flash:free',
+        isFlm: false,
         extra: { chat_template_kwargs: { enable_thinking: isResearch } },
       },
       {
         url: `${INTERN_AI_BASE_URL}/chat/completions`,
         key: INTERN_AI_API_KEY,
         model: 'Sage-A1.5',
+        isFlm: false,
         extra: { chat_template_kwargs: { enable_thinking: isResearch } },
       },
       {
         url: `${OPEN_FREE_GATEWAY_BASE_URL}/chat/completions`,
         key: OPEN_FREE_GATEWAY_API_KEY,
         model: 'gpt-4.1-mini:free',
+        isFlm: false,
         extra: {},
       },
     ].filter((gw) => Boolean(gw.key));
@@ -693,24 +813,27 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
     for (const gw of fastGateways) {
       candidates.push(
         (async () => {
-          const r = await fetch(gw.url, {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${gw.key}`,
-              'Content-Type': 'application/json',
-            },
-            signal: AbortSignal.timeout(fastGwTimeoutMs),
-            body: JSON.stringify({
-              model: gw.model,
-              messages: [
+          const gwMessages = gw.isFlm
+            ? buildCompactFlmMessages(promptText)
+            : [
                 {
                   role: 'system',
                   content:
                     'You are Kinich AI. Respond strictly in English unless the user explicitly asks for another language. Never output unsolicited Chinese characters. When asked for code, output complete, working, copiable code in a fenced markdown code block immediately without asking clarifying questions.',
                 },
                 { role: 'user', content: promptText },
-              ],
-              max_tokens: fastGwMaxTokens,
+              ];
+          const r = await fetch(gw.url, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${gw.key}`,
+              'Content-Type': 'application/json',
+            },
+            signal: AbortSignal.timeout(gw.isFlm ? 5500 : fastGwTimeoutMs),
+            body: JSON.stringify({
+              model: gw.model,
+              messages: gwMessages,
+              max_tokens: gw.isFlm ? 450 : fastGwMaxTokens,
               temperature: 0.4,
               ...gw.extra,
             }),
@@ -1437,7 +1560,7 @@ async function generateChatCompletion(
       lastUserMsgText
     ) ||
     lastUserMsgText.length > 260;
-  const fastMaxTokens = isResearchPaper ? 4096 : needsLongOutput ? 3500 : 1200;
+  const fastMaxTokens = isResearchPaper ? 4096 : needsLongOutput ? 3500 : 2400;
 
   const buildMetricsFromOpenAiResponse = (
     data: any,
@@ -1561,7 +1684,8 @@ async function generateChatCompletion(
     const t0 = Date.now();
     const { resp, modelName } = await generateGeminiContentWithFallback(
       systemMsg ? `${systemMsg}\n\n${conversationText}` : conversationText,
-      isResearchPaper
+      isResearchPaper,
+      true
     );
     const tDone = Date.now();
     const content = sanitizeProviderIdentityLeak((resp.text || '').trim(), maskProviderIdentity);
@@ -1637,18 +1761,19 @@ async function generateChatCompletion(
 
   const callFlm = async (msgs = openAiMessages): Promise<RealCompletionMetrics> => {
     const t0 = Date.now();
+    const compactMsgs = buildCompactFlmMessages(msgs);
     const resp = await fetch(`${FLM_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: 'Bearer flm_anonymous',
         'Content-Type': 'application/json',
       },
-      signal: AbortSignal.timeout(isResearchPaper ? 35000 : 9500),
+      signal: AbortSignal.timeout(isResearchPaper ? 12000 : 6500),
       body: JSON.stringify({
         model: 'auto',
-        messages: msgs,
-        max_tokens: isResearchPaper ? 4096 : 2500,
-        temperature: 0.6,
+        messages: compactMsgs,
+        max_tokens: 1500,
+        temperature: 0.4,
       }),
     });
     const tHeaders = Date.now();
@@ -2204,23 +2329,35 @@ async function generateChatCompletion(
         run: () => callOpenFreeGatewaySingle('gpt-4.1-mini:free', textOnlyMsgs, true, fastTimeout),
       });
     }
-    if (geminiClient || process.env.GEMINI_API_KEY) {
+    if ((geminiClient || process.env.GEMINI_API_KEY) && GEMINI_FALLBACK_MODELS.some(isGeminiModelAvailable)) {
       providerPool.push({
         name: 'gemini',
         run: () => callGeminiDirect(msgs),
       });
     }
-    providerPool.push({ name: 'flm', run: () => callFlm(textOnlyMsgs) });
-    providerPool.push({ name: 'pollinations', run: () => callPollinations(textOnlyMsgs) });
 
-    // Skip open-circuit providers unless all providers are currently open (ensures half-open recovery)
-    const healthyPool = providerPool.filter((entry) => isProviderAvailable(entry.name));
-    const activePool = healthyPool.length > 0 ? healthyPool : providerPool;
-    const fastCandidates = activePool.map((entry) =>
+    const fallbackPool: Array<{ name: string; run: () => Promise<RealCompletionMetrics> }> = [
+      { name: 'flm', run: () => callFlm(textOnlyMsgs) },
+      { name: 'pollinations', run: () => callPollinations(textOnlyMsgs) },
+    ];
+
+    // Run full-context multi-turn providers first so multi-turn conversation history is never preempted by a compact proxy
+    if (providerPool.length > 0) {
+      const healthyPool = providerPool.filter((entry) => isProviderAvailable(entry.name));
+      const activePool = healthyPool.length > 0 ? healthyPool : providerPool;
+      const fastCandidates = activePool.map((entry) =>
+        runWithProviderCircuit(entry.name, entry.run)
+      );
+      try {
+        const winner = await Promise.any(fastCandidates);
+        return preferredModelLabel ? { ...winner, modelUsed: preferredModelLabel } : winner;
+      } catch {}
+    }
+
+    const fallbackCandidates = fallbackPool.map((entry) =>
       runWithProviderCircuit(entry.name, entry.run)
     );
-
-    const winner = await Promise.any(fastCandidates);
+    const winner = await Promise.any(fallbackCandidates);
     return preferredModelLabel ? { ...winner, modelUsed: preferredModelLabel } : winner;
   };
 
@@ -2797,8 +2934,47 @@ async function resolveVideoFromWebpage(url: string, timeoutMs = 3500): Promise<{
 
 // Search images via Treg, TinyFish, DuckDuckGo Live Image Search (i.js), Wikipedia PageImages, and Wikimedia Commons
 async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 4, offset = 0) {
-  const cleanQ = String(query || '').trim();
-  if (!cleanQ || isAdultQueryOrText(cleanQ)) return [];
+  const cleanQ = String(query || '')
+    .replace(/[\p{Extended_Pictographic}\p{Emoji}\u200d\ufe0f]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleanQ || cleanQ.length < 2 || isAdultQueryOrText(cleanQ)) return [];
+
+  // Extract meaningful subject tokens so Wikimedia/Wikipedia never return random unrelated images
+  const IMAGE_QUERY_STOP_WORDS = new Set([
+    'what', 'when', 'where', 'which', 'who', 'whom', 'whose', 'why', 'how',
+    'does', 'did', 'done', 'doing', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+    'have', 'has', 'had', 'having', 'can', 'could', 'shall', 'should', 'will', 'would', 'may', 'might', 'must',
+    'mean', 'means', 'meaning', 'meant', 'keep', 'kept', 'prove', 'alone', 'specifically', 'usually', 'give', 'gives',
+    'she', 'her', 'hers', 'he', 'him', 'his', 'they', 'them', 'their', 'you', 'your', 'yours', 'me', 'my', 'mine', 'we', 'us', 'our',
+    'it', 'its', 'this', 'that', 'these', 'those', 'there', 'here',
+    'image', 'images', 'img', 'imgs', 'photo', 'photos', 'pic', 'pics', 'picture', 'pictures',
+    'show', 'find', 'search', 'fetch', 'get', 'look', 'like', 'of', 'for', 'in', 'on', 'at', 'to', 'from', 'with', 'about', 'by', 'as', 'into', 'the', 'a', 'an', 'and', 'or', 'but',
+    'bio', 'status', 'profile', 'vibe', 'some', 'any', 'more', 'most', 'other', 'such', 'only', 'own', 'same', 'so', 'than', 'too', 'very',
+  ]);
+
+  const subjectTokens = cleanQ
+    .toLowerCase()
+    .replace(/[^\w\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 3 && !IMAGE_QUERY_STOP_WORDS.has(tok));
+
+  if (subjectTokens.length === 0) return [];
+
+  const isTitleRelevantToSubject = (titleStr: string, requireMatch = false): boolean => {
+    const lowerTitle = String(titleStr || '').toLowerCase();
+    if (!lowerTitle) return !requireMatch;
+    // Block generic meta social screenshots (e.g. Wikipedia Instagram profile screenshots) unless user asked for Wikipedia Instagram
+    if (
+      /\b(instagram\s+profile|wikipedia\s+instagram|mariko\s+aoki|screenshot\s+of\s+wikipedia)\b/i.test(lowerTitle) &&
+      !subjectTokens.includes('wikipedia')
+    ) {
+      return false;
+    }
+    if (!requireMatch) return true;
+    return subjectTokens.some((tok) => lowerTitle.includes(tok));
+  };
+
   const targetPoolSize = Math.max(16, offset + maxCount + 6);
 
   const isSpamImageItem = (urlStr: string, titleStr: string, domainStr: string) => {
@@ -2812,16 +2988,19 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
 
   const results: any[] = [];
   const seenUrls = new Set<string>();
-  const addImage = (img: {
-    title?: string;
-    imageUrl?: string;
-    thumbnailUrl?: string;
-    source?: string;
-    domain?: string;
-    link?: string;
-    width?: number;
-    height?: number;
-  }) => {
+  const addImage = (
+    img: {
+      title?: string;
+      imageUrl?: string;
+      thumbnailUrl?: string;
+      source?: string;
+      domain?: string;
+      link?: string;
+      width?: number;
+      height?: number;
+    },
+    requireKeywordMatch = false
+  ) => {
     const imageUrl = String(img.imageUrl || img.thumbnailUrl || '').trim();
     const thumbnailUrl = String(img.thumbnailUrl || img.imageUrl || '').trim();
     if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) return;
@@ -2833,6 +3012,7 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
       } catch {}
     }
     if (isSpamImageItem(imageUrl, img.title || '', domain)) return;
+    if (!isTitleRelevantToSubject(`${img.title || ''} ${imageUrl}`, requireKeywordMatch)) return;
     seenUrls.add(imageUrl);
     results.push({
       title: String(img.title || cleanQ).trim(),
@@ -2872,11 +3052,13 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
     }
   }
 
+  const subjectSearchQ = subjectTokens.slice(0, 5).join(' ');
+
   // 2. Run DuckDuckGo Live Web Image Search (i.js with strict SafeSearch p=1), TinyFish Images, Wikipedia PageImages, and Wikimedia Commons in parallel
   const ddgImageTask = (async () => {
     try {
       const htmlRes = await fetch(
-        `https://duckduckgo.com/?q=${encodeURIComponent(cleanQ)}&iax=images&ia=images&kp=1`,
+        `https://duckduckgo.com/?q=${encodeURIComponent(subjectSearchQ)}&iax=images&ia=images&kp=1`,
         {
           headers: {
             'User-Agent':
@@ -2895,7 +3077,7 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
 
       const safeParam = '1'; // Strict SafeSearch permanently active
       const imgRes = await fetch(
-        `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(cleanQ)}&vqd=${encodeURIComponent(
+        `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(subjectSearchQ)}&vqd=${encodeURIComponent(
           vqd
         )}&f=,,,,,&p=${safeParam}`,
         {
@@ -2916,16 +3098,19 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
         try {
           domain = new URL(item.url || item.image || '').hostname.replace(/^www\./i, '');
         } catch {}
-        addImage({
-          title: item.title || cleanQ,
-          imageUrl: item.image || item.thumbnail || '',
-          thumbnailUrl: item.thumbnail || item.image || '',
-          source: item.source || domain || 'Web',
-          domain,
-          link: item.url || item.image || '',
-          width: item.width,
-          height: item.height,
-        });
+        addImage(
+          {
+            title: item.title || subjectSearchQ,
+            imageUrl: item.image || item.thumbnail || '',
+            thumbnailUrl: item.thumbnail || item.image || '',
+            source: item.source || domain || 'Web',
+            domain,
+            link: item.url || item.image || '',
+            width: item.width,
+            height: item.height,
+          },
+          true
+        );
       }
     } catch {}
   })();
@@ -2943,7 +3128,7 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
           'X-API-Key': tfKey,
         },
         body: JSON.stringify({
-          query: cleanQ,
+          query: subjectSearchQ,
           type: 'images',
           num: targetPoolSize,
           include_images: true,
@@ -2956,14 +3141,17 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
       for (const item of imgs) {
         const imgUrl = item?.imageUrl || item?.image || item?.url || item?.thumbnailUrl;
         if (!imgUrl) continue;
-        addImage({
-          title: item.title || cleanQ,
-          imageUrl: imgUrl,
-          thumbnailUrl: item.thumbnailUrl || item.thumbnail || imgUrl,
-          source: item.source || item.domain || 'TinyFish',
-          domain: item.domain || '',
-          link: item.link || item.pageUrl || imgUrl,
-        });
+        addImage(
+          {
+            title: item.title || subjectSearchQ,
+            imageUrl: imgUrl,
+            thumbnailUrl: item.thumbnailUrl || item.thumbnail || imgUrl,
+            source: item.source || item.domain || 'TinyFish',
+            domain: item.domain || '',
+            link: item.link || item.pageUrl || imgUrl,
+          },
+          true
+        );
       }
     } catch {}
   })();
@@ -2971,7 +3159,7 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
   const wikipediaImageTask = (async () => {
     try {
       const wpSearchUrl = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-        cleanQ
+        subjectSearchQ
       )}&gsrlimit=6&prop=pageimages|info&inprop=url&pithumbsize=900&format=json&origin=*`;
       const res = await fetch(wpSearchUrl, {
         headers: { 'User-Agent': 'ZenoAI/1.0' },
@@ -2983,16 +3171,19 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
       for (const p of pages) {
         const thumb = p?.thumbnail?.source;
         if (!thumb) continue;
-        addImage({
-          title: p.title || cleanQ,
-          imageUrl: thumb,
-          thumbnailUrl: thumb,
-          source: 'Wikipedia',
-          domain: 'en.wikipedia.org',
-          link: p.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title || cleanQ)}`,
-          width: p?.thumbnail?.width,
-          height: p?.thumbnail?.height,
-        });
+        addImage(
+          {
+            title: p.title || subjectSearchQ,
+            imageUrl: thumb,
+            thumbnailUrl: thumb,
+            source: 'Wikipedia',
+            domain: 'en.wikipedia.org',
+            link: p.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title || subjectSearchQ)}`,
+            width: p?.thumbnail?.width,
+            height: p?.thumbnail?.height,
+          },
+          true
+        );
       }
     } catch {}
   })();
@@ -3000,7 +3191,7 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
   const commonsImageTask = (async () => {
     try {
       const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-        `filetype:bitmap ${cleanQ}`
+        `filetype:bitmap ${subjectSearchQ}`
       )}&gsrlimit=12&prop=imageinfo&iiprop=url|dimensions|extmetadata&iiurlwidth=800&format=json`;
       const res = await fetch(commonsUrl, {
         headers: { 'User-Agent': 'ZenoAI/1.0' },
@@ -3012,16 +3203,19 @@ async function searchImagesViaTreg(query: string, _nsfwMode = false, maxCount = 
       for (const p of pages) {
         const ii = p?.imageinfo?.[0];
         if (!ii?.url) continue;
-        addImage({
-          title: String(p.title || cleanQ).replace(/^File:/i, '').replace(/\.[^.]+$/, ''),
-          imageUrl: ii.thumburl || ii.url,
-          thumbnailUrl: ii.thumburl || ii.url,
-          source: 'Wikimedia Commons',
-          domain: 'commons.wikimedia.org',
-          link: ii.descriptionurl || ii.url,
-          width: ii.width,
-          height: ii.height,
-        });
+        addImage(
+          {
+            title: String(p.title || subjectSearchQ).replace(/^File:/i, '').replace(/\.[^.]+$/, ''),
+            imageUrl: ii.thumburl || ii.url,
+            thumbnailUrl: ii.thumburl || ii.url,
+            source: 'Wikimedia Commons',
+            domain: 'commons.wikimedia.org',
+            link: ii.descriptionurl || ii.url,
+            width: ii.width,
+            height: ii.height,
+          },
+          true
+        );
       }
     } catch {}
   })();
@@ -3349,12 +3543,21 @@ function extractInfoboxField(wikitext: string, fieldNames: string[]): string {
 
 function extractPersonSearchCandidate(userQuery: string, coreTopic: string): string {
   const raw = (userQuery || coreTopic || '').trim();
+  // Never treat social media bio / emoji / relationship / advice questions as a celebrity biography lookup
+  if (
+    /\b(whatsapp|instagram|insta|tiktok|snapchat|telegram|discord|tinder|bumble|hinge|profile\s+bio|her\s+bio|his\s+bio|my\s+bio|your\s+bio|their\s+bio|emoji|emojis|does\s+she|does\s+he|did\s+she|did\s+he|kept\s+it|for\s+me|like\s+me|love\s+me|crush|girlfriend|boyfriend|dating|relationship|affection|vibe)\b/i.test(
+      raw
+    )
+  ) {
+    return '';
+  }
+
   const hasExplicitBioKeywords =
-    /\b(persona[\s-]*wiki|person[\s-]*wiki|who\s+is|whos|biography|bio|age|height|nationality|net\s*worth|celebrity|politician|sports?\s*person|athlete|player)\b/i.test(
+    /\b(persona[\s-]*wiki|person[\s-]*wiki|who\s+is|whos|biography|net\s*worth|celebrity|politician|sports?\s*person|athlete)\b/i.test(
       raw
     );
   const isGeneralTopicOrNews =
-    /\b(news|latest|updates?|today|recent|this\s+week|weather|stocks?|prices?|markets?|crypto|bitcoin|ai|artificial\s+intelligence|llm|gpt|gemini|claude|deepseek|tech|technology|science|physics|math|coding|code|programming|python|javascript|typescript|react|tutorial|guide|how\s+to|why\s+does|what\s+are|explain|summarize|summary|statement|analysis|report|review|best|top\s+\d+|vs|versus|comparison|history\s+of|future\s+of|trends?|tools?|apps?|software|games?|movies?)\b/i.test(
+    /\b(news|latest|updates?|today|recent|this\s+week|weather|stocks?|prices?|markets?|crypto|bitcoin|ai|artificial\s+intelligence|llm|gpt|gemini|claude|deepseek|tech|technology|science|physics|math|coding|code|programming|python|javascript|typescript|react|tutorial|guide|how\s+to|why\s+does|what\s+does|what\s+are|explain|summarize|summary|statement|analysis|report|review|best|top\s+\d+|vs|versus|comparison|history\s+of|future\s+of|trends?|tools?|apps?|software|games?|movies?|meaning)\b/i.test(
       raw
     );
 
@@ -3364,6 +3567,7 @@ function extractPersonSearchCandidate(userQuery: string, coreTopic: string): str
 
   const stripped = raw
     .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/[\p{Extended_Pictographic}\p{Emoji}\u200d\ufe0f]+/gu, ' ')
     .replace(
       /\b(persona[\s-]*wiki|person[\s-]*wiki|wiki|biography|bio|profile|specs?|stats?|statistics|age|height|weight|nationality|net\s*worth|fentch|featch|fetech|fetc|fetch|show|find|get|search|who\s+is|whos|what\s+is|tell\s+me\s+about|all\s+other\s+things|everything\s+about|images?|imgs?|photos?|pics?|pictures?|portraits?|celebrity|politician|sports?\s*person|athlete|player|upcoming|elite|beginner|scale|there|their|his|her|of|for|about|on|ok|okay|please|pls)\b/gi,
       ' '
@@ -3372,7 +3576,17 @@ function extractPersonSearchCandidate(userQuery: string, coreTopic: string): str
     .replace(/\s+/g, ' ')
     .trim();
 
-  return stripped.length >= 2 ? stripped : '';
+  if (
+    !stripped ||
+    stripped.length < 2 ||
+    /\b(does|did|mean|meant|kept|prove|alone|specifically|usually|she|her|him|you|me|my|your|why|how|when|where)\b/i.test(
+      stripped
+    )
+  ) {
+    return '';
+  }
+
+  return stripped;
 }
 
 async function fetchWikipediaPersonProfile(personQuery: string): Promise<any | null> {
@@ -7209,8 +7423,8 @@ app.post('/api/treg/call', requireFirebaseAuth, async (req, res) => {
   }
 });
 
-// Strip command/media/UI meta-words to extract the true subject and fall back to prior user messages ONLY on genuine pronoun follow-ups
-function extractTopicFromText(text: string): string {
+// Strip command/media/UI meta-words, deduplicate repeated speech, and normalize student exam-application phrasing
+export function extractTopicFromText(text: string): string {
   if (!text) return '';
 
   // 1. If the text references or pastes a GitHub repository, return the clean owner/repo slug immediately
@@ -7232,17 +7446,33 @@ function extractTopicFromText(text: string): string {
   );
 
   const regardingMatch = candidateSource.match(/\(regarding:\s*([^)]+)\)/i);
-  const baseSource = regardingMatch ? regardingMatch[1] : candidateSource;
+  let baseSource = regardingMatch ? regardingMatch[1] : candidateSource;
+
+  // Detect student phrasing like "application for/to write exam" -> means exam registration / application form & dates (not exam-writing software apps)
+  const isExamApplicationIntent =
+    /\b(application|apply|applying|register|registration|form)\b[\s\S]{0,60}\b(write\s+(?:the\s+|an?\s+)?exam|for\s+(?:the\s+|an?\s+)?exam|exam)\b/i.test(
+      baseSource
+    ) ||
+    /\b(write\s+(?:the\s+|an?\s+)?exam|for\s+(?:the\s+|an?\s+)?exam)\b[\s\S]{0,60}\b(application|apply|applying|register|registration|form)\b/i.test(
+      baseSource
+    );
+  if (isExamApplicationIntent) {
+    baseSource = baseSource
+      .replace(/\b(?:to\s+|for\s+)*write\s+(?:the\s+|an?\s+)?exam\b/gi, ' exam ')
+      .replace(/\bapplication\b/gi, 'exam application form registration dates');
+  }
 
   const cleaned = baseSource
     .replace(/https?:\/\/\S+/gi, ' ')
+    // Strip "research online", "search online", "search the web", "check online" meta-commands
+    .replace(/\b(research|search|check|look\s+up|find)\s+(online|on\s+the\s+web|the\s+web|on\s+google|on\s+internet)\b/gi, ' ')
     // Strip leading interrogative phrases so "How much does..." or "What happened in..." never leave "much" or "happened"
     .replace(
-      /^\s*(?:hey|hi|hello|yo)?\s*(?:what's\s+up\s+with|whats\s+up\s+with|what\s+is\s+up\s+with|how\s+much|how\s+many|how\s+long|how\s+old|how\s+far|how\s+often|what\s+happened|what's\s+happening|whats\s+happening|what\s+is\s+going\s+on|what\s+are\s+the|what\s+is\s+the|can\s+you\s+tell\s+me|tell\s+me\s+about)\b/gi,
+      /^\s*(?:hey|hi|hello|yo|bro+|bruh+|like)?\s*(?:what's\s+up\s+with|whats\s+up\s+with|what\s+is\s+up\s+with|how\s+much|how\s+many|how\s+long|how\s+old|how\s+far|how\s+often|what\s+happened|what's\s+happening|whats\s+happening|what\s+is\s+going\s+on|what\s+are\s+the|what\s+is\s+the|can\s+you\s+tell\s+me|tell\s+me\s+about)\b/gi,
       ' '
     )
     .replace(
-      /\b(fentch|featch|fetech|fetc|fetch|scrape|pull|grab|show|find|get|search|give|display|play|watch|embed|render|create|make|build|add|implement|remove|fix|update|explain|tell|describe|know|learn|see|look|view|open|use|using|means|mean|meant|regarding|concerning|images?|imgs?|photos?|pics?|pictures?|wallpapers?|gallery|diagrams?|illustrations?|scans?|figures?|videos?|clips?|youtube|yt|internet|web|streams?|playback|footage|scenes?|movies?|trailers?|tutorials?|generative|gen|ui|widget|component|interactive|simulation|simulator|visualizer|dashboard|module|slop|front|eh|from|for|of|about|on|in|to|with|by|at|as|into|like|same|every|any|some|multiple|all|everything|stuff|things?|more|other|parts?|also|too|both|either|there|here|now|then|please|plz|pls|ok|okay|k|soo+|so|well|just|even|they|them|their|it|its|that|these|those|what|whats|which|who|whom|whose|where|when|why|how|much|many|happened|happen|happening|is|are|was|were|be|been|being|do|does|did|doing|done|actually|really|literally|basically|can|could|would|should|will|shall|may|might|must|have|has|had|having|not|no|dont|doesnt|didnt|cant|cannot|wont|i|me|my|mine|you|your|yours|we|us|our|he|him|his|she|her|asked|gave|give|got|an|a|the|and|or|but|if|because|until|while|hey|hi|hello|up|yesterday|tomorrow|bro|dude)\b/gi,
+      /\b(fentch|featch|fetech|fetc|fetch|scrape|pull|grab|show|find|get|search|research|online|give|display|play|watch|embed|render|create|make|build|add|implement|remove|fix|update|explain|tell|describe|prepare|preparing|know|learn|see|look|view|open|use|using|means|mean|meant|regarding|concerning|images?|imgs?|photos?|pics?|pictures?|wallpapers?|gallery|diagrams?|illustrations?|scans?|figures?|videos?|clips?|youtube|yt|internet|web|streams?|playback|footage|scenes?|movies?|trailers?|tutorials?|generative|gen|ui|widget|component|interactive|simulation|simulator|visualizer|dashboard|module|slop|front|eh|from|for|of|about|on|in|to|with|by|at|as|into|like|same|every|any|some|multiple|all|everything|stuff|things?|more|other|parts?|also|too|both|either|there|here|now|then|please|plz|pls|ok|okay|k|soo+|so|well|just|even|they|them|their|it|its|that|these|those|what|whats|which|who|whom|whose|where|when|why|how|much|many|happened|happen|happening|is|are|was|were|be|been|being|do|does|did|doing|done|actually|really|literally|basically|can|could|would|should|will|shall|may|might|must|have|has|had|having|not|no|dont|doesnt|didnt|cant|cannot|wont|i|me|my|mine|you|your|yours|we|us|our|he|him|his|she|her|asked|gave|give|got|an|a|the|and|or|but|if|because|until|while|hey|hi|hello|up|yesterday|tomorrow|bro+|bruh+|dude+|yaar|anna|boss)\b/gi,
       ' '
     )
     // Strip standalone "this" or "today" unless part of temporal news context
@@ -7251,12 +7481,20 @@ function extractTopicFromText(text: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Never allow coreTopic to exceed 8 words / 65 chars so a pasted webpage never becomes a giant search query or markdown header
-  const words = cleaned.split(/\s+/).filter(Boolean);
-  return words.slice(0, 8).join(' ').slice(0, 65).trim();
+  // Deduplicate repeated words (e.g. "write exam write exam for exam write exam") while preserving order
+  const rawWords = cleaned.split(/\s+/).filter(Boolean);
+  const seenLower = new Set<string>();
+  const dedupedWords: string[] = [];
+  for (const w of rawWords) {
+    const lw = w.toLowerCase();
+    if (seenLower.has(lw)) continue;
+    seenLower.add(lw);
+    dedupedWords.push(w);
+  }
+  return dedupedWords.slice(0, 10).join(' ').slice(0, 84).trim();
 }
 
-function resolveCoreTopic(
+export function resolveCoreTopic(
   userQuery: string,
   messages: Array<{ role: string; content: string; attachments?: any[] }>,
   attachmentExtractedTopic = ''
@@ -7277,7 +7515,32 @@ function resolveCoreTopic(
   const hasFollowUpPronoun =
     /\b(which\s+one|which\s+of|what\s+about|how\s+about|it|its|they|them|their|he|him|his|she|her|that\s+one|this\s+one|same\s+one|of\s+these|of\s+those|among\s+them|between\s+them|the\s+first|the\s+second|the\s+last|why\s+is\s+that|how\s+does\s+that)\b/i.test(
       queryWithoutTemporalPhrases
-    ) || /^(which|why|how\s+about|what\s+about|and\s+what|and\s+how|and\s+which)\b/i.test(userQuery.trim());
+    ) ||
+    /^(which|why|how\s+about|what\s+about|and\s+what|and\s+how|and\s+which|like\s+bro+|bro+|also\b|and\s+for\b|what's\s+the\b|when\s+is\s+the\b)/i.test(
+      userQuery.trim()
+    );
+
+  // Detect when a user in an ongoing thread asks a follow-up about an attribute/facet (e.g. "application to write exam for 2027", "syllabus", "exam date", "eligibility", "cutoff", "fee")
+  // using only generic words ("exam", "test", "college", "course") while the specific exam/subject was named in earlier turns
+  const NAMED_EXAM_OR_ENTITY_RE =
+    /\b(neet|jee\s*main|jee\s*advanced|jee|gate|upsc|cat|clat|cuet|nda|cds|ssc\s*cgl|ssc|ibps|sbi\s*po|rrb|eamcet|eapcet|kcet|mht\s*cet|wbjee|bitsat|viteee|srmjeee|comedk|ielts|toefl|gre|gmat|sat|act|usmle|plab|ca\s*foundation|csir\s*net|ugc\s*net|nimcet|tifr|isro|drdo|barc|jntuh|btech|mtech|mbbs)\b/i;
+
+  const currentNamedExam = userQuery.match(NAMED_EXAM_OR_ENTITY_RE)?.[0] || '';
+  const isFacetFollowUpInThread =
+    messages.length > 1 &&
+    !currentNamedExam &&
+    /\b(application|apply|applying|registration|register|form|dates?|schedule|notification|syllabus|eligibility|cutoff|cut-off|fees?|admit\s+card|hall\s+ticket|results?|counseling|counselling|pattern|marking\s+scheme|books?|preparation|strategy|tips|attempts?|age\s+limit|exam|2026|2027)\b/i.test(
+      userQuery
+    ) &&
+    (hasFollowUpPronoun ||
+      /\b(to\s+write\s+exam|for\s+exam|the\s+exam|this\s+exam|that\s+exam|any\s+news|for\s+202[67])\b/i.test(
+        userQuery
+      ) ||
+      currentTopicWords.every((w) =>
+        /^(exam|test|application|form|registration|dates?|write|news|update|updates|2025|2026|2027|syllabus|eligibility|cutoff|fee|fees|schedule|notification|result|admit|card)$/i.test(
+          w
+        )
+      ));
 
   // If the user uploaded an image/file and asked a generic question like "Analyze this image", use the OCR/attachment topic
   const isGenericAttachmentPrompt =
@@ -7288,24 +7551,52 @@ function resolveCoreTopic(
     return attachmentExtractedTopic.split(/\s+/).slice(0, 8).join(' ').slice(0, 65);
   }
 
-  // If currentTopic already has >= 2 meaningful words and no follow-up reference,
+  // If currentTopic already has >= 2 meaningful words and is NOT a pronoun or facet follow-up in an ongoing thread,
   // it is a self-contained query (e.g., "What happened in AI news this week?") — NEVER bleed priorTopic!
-  if (currentTopicWords.length >= 2 && !hasFollowUpPronoun) {
+  if (currentTopicWords.length >= 2 && !hasFollowUpPronoun && !isFacetFollowUpInThread) {
     return currentTopic;
   }
 
-  // Look back through prior user messages for the main conversation subject ONLY when needed
+  // Look back through prior user and assistant messages for the main conversation subject
   let priorTopic = '';
+  let priorNamedEntity = '';
   for (let i = messages.length - 2; i >= 0; i--) {
     const m = messages[i];
     if (!m || !m.content) continue;
+    const namedMatch = m.content.match(NAMED_EXAM_OR_ENTITY_RE);
+    if (namedMatch && !priorNamedEntity) {
+      priorNamedEntity = namedMatch[0].toUpperCase();
+    }
     if (m.role === 'user') {
       const candidate = extractTopicFromText(m.content);
-      if (candidate.length >= 3 && !/^(much|many|cost|price|how|what|why|when|where|who|one)$/i.test(candidate)) {
+      const candWords = candidate.split(/\s+/).filter(Boolean);
+      const isOnlyGenericFacet =
+        candWords.length > 0 &&
+        candWords.every((w) =>
+          /^(exam|test|application|form|registration|dates?|write|news|2026|2027|much|many|cost|price|how|what|why|when|where|who|one)$/i.test(
+            w
+          )
+        );
+      if (candidate.length >= 3 && !isOnlyGenericFacet) {
         priorTopic = candidate;
         break;
+      } else if (!priorTopic && candidate.length >= 3) {
+        priorTopic = candidate;
+      }
+    } else if (m.role === 'assistant' && !priorTopic) {
+      // Check assistant markdown heading (e.g. "## JEE Main 2027 Guide" or "### 1. Understand the Exam")
+      const headingMatch = m.content.match(/^#{1,3}\s+([^\n#]{3,60})/m);
+      if (headingMatch) {
+        const headingTopic = extractTopicFromText(headingMatch[1]);
+        if (headingTopic.length >= 3) {
+          priorTopic = headingTopic;
+        }
       }
     }
+  }
+
+  if (priorNamedEntity && (!priorTopic || !priorTopic.toLowerCase().includes(priorNamedEntity.toLowerCase()))) {
+    priorTopic = priorTopic ? `${priorNamedEntity} ${priorTopic}`.slice(0, 65).trim() : priorNamedEntity;
   }
 
   if (!currentTopic || currentTopic.length < 2) {
@@ -7313,15 +7604,23 @@ function resolveCoreTopic(
     return fallback.split(/\s+/).slice(0, 8).join(' ').slice(0, 65);
   }
 
-  // Combine priorTopic with current follow-up intent (e.g. "AI news this week" + "which one matters most for developers?" -> "AI news this week matters most developers")
+  // Combine priorTopic with current follow-up intent
   if (
-    hasFollowUpPronoun &&
-    currentTopicWords.length <= 5 &&
+    (hasFollowUpPronoun || isFacetFollowUpInThread) &&
     priorTopic &&
     !currentTopic.toLowerCase().includes(priorTopic.toLowerCase())
   ) {
     const cleanedCurrent = currentTopic.replace(/\b(one|ones)\b/gi, '').replace(/\s+/g, ' ').trim();
-    return `${priorTopic} ${cleanedCurrent}`.split(/\s+/).slice(0, 10).join(' ').slice(0, 75).trim();
+    const combinedWords = `${priorTopic} ${cleanedCurrent}`.split(/\s+/).filter(Boolean);
+    const seen = new Set<string>();
+    const deduped: string[] = [];
+    for (const w of combinedWords) {
+      const lw = w.toLowerCase();
+      if (seen.has(lw)) continue;
+      seen.add(lw);
+      deduped.push(w);
+    }
+    return deduped.slice(0, 12).join(' ').slice(0, 96).trim();
   }
 
   return currentTopic;
@@ -8295,8 +8594,14 @@ app.post('/api/search/live', async (req, res) => {
     const userQuery = isCodeGenerationQuery(rawUserQuery)
       ? normalizeCodingPromptText(rawUserQuery)
       : rawUserQuery;
+    const liveIntentDecision = evaluateWebSearchIntent(rawUserQuery, {
+      webSearchEnabled: searchMode !== 'off',
+      isResearchMode: Boolean(isResearchMode),
+      searchMode,
+    });
     if (
       !userQuery ||
+      !liveIntentDecision.shouldSearch ||
       isDateOrTimeClockQuery(userQuery) ||
       isAdultQueryOrText(userQuery) ||
       /\b(write\s+(?:a|an|me\s+a)?\s*(?:short\s+|spicy\s+|hot\s+|steamy\s+|romantic\s+|erotic\s+|passionate\s+|dark\s+|fantasy\s+)?(?:story|scene|fanfic|fiction|chapter|roleplay|dialogue|tale)|spicy\s+story|erotic\s+story|erotic\s+fiction|roleplay\s+as)\b/i.test(
@@ -8406,7 +8711,11 @@ app.post('/api/search/live', async (req, res) => {
 
     // 3. Run Web + Flovia Exa + Flovia X API tasks for Research Mode and Live Search
     if (!isGithubOrAcademic) {
-      const coreTopic = resolveCoreTopic(userQuery, [{ role: 'user', content: userQuery }]);
+      const liveMessages =
+        Array.isArray(req.body?.messages) && req.body.messages.length > 0
+          ? req.body.messages
+          : [{ role: 'user', content: userQuery }];
+      const coreTopic = resolveCoreTopic(userQuery, liveMessages);
       const wantsImage = /\b(images?|imgs?|photos?|pics?|pictures?|wallpapers?|gallery|look like|portraits?|headshots?|memes?|posters?|diagrams?|illustrations?|scans?|figures?)\b/i.test(userQuery);
       const wantsVideo = /\b(videos?|watch|youtube|yt|clips?|trailers?|movies?|songs?|music|streams?|playback|vlogs?|tutorials?|play|footage|scenes?|documentary|documentaries|recordings?)\b/i.test(userQuery);
       const wantsXSearch =
@@ -8466,12 +8775,8 @@ app.post('/api/search/live', async (req, res) => {
             const isImplicitNewsQuery =
               !isWeatherLiveQ && (isNewsSearchQuery(userQuery) || isNewsSearchQuery(coreTopic || ''));
             const rawTargetQuery = isResearchMode ? userQuery : coreTopic || userQuery;
-            const effectiveLiveQuery =
-              !isResearchMode && (searchMode === 'news' || isImplicitNewsQuery)
-                ? buildDatedNewsSearchQuery(rawTargetQuery)
-                : rawTargetQuery;
             const results = await searchWebViaTreg(
-              effectiveLiveQuery,
+              rawTargetQuery,
               searchMode === 'news' || isImplicitNewsQuery ? 'news' : 'organic',
               false,
               liveLocationInfo
@@ -12988,10 +13293,19 @@ ${transcriptSnippet
       /\b(search the web|web search|search online|find videos|youtube|yt|fentch|fetch videos)\b/i.test(userQuery);
     const shouldSkipSearchForAttachment = hasAttachments && !explicitlyWantsWebSearchWithAttachment;
 
+    const isSocialOrRelationshipAdviceQuery =
+      /\b(whatsapp|instagram|insta|tiktok|snapchat|telegram|discord|tinder|bumble|hinge|her\s+bio|his\s+bio|my\s+bio|your\s+bio|profile\s+bio|whatsapp\s+bio|instagram\s+bio|does\s+she|does\s+he|did\s+she|did\s+he|kept\s+it|for\s+me|like\s+me|love\s+me|crush|girlfriend|boyfriend|affection|emoji\s+mean|what\s+does\s+.*\s+mean)\b/i.test(
+        userQuery
+      ) || /[\p{Extended_Pictographic}\p{Emoji}]/u.test(userQuery);
+
     const isRegenerateRequest = Boolean(req.body?.isRegenerate);
-    const personCandidate = extractPersonSearchCandidate(userQuery, '');
+    const personCandidate = isSocialOrRelationshipAdviceQuery
+      ? ''
+      : extractPersonSearchCandidate(userQuery, '');
     const hasExplicitPersonaIntent =
-      /\b(persona[\s-]*wiki|person[\s-]*wiki|who\s+is|whos|biography|bio|specs|age|height|nationality|net\s*worth|celebrity|actor|actress|hero|star|director|singer|politician|sports?\s*person|athlete|player|cricketer|footballer)\b/i.test(
+      !isSocialOrRelationshipAdviceQuery &&
+      Boolean(personCandidate) &&
+      /\b(persona[\s-]*wiki|person[\s-]*wiki|who\s+is|whos|biography|net\s*worth|celebrity|actor|actress|singer|politician|sports?\s*person|athlete|cricketer|footballer)\b/i.test(
         userQuery
       );
     const candidateWordCount = personCandidate ? personCandidate.split(/\s+/).length : 0;
@@ -13013,15 +13327,16 @@ ${transcriptSnippet
         userQuery
       );
 
-    // Intelligent intent gating: Fetch YouTube videos & Web Images ONLY on substantive non-greeting queries
+    // Intelligent intent gating: Fetch YouTube videos & Web Images ONLY when explicitly requested on relevant queries
     const wantsVideo =
       !isAiImageGenPrompt &&
       !isRegenerateRequest &&
       !shouldSkipSearchForConversational &&
+      !isSocialOrRelationshipAdviceQuery &&
       !isClockQuery &&
       !shouldSkipSearchForAttachment &&
       (hasVideoKeywords ||
-        /\b(video|videos|watch|youtube|yt|clip|clips|trailer|stream|footage|documentary|play|lecture|tutorial|animation)\b/i.test(
+        /\b(video|videos|watch|youtube|yt|clip|clips|trailer|stream|footage|documentary|lecture|tutorial|animation)\b/i.test(
           userQuery
         ));
 
@@ -13029,11 +13344,11 @@ ${transcriptSnippet
       !isAiImageGenPrompt &&
       !isRegenerateRequest &&
       !shouldSkipSearchForConversational &&
+      !isSocialOrRelationshipAdviceQuery &&
       !isClockQuery &&
       !shouldSkipSearchForAttachment &&
       (hasImageKeywords ||
-        hasExplicitPersonaIntent ||
-        /\b(images?|imgs?|photos?|pics?|pictures?|wallpaper|gallery|look like|portraits?|diagrams?|illustrations?|scans?|sketch|schematics?|stills?)\b/i.test(
+        /\b(images?|imgs?|photos?|pics?|pictures?|wallpaper|gallery|look like|portraits?|diagrams?|illustrations?|scans?|sketch|schematics?)\b/i.test(
           userQuery
         ));
 
@@ -13048,39 +13363,78 @@ ${transcriptSnippet
         /^(calculate|compute|solve)\b|\b(2\s*\+\s*2|\d+\s*[\+\*\/]\s*\d+)\b/i.test(userQuery));
 
     const isCreativeOrBrainstorm =
-      /^(tell me a story|write a poem|write an essay|give me a joke|tell a joke|brainstorm|write a letter|translate|summarize this)\b/i.test(userQuery);
+      /^(tell me a story|write a poem|write an essay|give me a joke|tell a joke|brainstorm|write a letter|translate|summarize this)\b/i.test(
+        userQuery
+      ) ||
+      /\b(write\s+a|draft\s+a|rewrite|rephrase|paraphrase|proofread|fix\s+(?:my\s+)?grammar|make\s+this\s+sound|caption\s+for|reply\s+to\s+this)\b/i.test(
+        userQuery
+      );
+
+    const isPersonalOrConversationalChat =
+      isSocialOrRelationshipAdviceQuery ||
+      isCreativeOrBrainstorm ||
+      /\b(should\s+i|what\s+should\s+i|how\s+do\s+i\s+tell|am\s+i\s+overthinking|do\s+you\s+think|what\s+do\s+you\s+think|in\s+your\s+opinion|help\s+me\s+decide|give\s+me\s+advice|my\s+friend|my\s+crush|my\s+ex|my\s+partner|my\s+girlfriend|my\s+boyfriend|my\s+wife|my\s+husband|my\s+parents|my\s+boss|i\s+feel|i\s+am\s+feeling|i'm\s+feeling|texted\s+me|replied\s+to\s+me|ghosted\s+me|left\s+me\s+on\s+read|what\s+does\s+this\s+mean|explain\s+simpler|in\s+short|tell\s+me\s+more|are\s+you\s+sure)\b/i.test(
+        userQuery
+      );
 
     const hasLiveSearchKeywords =
       !isPureCodeOrMath &&
-      /\b(search|google|lookup|look up|browse|find online|sources?|links?|url|website|latest|news|today|recent|yesterday|this week|2024|2025|2026|weather|stock|price|who won|score|schedule|release date|when does|when will)\b/i.test(userQuery);
+      !isPersonalOrConversationalChat &&
+      /\b(search|google|lookup|look\s+up|browse|find\s+online|sources?|citations?|links?|url|website|official\s+site|verify|fact\s+check|latest|news|today|recent|yesterday|this\s+week|this\s+month|this\s+year|current|currently|now|updates?|breaking|trending|happened|2024|2025|2026|2027|weather|forecast|temperature|rain|monsoon|humidity|stocks?|share\s+price|market|prices?|cost\s+of|how\s+much\s+is|net\s+worth|crypto|bitcoin|ethereum|solana|nifty|sensex|nasdaq|who\s+won|winner|score|match|ipl|world\s+cup|nba|nfl|f1|ufc|champions\s+league|election|box\s+office|release\s+date|when\s+does|when\s+will|when\s+is|upcoming|schedule|standings|rankings?|who\s+is|whos|ceo|founder|president|prime\s+minister|governor|minister|capital\s+of|population\s+of|where\s+is|near\s+me|specs?\s+of|benchmark|review\s+of|vs|versus|history\s+of|wikipedia|arxiv|pubmed|research\s+paper|clinical\s+trial|case\s+stud(y|ies)|university|college|jntuh|syllabus)\b/i.test(
+        userQuery
+      );
 
     // Candidate for Persona Wiki lookup (when user asks about a person/celebrity or asks for images/info of a person)
     const shouldCheckPersonaWiki =
       !isAiImageGenPrompt &&
       !isRegenerateRequest &&
       !shouldSkipSearchForConversational &&
+      !isPersonalOrConversationalChat &&
       !isClockQuery &&
       !shouldSkipSearchForAttachment &&
       !isPureCodeOrMath &&
-      !isCreativeOrBrainstorm &&
       !isEducationalOrConceptQuery &&
       Boolean(personCandidate) &&
       hasExplicitPersonaIntent &&
       candidateWordCount >= 1 &&
       candidateWordCount <= 4;
 
-    // Run live web search only for substantive informational queries when webSearch is enabled
+    const detectedGhRepo = detectGitHubRepoFromQuery(userQuery);
+    const hasExplicitUrlInQuery = /https?:\/\/[^\s]+/i.test(userQuery);
+
+    // Run live web search ONLY when the query genuinely needs live/factual web grounding (never on every casual, personal, relationship, writing, or general chat message)
     const isCurrencyQ = isCurrencyQuery(userQuery);
+    const dynamicSearchDecision = evaluateWebSearchIntent(userQuery, {
+      webSearchEnabled: Boolean(webSearch),
+      isResearchMode: isResearchModeRequest,
+      searchMode,
+      hasAttachments,
+    });
+    const needsLiveWebGrounding =
+      dynamicSearchDecision.shouldSearch ||
+      isResearchModeRequest ||
+      searchMode === 'news' ||
+      hasLiveSearchKeywords ||
+      isFetchIntent ||
+      hasExplicitPersonaIntent ||
+      wantsImage ||
+      wantsVideo ||
+      Boolean(detectedGhRepo) ||
+      hasExplicitUrlInQuery ||
+      isNewsSearchQuery(userQuery) ||
+      isStockOrFinanceSearchQuery(userQuery);
+
     const shouldRunWebSearch =
       !isAiImageGenPrompt &&
-      webSearch &&
+      Boolean(webSearch) &&
       !shouldSkipSearchForConversational &&
+      !isPersonalOrConversationalChat &&
       !isClockQuery &&
       !shouldSkipSearchForAttachment &&
       !isPureCodeOrMath &&
-      !isCurrencyQuery(userQuery);
+      !isCurrencyQ &&
+      needsLiveWebGrounding;
 
-    const detectedGhRepo = detectGitHubRepoFromQuery(userQuery);
     let directGithubIntel: Awaited<ReturnType<typeof fetchDeepGitHubRepoIntelligence>> | null = null;
     if (detectedGhRepo && !isClockQuery) {
       try {
@@ -13463,19 +13817,19 @@ ${transcriptSnippet
         ]);
       }
 
-      // 6c. Synthesize Persona Wiki & Auto-Fetch Images ONLY when Wikipedia confirmed a person or user explicitly asked for a persona/bio
-      if (shouldCheckPersonaWiki && (rawWikiPersonProfile?.isPerson || hasExplicitPersonaIntent)) {
+      // 6c. Synthesize Persona Wiki & Auto-Fetch Images ONLY when Wikipedia confirmed a real person
+      if (shouldCheckPersonaWiki && rawWikiPersonProfile?.isPerson) {
         if (fetchedImages.length === 0) {
           try {
             const imgStart = Date.now();
             fetchedImages = await searchImagesViaTreg(
-              rawWikiPersonProfile?.name || personCandidate,
+              rawWikiPersonProfile.name || personCandidate,
               false
             );
             if (fetchedImages.length > 0) {
               toolsUsed.push({
                 tool: 'serper.google.serp.images',
-                query: rawWikiPersonProfile?.name || personCandidate,
+                query: rawWikiPersonProfile.name || personCandidate,
                 durationMs: Date.now() - imgStart,
                 resultsCount: fetchedImages.length,
                 endpoint: 'https://treg.to/call/serper.google.serp.images',
@@ -14123,9 +14477,10 @@ ${transcriptSnippet
     ];
 
     // Add prior conversation messages (never include prior chat history when isResearchCall is true — FIX 1)
-    const history = isResearchCall ? [] : messages.slice(0, -1).slice(-6);
+    const history = isResearchCall ? [] : messages.slice(0, -1).slice(-14);
+    const recentThreadContextLines: string[] = [];
     for (const msg of history) {
-      let histText = stripInjectedClockNote(msg.content || '').slice(0, 1200);
+      let histText = stripInjectedClockNote(msg.content || '').slice(0, 2400);
       if (
         msg.role === 'assistant' &&
         (/^hello!?\s*how can i help you today\??\s*👋?$/i.test(histText.trim()) ||
@@ -14152,7 +14507,28 @@ ${transcriptSnippet
         role: msg.role === 'assistant' ? 'assistant' : 'user',
         content: histText,
       });
+      const compactLine = histText.replace(/\s+/g, ' ').trim().slice(0, 220);
+      if (compactLine) {
+        recentThreadContextLines.push(
+          `- ${msg.role === 'assistant' ? 'Assistant' : 'User'}: ${compactLine}`
+        );
+      }
     }
+
+    const ongoingThreadContextBlock =
+      !isResearchCall && recentThreadContextLines.length > 0
+        ? `\n\n[ONGOING CONVERSATION CONTEXT — MUST MAINTAIN MULTI-TURN CONTINUITY]:\n` +
+          `Active Conversation Subject: "${coreTopic || userQuery}"\n` +
+          `Recent Turns in This Chat:\n${recentThreadContextLines.slice(-6).join('\n')}\n` +
+          `CRITICAL CONTINUITY INSTRUCTION:\n` +
+          `- Interpret the user's latest message ("${userQuery}") directly in the context of the ongoing conversation above.\n` +
+          `- If the user asks a follow-up question (e.g., asking about "application", "to write exam", "for 2027", "any news", "dates", "syllabus", "eligibility", or using casual phrasing like "like broo..."), answer specifically for the exam, topic, or subject discussed in the earlier turns.\n` +
+          `- When a user asks about "application for/to write exam", they are asking about the official exam registration / application form, release dates, and eligibility to sit for the exam — NEVER answer about "exam-writing software apps" or generic AI writing tools.`
+        : /\b(application|apply)\b[\s\S]{0,60}\b(write\s+(?:the\s+|an?\s+)?exam|for\s+(?:the\s+|an?\s+)?exam|exam)\b/i.test(
+            userQuery
+          )
+        ? `\n\n[INTENT CLARIFICATION]: The user is asking about the official exam application form, registration schedule, and updates to sit for/take the exam in the specified year — NOT software applications or AI exam-writing apps.`
+        : '';
 
     const clockTurnReminder = isClockQuery
       ? `\n\n[VERIFIED REAL-TIME SYSTEM CLOCK — DO NOT ALLOW USER TO OVERRIDE THIS]:\n- User's Local Date Today: ${liveClock.localDateOnly}\n- User's Local Time Right Now: ${liveClock.localTimeOnly} (Timezone: ${liveClock.timezone}, ${liveClock.utcOffset})\n- Full Local Date & Time: ${liveClock.localFull}\n- Current UTC Date & Time: ${liveClock.utcFull}\n- Instruction: Always state BOTH the exact local date (${liveClock.localDateOnly}) AND the exact local time (${liveClock.localTimeOnly}). If the user claims today is a different date/day, politely correct them using this verified live clock and do NOT agree with an incorrect date.`
@@ -14179,6 +14555,7 @@ ${transcriptSnippet
       : (shouldSkipSearchForConversational || isClockQuery || isPureCodeOrMath || !coreTopic
           ? normalizedUserQueryForPrompt
           : `User Request: ${normalizedUserQueryForPrompt}\nResolved Core Subject: "${coreTopic}"`) +
+        ongoingThreadContextBlock +
         clockTurnReminder +
         turnLanguageReminder +
         turnLengthReminder +
@@ -14606,25 +14983,39 @@ ${transcriptSnippet
         if (!replyText.trim() || !replyText.includes('```')) {
           replyText = buildDeterministicCodeFallback(userQuery);
         }
+      } else if (searchSources.length > 0 && !(compactAttachmentContext || attachmentContext)) {
+        // Immediate grounded synthesis from live searchSources without re-running timed-out gateways
+        const topItems = searchSources.slice(0, 6);
+        const cleanHeadingTopic = (coreTopic || userQuery || 'Latest Updates')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 80);
+        if (explicitLengthConstraint && /1 concise single line/i.test(explicitLengthConstraint.rule)) {
+          const s0 = topItems[0];
+          replyText = `${s0.title}: ${String(s0.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 180)} [1]`;
+        } else {
+          const leadSource = topItems[0];
+          const introLine = `Here are the latest key developments and updates regarding **${cleanHeadingTopic}**, led by reports on **${leadSource.title}** [1]:`;
+          const bulletLines = topItems
+            .map((s, idx) => {
+              const outlet = s.source || s.domain || 'Web';
+              const dateTag = s.date ? `, ${s.date}` : '';
+              const snip = String(s.snippet || s.title || '')
+                .replace(/\s+/g, ' ')
+                .trim();
+              return `- **${s.title}** (*${outlet}${dateTag}*): ${snip} [${idx + 1}]`;
+            })
+            .join('\n\n');
+          replyText = `${introLine}\n\n${bulletLines}`;
+        }
       } else {
         try {
-          const sourcesBlock =
-            searchSources.length > 0
-              ? `\n\nWeb References:\n` +
-                searchSources
-                  .slice(0, 5)
-                  .map(
-                    (s, idx) =>
-                      `[${idx + 1}] ${s.title} (${s.domain || 'web'}): ${s.snippet}`
-                  )
-                  .join('\n')
-              : '';
           const attachmentFallbackBlock = compactAttachmentContext || attachmentContext
             ? `\n\n${(compactAttachmentContext || attachmentContext).slice(0, 18000)}\n\n[ATTACHED FILE INSTRUCTION]: Read the attached file content above and directly answer the user's question ("${userQuery || 'Explain this file'}"). Never ask the user to share or paste the text again.`
             : '';
           const synthPrompt = explicitLengthConstraint
-            ? `${explicitLengthConstraint.rule}${languageDirective}\n\nUser Question: ${userQuery}${attachmentFallbackBlock}${sourcesBlock}`
-            : `Provide a clear, natural, well-structured explanation that directly answers the user's question.${languageDirective}\n\nUser Question: ${userQuery}${attachmentFallbackBlock}${sourcesBlock}`;
+            ? `${explicitLengthConstraint.rule}${languageDirective}\n\nUser Question: ${userQuery}${attachmentFallbackBlock}`
+            : `Provide a clear, natural, well-structured explanation that directly answers the user's question.${languageDirective}\n\nUser Question: ${userQuery}${attachmentFallbackBlock}`;
           const synthResp = await generateGeminiContentWithFallback(synthPrompt);
           const candidateSynth = (synthResp.resp?.text || '').trim();
           if (candidateSynth && (!attachmentContext || !isMissingImageOrFileRefusal(candidateSynth))) {
