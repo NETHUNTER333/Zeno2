@@ -85,8 +85,8 @@ export const StudyWorkspaceTabBar: React.FC<StudyWorkspaceTabBarProps> = ({
         onClick={onOpenVideoStudio}
         className={`h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
           isDark
-            ? 'bg-[#FC4C01]/15 border-[#FC4C01]/35 text-[#ff8652] hover:bg-[#FC4C01]/25'
-            : 'bg-[#FC4C01]/10 border-[#FC4C01]/30 text-[#d93d00] hover:bg-[#FC4C01]/18'
+            ? 'bg-white/[0.06] border-white/[0.16] text-white hover:bg-white/[0.12]'
+            : 'bg-black/[0.05] border-black/[0.16] text-black hover:bg-black/[0.1]'
         }`}
         title="Generate a full 1–10 min study video from this workspace"
       >

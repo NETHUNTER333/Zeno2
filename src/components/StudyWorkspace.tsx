@@ -2764,7 +2764,7 @@ ${fullTranscriptText}`;
                         isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
                       }`}
                     >
-                      <Film className="w-3.5 h-3.5 shrink-0 text-[#FC4C01]" />
+                      <Film className="w-3.5 h-3.5 shrink-0 opacity-80" />
                       <div className="min-w-0">
                         <div className="text-[11px] font-semibold">Video Studio</div>
                         <div className={`text-[10px] truncate ${textMuted}`}>

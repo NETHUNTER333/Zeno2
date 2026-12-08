@@ -216,6 +216,9 @@ export async function saveChatThreadToFirestore(thread: {
             name: String(att.name || 'file').slice(0, 200),
             type: String(att.type || 'application/octet-stream').slice(0, 100),
             size: Number(att.size) || 0,
+            ...(typeof att.textContent === 'string' && att.textContent.trim()
+              ? { textContent: att.textContent.slice(0, 12000) }
+              : {}),
           }));
         }
         if (Array.isArray(msgCopy.sources) && msgCopy.sources.length > 10) {

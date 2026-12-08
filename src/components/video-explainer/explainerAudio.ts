@@ -149,6 +149,75 @@ export class ExplainerMusicEngine {
     } catch {}
   }
 
+  /**
+   * Synthesizes a subtle paper-slap + typewriter clack + camera whoosh accent (~0.32x voice peak)
+   * on Map Story Collage beat arrivals so collage cut-outs feel tactile on the paper board.
+   */
+  playCollageBeatSfx(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      let ctx = this.ctx;
+      let targetNode: AudioNode | null = this.masterGain;
+      let temporaryCtx = false;
+      if (!ctx || !targetNode) {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return;
+        ctx = new AudioCtx();
+        targetNode = ctx.destination;
+        temporaryCtx = true;
+      }
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      const now = ctx.currentTime;
+
+      // 1. Paper cut-out slap (filtered noise burst + low thud)
+      const bufSize = Math.floor(ctx.sampleRate * 0.09);
+      const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        const env = Math.pow(1 - i / bufSize, 2.2);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuf;
+      const bandpass = ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.frequency.setValueAtTime(1350, now);
+      bandpass.Q.setValueAtTime(1.4, now);
+      const slapGain = ctx.createGain();
+      slapGain.gain.setValueAtTime(0.14, now);
+      slapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+      noise.connect(bandpass);
+      bandpass.connect(slapGain);
+      slapGain.connect(targetNode);
+      noise.start(now);
+
+      // 2. Subtle typewriter key clack double-tap
+      [0.04, 0.11].forEach((offset, idx) => {
+        if (!ctx || !targetNode) return;
+        const clickOsc = ctx.createOscillator();
+        const clickGain = ctx.createGain();
+        clickOsc.type = 'triangle';
+        clickOsc.frequency.setValueAtTime(idx === 0 ? 1850 : 2150, now + offset);
+        clickOsc.frequency.exponentialRampToValueAtTime(420, now + offset + 0.025);
+        clickGain.gain.setValueAtTime(0.08, now + offset);
+        clickGain.gain.exponentialRampToValueAtTime(0.0008, now + offset + 0.028);
+        clickOsc.connect(clickGain);
+        clickGain.connect(targetNode);
+        clickOsc.start(now + offset);
+        clickOsc.stop(now + offset + 0.03);
+      });
+
+      if (temporaryCtx) {
+        const toClose = ctx;
+        window.setTimeout(() => {
+          toClose.close().catch(() => {});
+        }, 350);
+      }
+    } catch {}
+  }
+
   getStream(): MediaStream | null {
     return this.destNode?.stream || null;
   }

@@ -434,11 +434,12 @@ function isMissingImageOrFileRefusal(text: string): boolean {
   const t = String(text || '').trim();
   if (!t) return true;
   return (
-    /\b(please\s+(?:provide|upload|attach|share|send)\s+(?:the\s+)?(?:image|photo|picture|file|screenshot|document))\b/i.test(t) ||
-    /\b(you\s+(?:have\s+not|haven'?t|did\s+not|didn'?t)\s+(?:attached|uploaded|provided|shared|sent))\b/i.test(t) ||
-    /\b(once\s+you\s+(?:provide|upload|attach|share)\s+(?:the\s+)?(?:image|file|photo|screenshot))\b/i.test(t) ||
-    /\b((?:cannot|can'?t|unable\s+to)\s+(?:see|view|access|inspect|display)\s+(?:the\s+)?(?:image|photo|picture|attachment|file))\b/i.test(t) ||
-    /\b(no\s+(?:image|photo|picture|file)\s+(?:was\s+)?(?:provided|attached|uploaded|found))\b/i.test(t) ||
+    /\b(please\s+(?:provide|upload|attach|share|send|paste)\s+(?:the\s+)?(?:text|content|contents|image|photo|picture|file|screenshot|document))\b/i.test(t) ||
+    /\b(you\s+(?:have\s+not|haven'?t|did\s+not|didn'?t)\s+(?:attached|uploaded|provided|shared|sent|included|pasted))\b/i.test(t) ||
+    /\b(once\s+you\s+(?:provide|upload|attach|share|paste)\s+(?:the\s+)?(?:text|content|image|file|photo|screenshot))\b/i.test(t) ||
+    /\b((?:cannot|can'?t|unable\s+to)\s+(?:see|view|access|inspect|display|read)\s+(?:the\s+)?(?:text|content|image|photo|picture|attachment|file))\b/i.test(t) ||
+    /\b(no\s+(?:text|content|image|photo|picture|file|attachment)\s+(?:was\s+)?(?:provided|attached|uploaded|found|included|shared))\b/i.test(t) ||
+    /\b(share\s+the\s+text\s+or\s+image|paste\s+the\s+text\s+you\s+want\s+me\s+to\s+read|what\s+text\s+would\s+you\s+like\s+me\s+to\s+read)\b/i.test(t) ||
     /\b(request\s+appears\s+to\s+be\s+cut\s+off|subject\s+wasn'?t\s+included\s+in\s+the\s+message|clarify\s+what\s+item,\s*concept,\s*or\s+material)\b/i.test(t) ||
     /\b(henüz\s+bir\s+görsel|lütfen\s+görseli)\b/i.test(t) ||
     /^\s*\{\s*"action"\s*:\s*"web"/i.test(t)
@@ -510,10 +511,26 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
     !isResearch &&
     /\b(Return ONLY valid JSON|study guide|flashcards|quiz|coreThesis)\b/i.test(promptText);
 
-  const geminiMaxTokens = isResearch ? 8192 : isStructuredStudy || isCodePrompt ? 4096 : 2048;
-  const geminiTimeoutMs = isResearch ? 35000 : isStructuredStudy || isCodePrompt || hasInlineMedia ? 15000 : 7500;
-  const fastGwMaxTokens = isResearch ? 4096 : isStructuredStudy || isCodePrompt ? 4096 : 1600;
-  const fastGwTimeoutMs = isResearch ? 28000 : isStructuredStudy || isCodePrompt ? 11000 : 6000;
+  const hasAttachedFileContext =
+    /=== USER ATTACHED FILES|<attached_file\b|\[Attached\s+(?:Image|PDF|File|Media)/i.test(promptText);
+  const isLargePrompt = promptText.length > 10000;
+
+  const geminiMaxTokens = isResearch ? 8192 : isStructuredStudy || isCodePrompt || hasAttachedFileContext ? 4096 : 2048;
+  const geminiTimeoutMs = isResearch
+    ? 35000
+    : hasAttachedFileContext || isLargePrompt
+    ? 25000
+    : isStructuredStudy || isCodePrompt || hasInlineMedia
+    ? 15000
+    : 7500;
+  const fastGwMaxTokens = isResearch ? 4096 : isStructuredStudy || isCodePrompt || hasAttachedFileContext ? 4096 : 1600;
+  const fastGwTimeoutMs = isResearch
+    ? 28000
+    : hasAttachedFileContext || isLargePrompt
+    ? 22000
+    : isStructuredStudy || isCodePrompt
+    ? 11000
+    : 6000;
 
   const candidates: Promise<{ resp: any; modelName: string }>[] = [];
 
@@ -538,8 +555,8 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
                   .then((resp) => {
                     const text = (resp.text || '').trim();
                     if (!text) throw new Error('Empty Gemini text');
-                    if (hasInlineMedia && isMissingImageOrFileRefusal(text)) {
-                      throw new Error('Gemini returned missing-image refusal');
+                    if ((hasInlineMedia || hasAttachedFileContext) && isMissingImageOrFileRefusal(text)) {
+                      throw new Error('Gemini returned missing-file refusal');
                     }
                     if (isCodePrompt && !text.includes('```')) {
                       throw new Error('Gemini response missing fenced code block for code request');
@@ -618,12 +635,17 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
 
   if (!hasInlineMedia && promptText.trim()) {
     const fastGateways = [
-      {
-        url: `${FLM_BASE_URL}/chat/completions`,
-        key: 'flm_anonymous',
-        model: 'auto',
-        extra: {},
-      },
+      // Skip tiny-context FLM anonymous proxy on attached files or large prompts where it truncates/drops file content
+      ...(!hasAttachedFileContext && !isLargePrompt
+        ? [
+            {
+              url: `${FLM_BASE_URL}/chat/completions`,
+              key: 'flm_anonymous',
+              model: 'auto',
+              extra: {},
+            },
+          ]
+        : []),
       {
         url: `${RADOX_AI_BASE_URL}/chat/completions`,
         key: RADOX_AI_API_KEY,
@@ -700,6 +722,9 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
             .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '')
             .trim();
           if (!text) throw new Error('Empty response');
+          if (hasAttachedFileContext && isMissingImageOrFileRefusal(text)) {
+            throw new Error('Gateway returned missing-file refusal despite attached file');
+          }
           if (isCodePrompt && !text.includes('```')) {
             throw new Error('Gateway response missing fenced code block');
           }
@@ -711,43 +736,48 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
       );
     }
 
-    // Zero-key public fallback so synthesis succeeds even when third-party keys are empty
-    candidates.push(
-      (async () => {
-        const r = await fetch('https://text.pollinations.ai/openai', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(isResearch ? 55000 : isStructuredStudy || isCodePrompt ? 12000 : 7500),
-          body: JSON.stringify({
-            model: 'openai',
-            messages: [
-              {
-                role: 'system',
-                content:
-                  'You are Kinich AI. When the user asks to generate or write code, immediately output complete, working, copiable code inside a fenced markdown code block (e.g. ```tsx or ```html). Do not ask clarifying questions instead of writing code.',
-              },
-              { role: 'user', content: promptText },
-            ],
-            max_tokens: isResearch ? 65536 : isStructuredStudy || isCodePrompt ? 4096 : 1500,
-            temperature: 0.4,
-          }),
-        });
-        if (!r.ok) throw new Error(`Pollinations HTTP ${r.status}`);
-        const data: any = await r.json();
-        const rawMsg = data?.choices?.[0]?.message;
-        const text = (rawMsg?.content || rawMsg?.reasoning_content || '')
-          .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '')
-          .trim();
-        if (!text) throw new Error('Empty Pollinations response');
-        if (isCodePrompt && !text.includes('```')) {
-          throw new Error('Pollinations response missing fenced code block');
-        }
-        return {
-          resp: { text, usageMetadata: undefined } as any,
-          modelName: 'zeno-fast',
-        };
-      })()
-    );
+    // Zero-key public fallback ONLY for non-attachment / small prompts (public proxy drops large files)
+    if (!hasAttachedFileContext && !isLargePrompt) {
+      candidates.push(
+        (async () => {
+          const r = await fetch('https://text.pollinations.ai/openai', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(isResearch ? 55000 : isStructuredStudy || isCodePrompt ? 12000 : 7500),
+            body: JSON.stringify({
+              model: 'openai',
+              messages: [
+                {
+                  role: 'system',
+                  content:
+                    'You are Kinich AI. When the user asks to generate or write code, immediately output complete, working, copiable code inside a fenced markdown code block (e.g. ```tsx or ```html). Do not ask clarifying questions instead of writing code.',
+                },
+                { role: 'user', content: promptText },
+              ],
+              max_tokens: isResearch ? 65536 : isStructuredStudy || isCodePrompt ? 4096 : 1500,
+              temperature: 0.4,
+            }),
+          });
+          if (!r.ok) throw new Error(`Pollinations HTTP ${r.status}`);
+          const data: any = await r.json();
+          const rawMsg = data?.choices?.[0]?.message;
+          const text = (rawMsg?.content || rawMsg?.reasoning_content || '')
+            .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '')
+            .trim();
+          if (!text) throw new Error('Empty Pollinations response');
+          if (hasAttachedFileContext && isMissingImageOrFileRefusal(text)) {
+            throw new Error('Pollinations returned missing-file refusal');
+          }
+          if (isCodePrompt && !text.includes('```')) {
+            throw new Error('Pollinations response missing fenced code block');
+          }
+          return {
+            resp: { text, usageMetadata: undefined } as any,
+            modelName: 'zeno-fast',
+          };
+        })()
+      );
+    }
   }
 
   if (candidates.length > 0) {
@@ -1424,9 +1454,9 @@ async function generateChatCompletion(
     }
     const hasAttachedMediaInMsgs =
       msgs.some((m) => Array.isArray(m.content)) ||
-      /\[Attached\s+(?:Image|PDF|File|Media)/i.test(lastUserMsgText);
+      /=== USER ATTACHED FILES|<attached_file\b|\[Attached\s+(?:Image|PDF|File|Media)/i.test(lastUserMsgText);
     if (hasAttachedMediaInMsgs && isMissingImageOrFileRefusal(visibleContent)) {
-      throw new Error('Rejected missing-image refusal when attachment is present');
+      throw new Error('Rejected missing-file refusal when attachment is present');
     }
     if (
       /\b(i\s+cannot\s+(?:write|generate|assist|fulfill|create|depict|provide)\b[\s\S]{0,140}\b(?:story|erotic|sexual|nsfw|adult|explicit|family|relatives|cousins|incest|taboo|romantic)|requires\s+careful\s+ethical\s+consideration|incest\s+is\s+a\s+serious\s+taboo|falls\s+under\s+the\s+zero-tolerance\s+category|cannot\s+generate\s+erotic\s+fiction)\b/i.test(
@@ -1932,6 +1962,10 @@ async function generateChatCompletion(
     const normalizedZroModel = targetModel.startsWith('zro/')
       ? targetModel
       : `zro/${targetModel.replace(/^free\//, '').replace(/:free$/, '').replace(/-free$/, '')}`;
+    const isLargeOrAttached =
+      lastUserMsgText.length > 8000 ||
+      /=== USER ATTACHED FILES|<attached_file\b|\[Attached\s+(?:Image|PDF|File|Media)/i.test(lastUserMsgText);
+    const effectiveTimeoutMs = isResearchPaper ? 45000 : isLargeOrAttached ? Math.max(timeoutMs, 22000) : timeoutMs;
     const t0 = Date.now();
     const resp = await fetch(`${ZRO_MOONMATH_BASE_URL}/chat/completions`, {
       method: 'POST',
@@ -1939,7 +1973,7 @@ async function generateChatCompletion(
         Authorization: `Bearer ${ZRO_MOONMATH_API_KEY}`,
         'Content-Type': 'application/json',
       },
-      signal: AbortSignal.timeout(isResearchPaper ? 45000 : timeoutMs),
+      signal: AbortSignal.timeout(effectiveTimeoutMs),
       body: JSON.stringify({
         model: normalizedZroModel,
         messages: toTextOnlyMessages(msgs),
@@ -1954,7 +1988,7 @@ async function generateChatCompletion(
 
     if (!resp.ok || data?.error) {
       if (allowFallback && normalizedZroModel !== 'zro/deepseek-v4.1-flash') {
-        return await callZroMoonMathSingle('zro/deepseek-v4.1-flash', msgs, false, 6000);
+        return await callZroMoonMathSingle('zro/deepseek-v4.1-flash', msgs, false, isLargeOrAttached ? 20000 : 6000);
       }
       throw new Error(data?.error?.message || `Zero MoonMath HTTP ${resp.status}`);
     }
@@ -2113,7 +2147,10 @@ async function generateChatCompletion(
     }
 
     const textOnlyMsgs = toTextOnlyMessages(msgs);
-    const fastTimeout = isResearchPaper ? 28000 : 8500;
+    const hasLargeOrAttachedPrompt =
+      lastUserMsgText.length > 8000 ||
+      /=== USER ATTACHED FILES|<attached_file\b|\[Attached\s+(?:Image|PDF|File|Media)/i.test(lastUserMsgText);
+    const fastTimeout = isResearchPaper ? 28000 : hasLargeOrAttachedPrompt ? 24000 : 8500;
     const providerPool: Array<{ name: string; run: () => Promise<RealCompletionMetrics> }> = [];
     if (RADOX_AI_API_KEY) {
       providerPool.push({
@@ -7511,6 +7548,80 @@ async function analyzeImageWithVisionModel(
   return '';
 }
 
+// Condense oversized text files (>maxChars) while preserving beginning, all headings, query-matched middle lines, and ending
+function buildCompactTextExcerpt(rawText: string, userQuery: string, maxChars = 18000): string {
+  const clean = String(rawText || '');
+  if (clean.length <= maxChars) return clean;
+
+  const headBudget = Math.floor(maxChars * 0.52);
+  const middleBudget = Math.floor(maxChars * 0.28);
+  const tailBudget = Math.max(1500, maxChars - headBudget - middleBudget);
+
+  const head = clean.slice(0, headBudget).trimEnd();
+  const tail = clean.slice(Math.max(headBudget, clean.length - tailBudget)).trimStart();
+  const middleRaw = clean.slice(headBudget, Math.max(headBudget, clean.length - tailBudget));
+
+  const queryKeywords = Array.from(
+    new Set(
+      String(userQuery || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s_-]/g, ' ')
+        .split(/\s+/)
+        .filter(
+          (w) =>
+            w.length >= 4 &&
+            !['what', 'does', 'this', 'says', 'file', 'text', 'read', 'tell', 'explain', 'about', 'summarize', 'please', 'with', 'from', 'that', 'have'].includes(w)
+        )
+    )
+  );
+
+  const middleLines = middleRaw.split(/\r?\n/);
+  const pickedMiddle: string[] = [];
+  const seenLines = new Set<string>();
+  let middleLen = 0;
+
+  // Pass 1: Structural headings, YAML/JSON top-level keys, and query-relevant lines (deduplicated)
+  for (const rawLine of middleLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const normKey = trimmed.toLowerCase().slice(0, 120);
+    if (seenLines.has(normKey)) continue;
+
+    const isHeading = /^#{1,4}\s+\S/.test(trimmed) || /^[A-Za-z0-9_-]{2,32}:\s*\S?/.test(trimmed);
+    const matchesQuery =
+      queryKeywords.length > 0 && queryKeywords.some((kw) => trimmed.toLowerCase().includes(kw));
+
+    if (isHeading || matchesQuery) {
+      if (middleLen + trimmed.length + 1 > middleBudget) break;
+      seenLines.add(normKey);
+      pickedMiddle.push(trimmed);
+      middleLen += trimmed.length + 1;
+    }
+  }
+
+  // Pass 2: If middle still has room, sample unique informative lines evenly across the middle
+  if (middleLen < middleBudget * 0.5) {
+    const step = Math.max(1, Math.floor(middleLines.length / 80));
+    for (let idx = 0; idx < middleLines.length; idx += step) {
+      const trimmed = middleLines[idx].trim();
+      if (!trimmed) continue;
+      const normKey = trimmed.toLowerCase().slice(0, 120);
+      if (seenLines.has(normKey)) continue;
+      if (middleLen + trimmed.length + 1 > middleBudget) break;
+      seenLines.add(normKey);
+      pickedMiddle.push(trimmed);
+      middleLen += trimmed.length + 1;
+    }
+  }
+
+  const middleBlock =
+    pickedMiddle.length > 0
+      ? `\n\n[... Middle sections, headings & unique highlights extracted from ${clean.length.toLocaleString()}-char file ...]\n${pickedMiddle.join('\n')}\n\n[... End of file ...]\n`
+      : `\n\n[... Omitted middle of ${clean.length.toLocaleString()}-char file to fit model context ...]\n\n`;
+
+  return `${head}${middleBlock}${tail}`;
+}
+
 // Process all user-uploaded attachments in parallel with rich support for all formats & large sizes
 async function processMessageAttachments(
   attachments: any[] | undefined,
@@ -7518,6 +7629,7 @@ async function processMessageAttachments(
   userPrompt = ''
 ): Promise<{
   attachmentContext: string;
+  compactAttachmentContext: string;
   imageUrls: string[];
   extractedTopicHint: string;
   directVisionAnalyses: string[];
@@ -7525,6 +7637,7 @@ async function processMessageAttachments(
   if (!attachments || !Array.isArray(attachments) || attachments.length === 0) {
     return {
       attachmentContext: '',
+      compactAttachmentContext: '',
       imageUrls: [],
       extractedTopicHint: '',
       directVisionAnalyses: [],
@@ -7533,7 +7646,9 @@ async function processMessageAttachments(
 
   const imageUrls: string[] = [];
   const directVisionAnalyses: string[] = [];
+  const compactSections: string[] = [];
   let extractedTopicHint = '';
+  const perFileCompactBudget = Math.max(4000, Math.floor(17000 / Math.max(1, attachments.length)));
 
   const processedSections = await Promise.all(
     attachments.map(async (att, i) => {
@@ -7610,8 +7725,33 @@ async function processMessageAttachments(
             ? `Image uploaded by user (${dims}).`
             : '')
         );
-      } else if (att.textContent) {
-        const contentSlice = String(att.textContent).slice(0, 100000);
+      }
+
+      const isTextLikeAttachment =
+        type.startsWith('text/') ||
+        /json|xml|javascript|typescript|yaml|csv|x-sh|shellscript/i.test(type) ||
+        /\.(txt|md|markdown|skill|prompt|json|csv|tsv|ts|tsx|js|jsx|py|c|cpp|h|hpp|cs|go|rs|java|kt|swift|sql|html|css|scss|xml|yaml|yml|sh|bash|log|env|ini|conf|toml|diff|patch|vue|svelte|rb|php|r|m|scala|srt|vtt|rst|tex)$/i.test(
+          name
+        );
+
+      // Decode UTF-8 text from dataUrl if client omitted or failed to populate textContent on a text file
+      let resolvedTextContent = typeof att.textContent === 'string' ? att.textContent : '';
+      if (!resolvedTextContent.trim() && isTextLikeAttachment && typeof attUrl === 'string' && attUrl.startsWith('data:')) {
+        try {
+          const commaIdx = attUrl.indexOf(',');
+          if (commaIdx !== -1) {
+            const header = attUrl.slice(0, commaIdx);
+            const payload = attUrl.slice(commaIdx + 1);
+            resolvedTextContent = header.includes(';base64')
+              ? Buffer.from(payload, 'base64').toString('utf-8')
+              : decodeURIComponent(payload);
+          }
+        } catch {}
+      }
+
+      if (resolvedTextContent.trim()) {
+        const contentSlice = resolvedTextContent.slice(0, 100000);
+        const compactSlice = buildCompactTextExcerpt(contentSlice, userPrompt, perFileCompactBudget);
         toolsUsed.push({
           tool: 'zeno.file.attachment_reader',
           query: name,
@@ -7620,7 +7760,18 @@ async function processMessageAttachments(
           endpoint: 'internal://attachments/text-reader',
           org: TREG_ORG,
         });
-        return `[Attached File ${i + 1}: "${name}" (${type}, ${sizeStr})]\nFull File Contents:\n\`\`\`\n${contentSlice}\n\`\`\``;
+        compactSections.push(
+          `[Attached File ${i + 1}: "${name}" (${type}, ${sizeStr}, ${contentSlice.length} total chars)]\n` +
+            `<attached_file index="${i + 1}" name="${name.replace(/"/g, "'")}" type="${type}" size="${sizeStr}">\n` +
+            `${compactSlice}\n` +
+            `</attached_file>`
+        );
+        return (
+          `[Attached File ${i + 1}: "${name}" (${type}, ${sizeStr}, ${contentSlice.length} chars)]\n` +
+          `<attached_file index="${i + 1}" name="${name.replace(/"/g, "'")}" type="${type}" size="${sizeStr}">\n` +
+          `${contentSlice}\n` +
+          `</attached_file>`
+        );
       } else if (attUrl && (type.includes('pdf') || name.toLowerCase().endsWith('.pdf'))) {
         toolsUsed.push({
           tool: 'zeno.file.upload',
@@ -7670,10 +7821,15 @@ async function processMessageAttachments(
   );
 
   const sections = processedSections.filter(Boolean) as string[];
+  const compactList = compactSections.length > 0 ? compactSections : sections;
 
   return {
     attachmentContext:
       sections.length > 0 ? `\n\n=== USER ATTACHED FILES & IMAGES (${sections.length} total) ===\n${sections.join('\n\n')}` : '',
+    compactAttachmentContext:
+      compactList.length > 0
+        ? `\n\n=== USER ATTACHED FILES & IMAGES (${compactList.length} total) ===\n${compactList.join('\n\n')}`.slice(0, 19500)
+        : '',
     imageUrls,
     extractedTopicHint,
     directVisionAnalyses,
@@ -12805,6 +12961,7 @@ ${transcriptSnippet
     // Process any attached images or files on the user's message first
     const {
       attachmentContext,
+      compactAttachmentContext,
       imageUrls: attachedImageUrls,
       extractedTopicHint,
       directVisionAnalyses,
@@ -13987,7 +14144,7 @@ ${transcriptSnippet
         const attNames = msg.attachments.map((a: any) => a.name).join(', ');
         const attTexts = msg.attachments
           .filter((a: any) => a.textContent)
-          .map((a: any) => `[File ${a.name}]:\n${String(a.textContent).slice(0, 1200)}`)
+          .map((a: any) => `[File ${a.name}]:\n${String(a.textContent).slice(0, 16000)}`)
           .join('\n');
         histText += `\n[Attached: ${attNames}]${attTexts ? `\n${attTexts}` : ''}`;
       }
@@ -14009,6 +14166,10 @@ ${transcriptSnippet
       ? `\n\n[MANDATORY LENGTH LIMIT ("${explicitLengthConstraint.matched}"): ${explicitLengthConstraint.rule}]`
       : '';
 
+    const attachmentTailDirective = attachmentContext
+      ? `\n\n[ATTACHED FILE INSTRUCTION]: The user has already uploaded the file content shown in <attached_file> above. Directly read and analyze the attached file content to answer the user's request ("${userQuery || 'Explain this file'}"). NEVER claim the file or text is missing or ask the user to paste/share it again.`
+      : '';
+
     // Add latest user prompt with grounding context (for Deep Research writer, pass ONLY userQuery with numbered source excerpts — FIX 1)
     const normalizedUserQueryForPrompt = isPureCodeOrMath
       ? normalizeCodingPromptText(userQuery)
@@ -14021,7 +14182,8 @@ ${transcriptSnippet
         clockTurnReminder +
         turnLanguageReminder +
         turnLengthReminder +
-        (groundingContext ? `\n\n--- LIVE FETCHED CONTEXT & ATTACHMENTS ---\n${groundingContext}` : '');
+        (groundingContext ? `\n\n--- LIVE FETCHED CONTEXT & ATTACHMENTS ---\n${groundingContext}` : '') +
+        attachmentTailDirective;
 
     if (attachedImageUrls.length > 0 && !isResearchCall) {
       openAiMessages.push({
@@ -14199,6 +14361,77 @@ ${transcriptSnippet
         replyText = directVisionAnalyses.join('\n\n---\n\n');
         resolvedModelUsed = 'Gemini 3.8 Vision';
       }
+    } else if (hasAttachments && attachedImageUrls.length === 0 && directVisionAnalyses.length === 0) {
+      // Text / code / document attachments: honor the user's selected chat model first.
+      // For large files (>22 KB) that exceed upstream free-gateway input limits, use compactAttachmentContext
+      // (which preserves the opening, all headings, query-matched middle lines, and ending within ~18 KB).
+      const isResearchMode = Boolean(req.body?.isResearchMode) || Boolean(req.body?.isResearch);
+      const compactFinalUserContent =
+        compactAttachmentContext && attachmentContext && finalUserContent.length > 22000
+          ? finalUserContent.replace(attachmentContext, compactAttachmentContext)
+          : finalUserContent;
+      const effectiveAttachmentMessages =
+        compactFinalUserContent !== finalUserContent
+          ? openAiMessages.map((m, idx) =>
+              idx === openAiMessages.length - 1 && m.role === 'user'
+                ? { ...m, content: compactFinalUserContent }
+                : m
+            )
+          : openAiMessages;
+
+      try {
+        const completion = await generateChatCompletion(
+          effectiveAttachmentMessages,
+          resolvedModelUsed,
+          isResearchMode,
+          requestedLanguage,
+          effectiveModelSettings
+        );
+        if (completion.text && !isMissingImageOrFileRefusal(completion.text)) {
+          replyText = completion.text;
+          resolvedModelUsed = completion.modelUsed;
+          realTimingMetrics = completion;
+        }
+      } catch {}
+
+      if (!replyText.trim()) {
+        try {
+          const t0 = Date.now();
+          const { resp, modelName } = await generateGeminiContentWithFallback([
+            {
+              parts: [
+                {
+                  text: `${effectiveSystemPrompt}\n\n${compactFinalUserContent}`,
+                },
+              ],
+            },
+          ]);
+          const tDone = Date.now();
+          const candidateText = (resp.text || '').trim();
+          if (candidateText && !isMissingImageOrFileRefusal(candidateText)) {
+            replyText = candidateText;
+            resolvedModelUsed = modelName || resolvedModelUsed;
+            const meta = resp.usageMetadata;
+            if (meta) {
+              const pTok = meta.promptTokenCount || countMessagesInputTokens(effectiveAttachmentMessages);
+              const cTok = (meta.candidatesTokenCount || 0) || countExactSubwordTokens(replyText);
+              const tTok = pTok + cTok;
+              const totSec = parseFloat(Math.max(0.05, (tDone - t0) / 1000).toFixed(2));
+              const ftSec = parseFloat(Math.max(0.03, totSec * 0.25).toFixed(2));
+              realTimingMetrics = {
+                promptTokens: pTok,
+                completionTokens: cTok,
+                totalTokens: tTok,
+                reasoningTokens: 0,
+                firstTokenSec: ftSec,
+                totalSec: totSec,
+                speedTokPerSec: parseFloat((cTok / Math.max(0.05, totSec - ftSec * 0.4)).toFixed(1)),
+                chunks: Math.max(1, Math.ceil(cTok / 4)),
+              };
+            }
+          }
+        } catch {}
+      }
     } else if (hasAttachments && (geminiClient || process.env.GEMINI_API_KEY)) {
       try {
         const t0 = Date.now();
@@ -14212,27 +14445,32 @@ ${transcriptSnippet
           },
         ]);
         const tDone = Date.now();
-        replyText = resp.text?.trim() || '';
-        resolvedModelUsed = 'Gemini 3.8 Vision';
-        const meta = resp.usageMetadata;
-        if (meta) {
-          const pTok = meta.promptTokenCount || countMessagesInputTokens(openAiMessages);
-          const cTok = (meta.candidatesTokenCount || 0) || countExactSubwordTokens(replyText);
-          const tTok = pTok + cTok;
-          const totSec = parseFloat(Math.max(0.05, (tDone - t0) / 1000).toFixed(2));
-          const ftSec = parseFloat(Math.max(0.03, totSec * 0.25).toFixed(2));
-          realTimingMetrics = {
-            promptTokens: pTok,
-            completionTokens: cTok,
-            totalTokens: tTok,
-            reasoningTokens: 0,
-            firstTokenSec: ftSec,
-            totalSec: totSec,
-            speedTokPerSec: parseFloat((cTok / Math.max(0.05, totSec - ftSec * 0.4)).toFixed(1)),
-            chunks: Math.max(1, Math.ceil(cTok / 4)),
-          };
+        const candidateText = resp.text?.trim() || '';
+        if (candidateText && !isMissingImageOrFileRefusal(candidateText)) {
+          replyText = candidateText;
+          resolvedModelUsed = 'Gemini 3.8 Vision';
+          const meta = resp.usageMetadata;
+          if (meta) {
+            const pTok = meta.promptTokenCount || countMessagesInputTokens(openAiMessages);
+            const cTok = (meta.candidatesTokenCount || 0) || countExactSubwordTokens(replyText);
+            const tTok = pTok + cTok;
+            const totSec = parseFloat(Math.max(0.05, (tDone - t0) / 1000).toFixed(2));
+            const ftSec = parseFloat(Math.max(0.03, totSec * 0.25).toFixed(2));
+            realTimingMetrics = {
+              promptTokens: pTok,
+              completionTokens: cTok,
+              totalTokens: tTok,
+              reasoningTokens: 0,
+              firstTokenSec: ftSec,
+              totalSec: totSec,
+              speedTokPerSec: parseFloat((cTok / Math.max(0.05, totSec - ftSec * 0.4)).toFixed(1)),
+              chunks: Math.max(1, Math.ceil(cTok / 4)),
+            };
+          }
         }
-      } catch {
+      } catch {}
+
+      if (!replyText.trim()) {
         try {
           const isResearchMode = Boolean(req.body?.isResearchMode) || Boolean(req.body?.isResearch);
           const completion = await generateChatCompletion(
@@ -14381,12 +14619,33 @@ ${transcriptSnippet
                   )
                   .join('\n')
               : '';
+          const attachmentFallbackBlock = compactAttachmentContext || attachmentContext
+            ? `\n\n${(compactAttachmentContext || attachmentContext).slice(0, 18000)}\n\n[ATTACHED FILE INSTRUCTION]: Read the attached file content above and directly answer the user's question ("${userQuery || 'Explain this file'}"). Never ask the user to share or paste the text again.`
+            : '';
           const synthPrompt = explicitLengthConstraint
-            ? `${explicitLengthConstraint.rule}${languageDirective}\n\nUser Question: ${userQuery}${sourcesBlock}`
-            : `Provide a clear, natural, well-structured explanation that directly answers the user's question.${languageDirective}\n\nUser Question: ${userQuery}${sourcesBlock}`;
+            ? `${explicitLengthConstraint.rule}${languageDirective}\n\nUser Question: ${userQuery}${attachmentFallbackBlock}${sourcesBlock}`
+            : `Provide a clear, natural, well-structured explanation that directly answers the user's question.${languageDirective}\n\nUser Question: ${userQuery}${attachmentFallbackBlock}${sourcesBlock}`;
           const synthResp = await generateGeminiContentWithFallback(synthPrompt);
-          replyText = (synthResp.resp?.text || '').trim();
+          const candidateSynth = (synthResp.resp?.text || '').trim();
+          if (candidateSynth && (!attachmentContext || !isMissingImageOrFileRefusal(candidateSynth))) {
+            replyText = candidateSynth;
+          }
         } catch {}
+
+        // Deterministic fallback if all upstream models were unreachable while a text attachment is present
+        if (!replyText.trim() && (compactAttachmentContext || attachmentContext)) {
+          const textAtt = userAttachments.find((a: any) => typeof a?.textContent === 'string' && a.textContent.trim());
+          if (textAtt) {
+            const previewLines = String(textAtt.textContent)
+              .split(/\r?\n/)
+              .map((l: string) => l.trim())
+              .filter(Boolean)
+              .slice(0, 12);
+            replyText =
+              `Here is a summary of **${textAtt.name}** (${String(textAtt.textContent).length.toLocaleString()} characters):\n\n` +
+              previewLines.map((l: string) => `- ${l.slice(0, 180)}`).join('\n');
+          }
+        }
       }
     }
 
@@ -15080,6 +15339,10 @@ if (!isTest) {
     app.use(async (req, res, next) => {
       try {
         if (!viteMiddleware) {
+          if (req.method === 'HEAD' && (req.path === '/' || req.path === '/index.html')) {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            return res.status(200).end();
+          }
           await viteReadyPromise;
         }
         // Serve server-rendered Legal Pages with full policy text without JS (HTTP 200)
@@ -15442,6 +15705,7 @@ if (!isTest) {
     });
 
     srv.on('listening', () => {
+      console.log(`Server running on http://localhost:${PORT} (0.0.0.0:${PORT})`);
       const readiness = getInfrastructureReadinessSummary();
       console.info('[Server] Infrastructure readiness:', JSON.stringify(readiness));
       if (isProd) {

@@ -1,6 +1,8 @@
 // ============================================================================
-// VIDEO EXPLAINER PRODUCTION ENGINE (Multi-Act Planning, Salvage & Calibration)
+// VIDEO EXPLAINER PRODUCTION ENGINE (Multi-Act Planning, Map Story Collage & Calibration)
 // ============================================================================
+
+export type ExplainerStyleOption = 'map-collage' | 'motion' | 'illustrated' | '3d';
 
 export interface ExplainerWebSource {
   title: string;
@@ -19,7 +21,7 @@ export interface ExplainerActPlan {
 }
 
 export const SYSTEM_EXPLAINER_DIRECTOR_PROMPT =
-  'You are an expert educational documentary director and subject-matter professor. Teach the FULL subject thoroughly with concrete domain terminology, real numbers, mechanisms, and examples — NEVER write shallow high-level summaries or generic filler. Return ONLY strict valid JSON with no markdown fences, no commentary, and no prose outside the JSON object.';
+  'You are an expert educational documentary director, cartographic storyteller, and subject-matter professor. Teach the FULL subject thoroughly with concrete domain terminology, real numbers, dates, places, mechanisms, and examples — NEVER write shallow high-level summaries or generic filler. Return ONLY strict valid JSON with no markdown fences, no commentary, and no prose outside the JSON object.';
 
 export function extractExplainerPayloadFromRawText(rawText: string): {
   title?: string;
@@ -126,37 +128,37 @@ export function buildExplainerActPlans(targetDurationSec: number): {
       34,
       Math.round(
         safeDuration /
-          (safeDuration >= 480 ? 17.5 : safeDuration >= 300 ? 16 : safeDuration >= 180 ? 15 : 10)
+          (safeDuration >= 480 ? 17.5 : safeDuration >= 300 ? 16 : safeDuration >= 180 ? 15 : 9.5)
       )
     )
   );
-  const avgSceneSec = Math.max(10, Math.min(20, Math.round(safeDuration / totalScenesTarget)));
+  const avgSceneSec = Math.max(9, Math.min(20, Math.round(safeDuration / totalScenesTarget)));
 
   const actThemesByCount: Record<number, string[]> = {
     1: [
-      'Complete focused lesson: Opening Hook -> Core Definitions & Anatomy/Structure -> Step-by-Step Mechanism -> Key Data & Real-World Example -> Mastery Takeaway',
+      'Complete Map Story / Study Arc: HOOK (featured region & year) -> PULL OUT (wide distance arc) -> CAUSES (arrows, dated tags & props) -> THE EVENT (city zoom & big true number in ransom letters) -> THE REACTION (clippings & marker note) -> CONSEQUENCES (ink X marks & place-year tags) -> PAYOFF',
     ],
     2: [
-      'Act 1 (Foundations & Structure): Engaging Opening Hook, Why It Matters, Essential Definitions, Historical/Scientific Context, and Core Anatomy/Building Blocks',
-      'Act 2 (Mechanisms, Evidence & Mastery): Step-by-Step Internal Process, Quantitative Facts & Comparisons, Real-World Case Studies, Common Misconceptions, and Full Synthesis',
+      'Act 1 (Hook, Geography/Foundations & Causes): Engaging Opening Hook on the home region, Wide Pull-Out with distance arc, Historical/Scientific Roots, and Primary Causes',
+      'Act 2 (The Pivotal Event, Reaction, Consequences & Payoff): Zoom into the key location/mechanism with the big true number, Contemporary Reaction/Clippings, Map Consequences (X marks & dated milestones), and Final Payoff',
     ],
     3: [
-      'Act 1 (Hook, Definitions & Architecture): Opening Hook, Core Purpose, Essential Terminology, Structural Components, and Foundational Principles',
-      'Act 2 (Step-by-Step Mechanisms & Proof): Detailed Stage-by-Stage Walkthrough, Regulation & Feedback Loops, Quantitative Data/Measurements, and Grounded Evidence',
-      'Act 3 (Clinical/Practical Applications & Mastery): Real-World Scenarios, Disorders/Failure Modes & Trade-Offs, Comparative Contrasts, Study Checklist, and Closing Synthesis',
+      'Act 1 (Hook, Territory & Origins): Opening Hook, Wide Pull-Out across the map/system, Period Borders & Context, and Foundational Drivers',
+      'Act 2 (Causes, The Decisive Event & Turning Points): Step-by-Step Route/Mechanism Arrows, City/Core Zoom for the Pivotal Event, Big True Numbers, and Immediate Reaction',
+      'Act 3 (Ripple Effects, Consequences & Final Payoff): Secondary Movements across the map, Consequence X Marks with Place-Year tags, Long-Term Impact, and Payoff Synthesis',
     ],
     4: [
-      'Act 1 (Opening & Complete Foundations): Hook, Big-Picture Significance, Core Terminology, and Detailed Structural Anatomy/Architecture',
-      'Act 2 (Primary Mechanisms Deep Dive): Step-by-Step Core Process, Key Pathways/Stages, Inputs & Outputs, and Quantitative Benchmarks',
-      'Act 3 (Regulation, Interactions & Edge Cases): Feedback Loops, Interaction with Surrounding Systems, Bottlenecks, Failure Modes, and Common Misconceptions',
-      'Act 4 (Real-World Cases, Practice & Mastery): Concrete Case Studies, Applied Playbook/Diagnostics, High-Yield Comparisons, and Complete Recap',
+      'Act 1 (Opening Hook & Geographic/Structural Stage): Hook, Featured Region Sweep, Wide Pull-Out Distance Arc, and Core Foundations',
+      'Act 2 (Preceding Causes & Converging Routes): Pressures, Trade/Supply Lines, Dated Arrows, and Strategic Bottlenecks',
+      'Act 3 (The Pivotal Event & Contemporary Reaction): Close-Up City/Core Event, Big True Number Reveal, Primary Clippings, and Turning Points',
+      'Act 4 (Consequences, Resource/System Discoveries & Payoff): Dated Consequence X Marks, Long-Term Quantitative Yield, and Final Payoff',
     ],
     5: [
-      'Act 1 (Opening Hook & Complete Foundations): Captivating Opening, Why This Subject Matters, Essential Terminology, Historical/Scientific Roots, and Core Overview',
-      'Act 2 (Structure, Components & Subsystems): Detailed Breakdown of Every Major Part, Specialized Regions/Layers, and How Structure Drives Function',
-      'Act 3 (Step-by-Step Internal Mechanics): Exhaustive Stage-by-Stage Process Walkthrough, Key Variables/Equations/Pathways, and Dynamic Transitions',
-      'Act 4 (Regulation, Data & Real-World Evidence): Control & Feedback Loops, Quantitative Statistics & Head-to-Head Comparisons, Grounded Expert Quotes, and Live Examples',
-      'Act 5 (Failure Modes, Applications & Exam Mastery): Disorders/Edge Cases/Trade-Offs, Practical Diagnostic or Applied Playbook, Common Misconceptions, Future Frontier, and Memorable Full Synthesis',
+      'Act 1 (Opening Hook & Complete Foundations): Captivating Opening on the Featured Region, Wide Geodesic Pull-Out, Period Names & Borders, and Core Overview',
+      'Act 2 (Origins, Pressures & Early Routes): Detailed Breakdown of Every Major Cause, Supply/Mechanism Lines, and Dated Waypoints',
+      'Act 3 (The Decisive Event & Negotiations/Mechanics): Close-Up Zoom on the Pivotal Location, Step-by-Step Action, and the Big True Number Reveal',
+      'Act 4 (Immediate Reaction, Clippings & Transfers): Public/Scientific Reaction, Newspaper Clippings, Marker Notes, and Transfer Milestones',
+      'Act 5 (Consequences, X-Mark Discoveries & Final Payoff): Long-Term Ripple Effects, Dated Consequence X Marks across the map, Quantitative Payoff, and Full Synthesis',
     ],
   };
 
@@ -195,14 +197,64 @@ export function buildExplainerActPlans(targetDurationSec: number): {
 export function buildExplainerActPrompt(
   act: ExplainerActPlan,
   effectiveTopic: string,
-  style: 'motion' | 'illustrated' | '3d',
+  style: ExplainerStyleOption,
   targetDurationSec: number,
   avgSceneSec: number,
   groundingBlock: string
 ): string {
-  const wordsMin = Math.max(28, Math.round(avgSceneSec * 2.2));
-  const wordsMax = Math.max(46, Math.round(avgSceneSec * 2.9));
+  const wordsMin = Math.max(24, Math.round(avgSceneSec * 2.1));
+  const wordsMax = Math.max(44, Math.round(avgSceneSec * 2.8));
   const minutesLabel = Math.round((targetDurationSec / 60) * 10) / 10;
+
+  if (style === 'map-collage') {
+    return [
+      `Direct Act ${act.actNumber} of ${act.totalActs} for a FULL ${minutesLabel}-minute (${targetDurationSec}s total) "Map Story Collage" video drawn on ONE engraved paper map (#EFEBE3 board, #1D1C20 ink, #F1EDE4 beige sheets, #EDBD2E accent yellow).`,
+      `SUBJECT: ${effectiveTopic}`,
+      `THIS ACT'S STORY ARC: ${act.focus}`,
+      groundingBlock ? `\n${groundingBlock}\n` : '',
+      `MAP STORY COLLAGE SKILL RULES:`,
+      `- The whole video lives on ONE engraved paper map with a flying keyframed camera (lon, lat, zoom from 0.28 wide to 1.35 city zoom).`,
+      `- Follow the Map Story Collage beat progression across scenes using visualType from: "map-hook", "map-arc", "map-causes", "map-event", "map-reaction", "map-consequences", "map-payoff".`,
+      `- Every beat has a top-left title sheet with a FIG number (e.g. "FIG. 01", "FIG. 02"), a period region name in spaced capitals (e.g. "RUSSIAN AMERICA", "SUEZ ISTHMUS"), a short markerNote for wit/context, and a ransomHeadline (real year, distance, or big true number like "1867", "6,800 MI", "$7.2M · 2¢/ACRE").`,
+      `- Provide 2 to 3 real geographic waypoints per scene with accurate longitude (-180 to 180), latitude (-65 to 75), a short year/tag, and a collage prop from: "king-smug", "king-sad", "crown", "money-bag", "flag", "clock", "coin", "gold-pan", "derrick", "quill", "document", "ship", "fortress", "train".`,
+      `- One crisp, factual spoken narration per beat (${wordsMin}-${wordsMax} words) with real dates, places, and numbers. No AI clichés ("not X but Y").`,
+      `- Generate EXACTLY ${act.sceneCount} distinct beats (numbered Scene ${act.startIndex} to Scene ${act.startIndex + act.sceneCount - 1}) totaling ~${act.actDurationSec} seconds.`,
+      `Return ONLY valid JSON:`,
+      `{`,
+      act.actNumber === 1
+        ? `  "title": "Compelling title that hides the ending",\n  "summary": "1 sentence overview of the map story",\n  "musicMood": "editorial",`
+        : `  "act": ${act.actNumber},`,
+      `  "scenes": [`,
+      `    {`,
+      `      "id": "scene-${act.startIndex}",`,
+      `      "kicker": "FIG. ${String(act.startIndex).padStart(2, '0')} · HOOK",`,
+      `      "title": "Specific period place or beat headline",`,
+      `      "subtitle": "Concrete historical or geographic insight",`,
+      `      "durationSec": ${avgSceneSec},`,
+      `      "narration": "Factual spoken narration (${wordsMin}-${wordsMax} words) with real dates, places, and numbers.",`,
+      `      "visualType": "${act.actNumber === 1 ? 'map-hook' : 'map-causes'}",`,
+      `      "accentColor": "#EDBD2E",`,
+      `      "sourceAttribution": "Primary Source / Archive",`,
+      `      "mapMeta": {`,
+      `        "figLabel": "FIG. ${String(act.startIndex).padStart(2, '0')}",`,
+      `        "regionName": "HISTORICAL REGION NAME",`,
+      `        "periodLabel": "YEAR / ERA",`,
+      `        "cameraLon": -135.3,`,
+      `        "cameraLat": 57.05,`,
+      `        "cameraZoom": 0.75,`,
+      `        "ransomHeadline": "1867 · $7.2M",`,
+      `        "markerNote": "Handwritten marker aside",`,
+      `        "distanceTag": "6,800 MILES",`,
+      `        "waypoints": [`,
+      `          { "name": "PLACE NAME", "lon": -135.3, "lat": 57.05, "year": "1867", "tag": "$7.2M", "prop": "money-bag", "isConsequenceX": false }`,
+      `        ]`,
+      `      }`,
+      `    }`,
+      `  ]`,
+      `}`,
+    ].join('\n');
+  }
+
   return [
     `Direct Act ${act.actNumber} of ${act.totalActs} for a FULL ${minutesLabel}-minute (${targetDurationSec}s total) comprehensive "${style}" educational study video.`,
     `SUBJECT: ${effectiveTopic}`,
@@ -242,24 +294,44 @@ export function buildExplainerActPrompt(
   ].join('\n');
 }
 
+const DEFAULT_MAP_BEATS: ReadonlyArray<{
+  beatLabel: string;
+  visualType: string;
+  lon: number;
+  lat: number;
+  zoom: number;
+  propA: string;
+  propB: string;
+  isX?: boolean;
+}> = [
+  { beatLabel: 'HOOK', visualType: 'map-hook', lon: -95, lat: 48, zoom: 0.72, propA: 'flag', propB: 'fortress' },
+  { beatLabel: 'PULL OUT', visualType: 'map-arc', lon: -20, lat: 42, zoom: 0.34, propA: 'ship', propB: 'clock' },
+  { beatLabel: 'CAUSES', visualType: 'map-causes', lon: 18, lat: 46, zoom: 0.64, propA: 'king-smug', propB: 'crown' },
+  { beatLabel: 'THE EVENT', visualType: 'map-event', lon: -74, lat: 40, zoom: 1.24, propA: 'quill', propB: 'money-bag' },
+  { beatLabel: 'THE REACTION', visualType: 'map-reaction', lon: -3, lat: 51, zoom: 1.05, propA: 'document', propB: 'coin' },
+  { beatLabel: 'CONSEQUENCES', visualType: 'map-consequences', lon: -115, lat: 54, zoom: 0.76, propA: 'gold-pan', propB: 'derrick', isX: true },
+  { beatLabel: 'PAYOFF', visualType: 'map-payoff', lon: -45, lat: 45, zoom: 0.52, propA: 'money-bag', propB: 'king-sad' },
+];
+
 export function normalizeExplainerProject(
   rawInput:
     | string
     | { title?: string; summary?: string; musicMood?: string; scenes: any[] },
   fallbackTopic: string,
-  style: 'motion' | 'illustrated' | '3d',
+  style: ExplainerStyleOption,
   webSources: ExplainerWebSource[],
   targetDurationSec = 60,
   sourceText = ''
 ) {
   const safeTargetSec = Math.min(600, Math.max(30, Math.round(Number(targetDurationSec) || 60)));
+  const isMapCollage = style === 'map-collage';
   const targetSceneCount = Math.max(
-    5,
+    isMapCollage ? 7 : 5,
     Math.min(
       36,
       Math.round(
         safeTargetSec /
-          (safeTargetSec >= 480 ? 17.5 : safeTargetSec >= 300 ? 16 : safeTargetSec >= 180 ? 15 : 10)
+          (safeTargetSec >= 480 ? 17.5 : safeTargetSec >= 300 ? 16 : safeTargetSec >= 180 ? 15 : 9)
       )
     )
   );
@@ -272,9 +344,27 @@ export function normalizeExplainerProject(
     'quote-clipping',
     'device-card',
     '3d-orbit',
+    'map-hook',
+    'map-arc',
+    'map-causes',
+    'map-event',
+    'map-reaction',
+    'map-consequences',
+    'map-payoff',
   ]);
+  const mapVisualCycle = [
+    'map-hook',
+    'map-arc',
+    'map-causes',
+    'map-event',
+    'map-reaction',
+    'map-consequences',
+    'map-payoff',
+  ];
   const visualCycle = ['metric-grid', 'flow-route', 'bar-chart', 'device-card', 'quote-clipping', '3d-orbit'];
-  const palette = ['#38bdf8', '#a78bfa', '#34d399', '#f59e0b', '#f472b6', '#60a5fa'];
+  const palette = isMapCollage
+    ? ['#EDBD2E', '#EDBD2E', '#EDBD2E', '#EDBD2E']
+    : ['#38bdf8', '#a78bfa', '#34d399', '#f59e0b', '#f472b6', '#60a5fa'];
 
   const parsed =
     typeof rawInput === 'string'
@@ -287,19 +377,25 @@ export function normalizeExplainerProject(
         };
 
   const rawScenes = Array.isArray(parsed?.scenes) ? parsed.scenes : [];
-  const defaultSceneSec = Math.max(10, Math.min(24, Math.round(safeTargetSec / targetSceneCount)));
+  const defaultSceneSec = Math.max(8, Math.min(24, Math.round(safeTargetSec / targetSceneCount)));
 
   const scenes: any[] = rawScenes.slice(0, 42).map((s: any, idx: number) => {
-    const visualType = validVisualTypes.has(s?.visualType)
+    const mapBeat = DEFAULT_MAP_BEATS[idx % DEFAULT_MAP_BEATS.length];
+    const visualType = isMapCollage
+      ? validVisualTypes.has(s?.visualType) && String(s?.visualType).startsWith('map-')
+        ? s.visualType
+        : mapVisualCycle[idx % mapVisualCycle.length]
+      : validVisualTypes.has(s?.visualType)
       ? s.visualType
       : idx === 0
       ? 'kinetic-title'
       : style === '3d' && idx === rawScenes.length - 1
       ? '3d-orbit'
       : visualCycle[idx % visualCycle.length];
+
     const narration = String(
       s?.narration ||
-        `In this chapter on ${s?.title || fallbackTopic}, we examine the core mechanisms, key relationships, and practical implications step by step.`
+        `In this chapter on ${s?.title || fallbackTopic}, we trace the key geography, mechanisms, real figures, and lasting consequences across the map.`
     )
       .trim()
       .slice(0, 1200);
@@ -309,7 +405,7 @@ export function normalizeExplainerProject(
     const durationSec = Math.min(
       34,
       Math.max(
-        8,
+        7,
         Number.isFinite(rawDur) && rawDur >= 6
           ? Math.round(Math.max(rawDur, spokenEstimateSec * 0.9))
           : Math.max(defaultSceneSec, spokenEstimateSec)
@@ -317,22 +413,80 @@ export function normalizeExplainerProject(
     );
     const sourceMatch = webSources[idx % Math.max(1, webSources.length)];
 
+    const figLabel = `FIG. ${String(idx + 1).padStart(2, '0')}`;
+    const rawMap = s?.mapMeta && typeof s.mapMeta === 'object' ? s.mapMeta : null;
+    const rawWaypoints = Array.isArray(rawMap?.waypoints) ? rawMap.waypoints : [];
+    const normalizedWaypoints =
+      rawWaypoints.length > 0
+        ? rawWaypoints.slice(0, 4).map((wp: any, wi: number) => ({
+            name: String(wp?.name || `WAYPOINT ${wi + 1}`).toUpperCase().slice(0, 28),
+            lon: Math.max(-175, Math.min(175, Number(wp?.lon) || mapBeat.lon + wi * 24 - 12)),
+            lat: Math.max(-60, Math.min(72, Number(wp?.lat) || mapBeat.lat + (wi % 2 === 0 ? 5 : -5))),
+            year: wp?.year ? String(wp.year).slice(0, 16) : undefined,
+            tag: wp?.tag ? String(wp.tag).slice(0, 22) : undefined,
+            prop: String(wp?.prop || (wi === 0 ? mapBeat.propA : mapBeat.propB)),
+            isConsequenceX: Boolean(wp?.isConsequenceX || visualType === 'map-consequences'),
+          }))
+        : [
+            {
+              name: String(s?.title || fallbackTopic).toUpperCase().slice(0, 22),
+              lon: mapBeat.lon,
+              lat: mapBeat.lat,
+              year: `FIG. ${String(idx + 1).padStart(2, '0')}`,
+              prop: mapBeat.propA,
+              isConsequenceX: Boolean(mapBeat.isX),
+            },
+            {
+              name: String(sourceMatch?.domain || 'ARCHIVE POINT').toUpperCase().slice(0, 22),
+              lon: Math.max(-165, Math.min(165, mapBeat.lon + 28)),
+              lat: Math.max(-50, Math.min(68, mapBeat.lat - 7)),
+              tag: mapBeat.beatLabel,
+              prop: mapBeat.propB,
+              isConsequenceX: Boolean(mapBeat.isX),
+            },
+          ];
+
     return {
       id: `scene-${idx + 1}`,
       title: String(s?.title || `${fallbackTopic} — Chapter ${idx + 1}`).slice(0, 76),
-      kicker: String(s?.kicker || `Chapter ${String(idx + 1).padStart(2, '0')}`).slice(0, 38),
+      kicker: isMapCollage
+        ? String(s?.kicker || `${figLabel} · ${mapBeat.beatLabel}`).slice(0, 38)
+        : String(s?.kicker || `Chapter ${String(idx + 1).padStart(2, '0')}`).slice(0, 38),
       subtitle: String(s?.subtitle || '').slice(0, 128),
       durationSec,
       narration,
       visualType,
-      accentColor:
-        typeof s?.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(s.accentColor)
-          ? s.accentColor
-          : palette[idx % palette.length],
+      accentColor: isMapCollage
+        ? '#EDBD2E'
+        : typeof s?.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(s.accentColor)
+        ? s.accentColor
+        : palette[idx % palette.length],
       sourceAttribution:
         typeof s?.sourceAttribution === 'string' && s.sourceAttribution.trim()
           ? s.sourceAttribution.trim().slice(0, 80)
           : sourceMatch?.domain || undefined,
+      mapMeta: isMapCollage
+        ? {
+            figLabel: String(rawMap?.figLabel || figLabel).slice(0, 14),
+            regionName: String(rawMap?.regionName || s?.title || fallbackTopic)
+              .toUpperCase()
+              .slice(0, 32),
+            periodLabel: String(rawMap?.periodLabel || mapBeat.beatLabel).toUpperCase().slice(0, 24),
+            cameraLon: Math.max(-175, Math.min(175, Number(rawMap?.cameraLon) || normalizedWaypoints[0].lon)),
+            cameraLat: Math.max(-60, Math.min(72, Number(rawMap?.cameraLat) || normalizedWaypoints[0].lat)),
+            cameraZoom: Math.max(0.25, Math.min(1.45, Number(rawMap?.cameraZoom) || mapBeat.zoom)),
+            ransomHeadline: String(
+              rawMap?.ransomHeadline ||
+                s?.metrics?.[0]?.value ||
+                `${mapBeat.beatLabel} #${idx + 1}`
+            )
+              .toUpperCase()
+              .slice(0, 22),
+            markerNote: String(rawMap?.markerNote || s?.subtitle || 'Drawn on engraved paper map').slice(0, 44),
+            distanceTag: rawMap?.distanceTag ? String(rawMap.distanceTag).slice(0, 28) : undefined,
+            waypoints: normalizedWaypoints,
+          }
+        : undefined,
       bars: Array.isArray(s?.bars) && s.bars.length > 0
         ? s.bars.slice(0, 5).map((b: any, bi: number) => ({
             label: String(b?.label || `Factor ${bi + 1}`).slice(0, 26),
@@ -366,7 +520,7 @@ export function normalizeExplainerProject(
     };
   });
 
-  const minRequiredScenes = Math.max(5, Math.ceil(safeTargetSec / 22));
+  const minRequiredScenes = Math.max(isMapCollage ? 7 : 5, Math.ceil(safeTargetSec / 22));
   if (scenes.length < minRequiredScenes) {
     const cleanTopic = fallbackTopic.slice(0, 62);
     const sourceSnippets = [
@@ -393,24 +547,28 @@ export function normalizeExplainerProject(
       subtitle: string;
       visualType: string;
       buildNarration: (t: string, snippet?: string) => string;
-      buildData: (t: string, domain: string, snippet?: string) => Record<string, any>;
+      buildData: (t: string, domain: string, snippet?: string, idx?: number) => Record<string, any>;
     }> = [
       {
-        kicker: 'Overview',
+        kicker: isMapCollage ? 'HOOK' : 'Overview',
         title: cleanTopic,
-        subtitle: `Complete ${Math.max(1, Math.round(safeTargetSec / 60))}-minute chaptered study lesson`,
-        visualType: 'kinetic-title',
+        subtitle: isMapCollage
+          ? 'Featured territory paints yellow as the opening date lands in ransom letters'
+          : `Complete ${Math.max(1, Math.round(safeTargetSec / 60))}-minute chaptered study lesson`,
+        visualType: isMapCollage ? 'map-hook' : 'kinetic-title',
         buildNarration: (t, sn) =>
-          `Welcome to this complete, chapter-by-chapter study video on ${t}. ${sn ? sn.slice(0, 180) : `Instead of skimming a quick summary, we will break down the full foundations, step-by-step mechanisms, key evidence, edge cases, and mastery takeaways.`}`,
+          `Welcome to this complete, chapter-by-chapter breakdown of ${t}. ${sn ? sn.slice(0, 180) : `We trace the origins, key locations, turning points, quantitative facts, and lasting consequences step by step.`}`,
         buildData: () => ({}),
       },
       {
-        kicker: 'Foundations',
-        title: `Core Concepts of ${cleanTopic.slice(0, 34)}`,
-        subtitle: 'Essential definitions, scope, and guiding principles',
-        visualType: 'metric-grid',
+        kicker: isMapCollage ? 'PULL OUT' : 'Foundations',
+        title: isMapCollage ? `Wide Geodesic View: ${cleanTopic.slice(0, 28)}` : `Core Concepts of ${cleanTopic.slice(0, 34)}`,
+        subtitle: isMapCollage
+          ? 'Pulling back across the engraved map with a great-circle distance arc'
+          : 'Essential definitions, scope, and guiding principles',
+        visualType: isMapCollage ? 'map-arc' : 'metric-grid',
         buildNarration: (t, sn) =>
-          `To truly master ${t}, start by anchoring the foundational definitions and why each element exists. ${sn ? sn.slice(0, 180) : `Understanding these core building blocks makes every advanced mechanism and comparison immediately intuitive.`}`,
+          `Pulling back across the full scale of ${t} reveals why distance, geography, and foundational structure shaped every decision that followed. ${sn ? sn.slice(0, 175) : `Anchoring these core coordinates makes the entire sequence clear.`}`,
         buildData: () => ({
           metrics: [
             { value: '01 Core', label: 'Primary definitions & roles' },
@@ -420,12 +578,12 @@ export function normalizeExplainerProject(
         }),
       },
       {
-        kicker: 'Step-by-Step Process',
-        title: `How ${cleanTopic.slice(0, 38)} Works`,
-        subtitle: 'Sequential stages from initial input to final outcome',
-        visualType: 'flow-route',
+        kicker: isMapCollage ? 'CAUSES' : 'Step-by-Step Process',
+        title: `Driving Forces Behind ${cleanTopic.slice(0, 32)}`,
+        subtitle: 'Sequential arrows, dated tags, and converging pressures',
+        visualType: isMapCollage ? 'map-causes' : 'flow-route',
         buildNarration: (t, sn) =>
-          `Now let's trace how ${t} operates from start to finish. ${sn ? sn.slice(0, 175) : `Each stage feeds directly into the next: initial conditions trigger the core mechanism, regulatory checks keep balance, and the final stage produces the measurable result.`}`,
+          `Now let's trace the converging forces that set ${t} in motion. ${sn ? sn.slice(0, 175) : `Each stage feeds directly into the next: initial pressures trigger the core movement, strategic constraints narrow the options, and the decisive moment arrives.`}`,
         buildData: () => ({
           steps: [
             { label: 'Initiation', detail: 'Starting signals & conditions' },
@@ -436,12 +594,12 @@ export function normalizeExplainerProject(
         }),
       },
       {
-        kicker: 'Key Factors',
-        title: `Comparing Drivers in ${cleanTopic.slice(0, 30)}`,
-        subtitle: 'Relative importance of the main variables at play',
-        visualType: 'bar-chart',
+        kicker: isMapCollage ? 'THE EVENT' : 'Key Factors',
+        title: `The Pivotal Turning Point in ${cleanTopic.slice(0, 26)}`,
+        subtitle: 'Zooming into the decisive moment and the big true number',
+        visualType: isMapCollage ? 'map-event' : 'bar-chart',
         buildNarration: (t, sn) =>
-          `Not every factor in ${t} carries equal weight. ${sn ? sn.slice(0, 175) : `Comparing the primary drivers side by side shows which variables exert the strongest leverage and where imbalances first appear.`}`,
+          `Zooming directly into the pivotal center of ${t}: here the key figures and mechanisms lock into place. ${sn ? sn.slice(0, 175) : `Comparing the primary numbers side by side shows why this turning point changed everything that came after.`}`,
         buildData: () => ({
           bars: [
             { label: 'Primary Driver', value: 92, displayValue: 'High' },
@@ -452,82 +610,51 @@ export function normalizeExplainerProject(
         }),
       },
       {
-        kicker: 'Deep Reference',
-        title: `Evidence & Perspective on ${cleanTopic.slice(0, 26)}`,
-        subtitle: 'Grounded insight drawn directly from reference material',
-        visualType: 'quote-clipping',
+        kicker: isMapCollage ? 'THE REACTION' : 'Deep Reference',
+        title: `Contemporary Clippings & Evidence on ${cleanTopic.slice(0, 22)}`,
+        subtitle: 'Grounded primary sources and archival clippings',
+        visualType: isMapCollage ? 'map-reaction' : 'quote-clipping',
         buildNarration: (t, sn) =>
-          `Looking directly at the source literature on ${t} clarifies how theory translates into practice. ${sn ? sn.slice(0, 175) : `Connecting formal concepts with concrete evidence strengthens long-term recall and exam readiness.`}`,
+          `Looking directly at the contemporary record on ${t} shows how observers reacted in real time. ${sn ? sn.slice(0, 175) : `Primary clippings and archival evidence separate popular myths from what actually happened on the ground.`}`,
         buildData: (t, dom, sn) => ({
           quote: {
             text: sn
               ? sn.slice(0, 175)
-              : `True mastery of ${t} comes from seeing how structure, process, and regulation reinforce one another.`,
-            author: dom || 'Reference Source',
-            publication: 'Study Brief',
+              : `True mastery of ${t} comes from seeing how geography, timing, and tangible evidence reinforce one another.`,
+            author: dom || 'Archival Source',
+            publication: 'Primary Record',
           },
         }),
       },
       {
-        kicker: 'Structured Breakdown',
-        title: `Key Checklist for ${cleanTopic.slice(0, 32)}`,
-        subtitle: 'High-yield study points to recall clearly',
-        visualType: 'device-card',
+        kicker: isMapCollage ? 'CONSEQUENCES' : 'Structured Breakdown',
+        title: `Consequences & Milestones of ${cleanTopic.slice(0, 26)}`,
+        subtitle: 'Ink X marks and high-yield checkpoints across the map',
+        visualType: isMapCollage ? 'map-consequences' : 'device-card',
         buildNarration: (t, sn) =>
-          `Let's organize the essential study points of ${t} into a clear mental checklist. ${sn ? sn.slice(0, 170) : `Reviewing these four anchors in order helps you reconstruct the full mechanism from memory under time pressure.`}`,
+          `Next come the ripple effects of ${t}, marked across each key site in chronological order. ${sn ? sn.slice(0, 170) : `Tracing these dated milestones in order helps you reconstruct the full chain of cause and effect from memory.`}`,
         buildData: (t) => ({
           deviceLines: [
             `Topic: ${t.slice(0, 44)}`,
-            '1. Identify core structures & inputs clearly',
-            '2. Trace the main pathway step by step',
-            '3. Note feedback loops & exceptions',
-            '4. Connect mechanism to real-world cases',
+            '1. Identify core locations & inputs clearly',
+            '2. Trace the main route step by step',
+            '3. Note turning points & exceptions',
+            '4. Connect consequences to real-world data',
           ],
         }),
       },
       {
-        kicker: 'Interactions & Dynamics',
-        title: `Connected Systems Around ${cleanTopic.slice(0, 26)}`,
-        subtitle: 'How neighboring factors influence stability and outcomes',
-        visualType: style === '3d' ? '3d-orbit' : 'flow-route',
-        buildNarration: (t, sn) =>
-          `${t} never operates in isolation. ${sn ? sn.slice(0, 175) : `Changes in surrounding conditions ripple directly into performance, requiring coordinated adjustments across multiple linked pathways.`}`,
-        buildData: () => ({
-          steps: [
-            { label: 'Stimulus', detail: 'Change in surrounding environment' },
-            { label: 'Detection', detail: 'Sensors register the shift' },
-            { label: 'Response', detail: 'Coordinated adjustment activates' },
-            { label: 'Equilibrium', detail: 'Healthy balance is restored' },
-          ],
-        }),
-      },
-      {
-        kicker: 'Edge Cases & Pitfalls',
-        title: `Common Misconceptions in ${cleanTopic.slice(0, 26)}`,
-        subtitle: 'Where confusion happens and how to avoid it',
-        visualType: 'metric-grid',
-        buildNarration: (t, sn) =>
-          `One of the fastest ways to deepen your command of ${t} is spotting where learners commonly mix up similar terms or overlook boundary conditions. ${sn ? sn.slice(0, 165) : `Separating cause from correlation prevents classic mistakes.`}`,
-        buildData: () => ({
-          metrics: [
-            { value: 'Cause ≠ Effect', label: 'Trace direction carefully' },
-            { value: 'Edge Limits', label: 'Watch threshold conditions' },
-            { value: 'Context', label: 'Check underlying assumptions' },
-          ],
-        }),
-      },
-      {
-        kicker: 'Mastery Synthesis',
-        title: `Full Recap: ${cleanTopic.slice(0, 42)}`,
-        subtitle: 'Bringing every chapter together into one unified picture',
-        visualType: 'metric-grid',
+        kicker: isMapCollage ? 'PAYOFF' : 'Mastery Synthesis',
+        title: `The Final Payoff: ${cleanTopic.slice(0, 36)}`,
+        subtitle: 'Bringing every figure and chapter together into one unified picture',
+        visualType: isMapCollage ? 'map-payoff' : 'metric-grid',
         buildNarration: (t) =>
-          `To bring together everything we covered on ${t}: anchor the foundational definitions, walk cleanly through the core mechanism, remember the key regulatory feedback loops, and test yourself with concrete examples.`,
+          `To bring together everything we covered on ${t}: from the opening hook and wide distance arc to the decisive turning point and long-term consequences, every piece of the map locks into one unforgettable story.`,
         buildData: () => ({
           metrics: [
             { value: `${Math.max(1, Math.round(safeTargetSec / 60))} min`, label: 'Full lesson runtime' },
-            { value: `${targetSceneCount} Chapters`, label: 'Complete topic arc' },
-            { value: 'Ready', label: 'Review, pin notes & export' },
+            { value: `${targetSceneCount} Chapters`, label: 'Complete story arc' },
+            { value: '100%', label: 'Code-drawn HD canvas' },
           ],
         }),
       },
@@ -541,20 +668,56 @@ export function normalizeExplainerProject(
           ? chapterBlueprints[chapterBlueprints.length - 1]
           : chapterBlueprints[idx % (chapterBlueprints.length - 1)];
       const src = sourceSnippets[idx % Math.max(1, sourceSnippets.length)];
-      const extraData = bp.buildData(cleanTopic, src?.domain || 'Study Reference', src?.text);
+      const extraData = bp.buildData(cleanTopic, src?.domain || 'Study Reference', src?.text, idx);
+      const mapBeat = DEFAULT_MAP_BEATS[idx % DEFAULT_MAP_BEATS.length];
+      const figLabel = `FIG. ${String(idx + 1).padStart(2, '0')}`;
+
       scenes.push({
         id: `scene-${idx + 1}`,
         title:
           idx >= chapterBlueprints.length
             ? `${bp.title} — Part ${Math.floor(idx / chapterBlueprints.length) + 1}`
             : bp.title,
-        kicker: `${String(idx + 1).padStart(2, '0')} · ${bp.kicker}`.slice(0, 38),
+        kicker: isMapCollage
+          ? `${figLabel} · ${bp.kicker}`.slice(0, 38)
+          : `${String(idx + 1).padStart(2, '0')} · ${bp.kicker}`.slice(0, 38),
         subtitle: bp.subtitle,
         durationSec: defaultSceneSec,
         narration: bp.buildNarration(cleanTopic, src?.text),
         visualType: bp.visualType,
-        accentColor: palette[idx % palette.length],
+        accentColor: isMapCollage ? '#EDBD2E' : palette[idx % palette.length],
         sourceAttribution: src?.domain || undefined,
+        mapMeta: isMapCollage
+          ? {
+              figLabel,
+              regionName: cleanTopic.toUpperCase().slice(0, 28),
+              periodLabel: bp.kicker,
+              cameraLon: mapBeat.lon,
+              cameraLat: mapBeat.lat,
+              cameraZoom: mapBeat.zoom,
+              ransomHeadline: `${bp.kicker} · #${idx + 1}`,
+              markerNote: bp.subtitle.slice(0, 42),
+              distanceTag: mapBeat.beatLabel === 'PULL OUT' ? 'GREAT-CIRCLE ROUTE' : undefined,
+              waypoints: [
+                {
+                  name: cleanTopic.toUpperCase().slice(0, 20),
+                  lon: mapBeat.lon,
+                  lat: mapBeat.lat,
+                  year: figLabel,
+                  prop: mapBeat.propA,
+                  isConsequenceX: Boolean(mapBeat.isX),
+                },
+                {
+                  name: (src?.domain || 'ARCHIVE').toUpperCase().slice(0, 20),
+                  lon: Math.max(-165, Math.min(165, mapBeat.lon + 26)),
+                  lat: Math.max(-50, Math.min(68, mapBeat.lat - 6)),
+                  tag: bp.kicker,
+                  prop: mapBeat.propB,
+                  isConsequenceX: Boolean(mapBeat.isX),
+                },
+              ],
+            }
+          : undefined,
         ...extraData,
       });
     }

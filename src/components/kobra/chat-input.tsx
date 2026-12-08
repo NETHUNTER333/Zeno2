@@ -199,26 +199,58 @@ async function readImageFileAsDataUrl(file: File): Promise<{ url: string; width:
   });
 }
 
-// Convert any text or code file into string (up to 200,000 characters)
+// Convert any text or code file into string (up to 200,000 characters) with Android/mobile SAF fallbacks
 async function readTextFileAsString(file: File): Promise<string> {
-  return new Promise((resolve) => {
+  try {
+    if (typeof file.text === 'function') {
+      const direct = await file.text();
+      if (direct && direct.length > 0) {
+        return direct.slice(0, 200000);
+      }
+    }
+  } catch {}
+
+  const viaReader = await new Promise<string>((resolve) => {
     const reader = new FileReader();
     reader.onerror = () => resolve('');
     reader.onload = () => {
       const result = String(reader.result || '');
       resolve(result.slice(0, 200000));
     };
-    reader.readAsText(file);
+    try {
+      reader.readAsText(file, 'utf-8');
+    } catch {
+      resolve('');
+    }
   });
+  if (viaReader && viaReader.length > 0) return viaReader;
+
+  // Final fallback: read via ArrayBuffer + TextDecoder
+  try {
+    if (typeof file.arrayBuffer === 'function') {
+      const buf = await file.arrayBuffer();
+      const decoded = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+      if (decoded && decoded.length > 0) {
+        return decoded.slice(0, 200000);
+      }
+    }
+  } catch {}
+
+  return '';
 }
 
 // Process any uploaded file with support for unlimited formats and large sizes
 async function processUploadedFile(file: File): Promise<ChatAttachment> {
   const isImage = file.type.startsWith('image/') || /\.(png|jpg|jpeg|webp|gif|svg|bmp|ico|tiff)$/i.test(file.name);
   const isPdf = file.type.includes('pdf') || /\.pdf$/i.test(file.name);
+  const isAudioOrVideo =
+    file.type.startsWith('audio/') ||
+    file.type.startsWith('video/') ||
+    /\.(mp3|wav|m4a|ogg|flac|mp4|webm|mov|avi|mkv)$/i.test(file.name);
   const isTextLike =
     file.type.startsWith('text/') ||
-    /\.(md|txt|json|csv|tsv|ts|tsx|js|jsx|py|c|cpp|h|hpp|cs|go|rs|java|kt|swift|sql|html|css|scss|xml|yaml|yml|sh|bash|log|env|ini|conf|toml|diff|patch|vue|svelte|rb|php|r|m|scala)$/i.test(
+    /json|xml|javascript|typescript|yaml|csv/i.test(file.type || '') ||
+    /\.(md|markdown|txt|skill|prompt|json|csv|tsv|ts|tsx|js|jsx|py|c|cpp|h|hpp|cs|go|rs|java|kt|swift|sql|html|css|scss|xml|yaml|yml|sh|bash|log|env|ini|conf|toml|diff|patch|vue|svelte|rb|php|r|m|scala|srt|vtt|rst|tex|properties|gradle)$/i.test(
       file.name
     );
 
@@ -252,22 +284,44 @@ async function processUploadedFile(file: File): Promise<ChatAttachment> {
     try {
       textContent = await readTextFileAsString(file);
     } catch {}
+    // If text extraction returned empty on mobile/Android SAF, keep a base64 dataUrl fallback for server-side UTF-8 decoding
+    if (!textContent || !textContent.trim()) {
+      try {
+        dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Read error'));
+          reader.readAsDataURL(file);
+        });
+      } catch {}
+    }
   } else {
-    // Audio, Video, Datasets, Archives, Binaries
-    try {
-      dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Read error'));
-        reader.readAsDataURL(file);
-      });
-    } catch {}
+    // Audio, Video, Datasets, Archives, or unknown MIME types (e.g. Android content:// text files)
+    if (!isAudioOrVideo && file.size > 0 && file.size <= 2 * 1024 * 1024) {
+      try {
+        const candidate = await readTextFileAsString(file);
+        // If it looks like readable UTF-8 text (very few NUL/control bytes), preserve as textContent
+        if (candidate && !/\u0000/.test(candidate.slice(0, 2000))) {
+          textContent = candidate;
+        }
+      } catch {}
+    }
+    if (!textContent) {
+      try {
+        dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Read error'));
+          reader.readAsDataURL(file);
+        });
+      } catch {}
+    }
   }
 
   return {
     name: file.name,
     size: file.size,
-    type: file.type || 'application/octet-stream',
+    type: file.type || (isTextLike ? 'text/plain' : 'application/octet-stream'),
     url: dataUrl,
     dataUrl: dataUrl,
     textContent,
@@ -459,9 +513,15 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
       if (verifiedAttachments.length > 0) {
         setAttachments((prev) => [...prev, ...verifiedAttachments]);
-        const defaultVision = getDefaultVisionModel();
-        if (!selectedModel.supportsVision) {
-          onSelectModel(defaultVision);
+        const needsVision = verifiedAttachments.some(
+          (a) =>
+            a.type.startsWith('image/') ||
+            a.type.startsWith('video/') ||
+            a.type.includes('pdf') ||
+            /\.pdf$/i.test(a.name)
+        );
+        if (needsVision && !selectedModel.supportsVision) {
+          onSelectModel(getDefaultVisionModel());
         }
       }
     } finally {

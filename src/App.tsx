@@ -1720,17 +1720,29 @@ export default function App() {
     attachments: any[] = [],
     bypassConsentGate = false
   ) => {
-    const query = promptText.trim();
-    if (!query || isRunning) return;
+    const rawQuery = promptText.trim();
+    if ((!rawQuery && attachments.length === 0) || isRunning) return;
+    const query =
+      rawQuery ||
+      (attachments.length === 1
+        ? `Please read and explain the attached file "${attachments[0]?.name || 'file'}".`
+        : `Please read and explain these ${attachments.length} attached files.`);
 
     // Automatically detect and persist home city if user states where they live (e.g. "I live in Ramagundam, Telangana")
     detectAndSaveHomeCityFromText(query);
 
-    // Auto-select vision model when user sends an image or file attachment
+    // Auto-select vision model ONLY when user sends a visual attachment (image/PDF/video), keeping selected model for plain text/code files
     const hasImageAtt = attachments.some((a) => a?.type?.startsWith('image/'));
+    const hasVisualAtt = attachments.some(
+      (a) =>
+        a?.type?.startsWith('image/') ||
+        a?.type?.startsWith('video/') ||
+        a?.type?.includes('pdf') ||
+        /\.pdf$/i.test(String(a?.name || ''))
+    );
     const hasAnyAtt = attachments.length > 0;
     let activeModel = selectedModel;
-    if (hasAnyAtt && !selectedModel.supportsVision) {
+    if (hasVisualAtt && !selectedModel.supportsVision) {
       activeModel = getDefaultVisionModel();
       setSelectedModel(activeModel);
     }
@@ -1978,7 +1990,19 @@ export default function App() {
       : agentMode;
 
     if (resolvedAgentMode) {
-      const effectivePrompt = (slashAgentMatch?.[2]?.trim() || query).trim();
+      const baseAgentPrompt = (slashAgentMatch?.[2]?.trim() || query).trim();
+      const attachedTextBlocks = attachments
+        .filter((a: any) => typeof a?.textContent === 'string' && a.textContent.trim().length > 0)
+        .map(
+          (a: any, idx: number) =>
+            `<attached_file index="${idx + 1}" name="${String(a.name || 'file').replace(/"/g, "'")}">\n${String(
+              a.textContent
+            ).slice(0, 60000)}\n</attached_file>`
+        )
+        .join('\n\n');
+      const effectivePrompt = attachedTextBlocks
+        ? `${baseAgentPrompt}\n\n=== USER ATTACHED FILES ===\n${attachedTextBlocks}\n\n[ATTACHED FILE INSTRUCTION]: Read the attached file(s) above and directly answer the user's request.`
+        : baseAgentPrompt;
       const requestedModelId = selectedModel.geminiModel || selectedModel.id;
       const initialTrace: AgentOrchestrationTrace = {
         mode: resolvedAgentMode,
@@ -2014,12 +2038,21 @@ export default function App() {
       try {
         const authHeaders = await getAuthHeaders();
         const historyPayload = allPriorMessages
-          .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
+          .filter((m) => (m.role === 'user' || m.role === 'assistant') && (m.content || (m.attachments && m.attachments.length > 0)))
           .slice(-8)
-          .map((m) => ({
-            role: m.role as 'user' | 'assistant',
-            content: stripInjectedClockNote(m.content).slice(0, 1500),
-          }));
+          .map((m) => {
+            const priorAttText = Array.isArray(m.attachments)
+              ? m.attachments
+                  .filter((a: any) => typeof a?.textContent === 'string' && a.textContent.trim())
+                  .map((a: any) => `[Attached ${a.name}]:\n${String(a.textContent).slice(0, 6000)}`)
+                  .join('\n')
+              : '';
+            const baseText = stripInjectedClockNote(m.content || '').slice(0, 1500);
+            return {
+              role: m.role as 'user' | 'assistant',
+              content: priorAttText ? `${baseText}\n${priorAttText}` : baseText,
+            };
+          });
 
         const composioCfg = getComposioSessionConfig();
         const resp = await fetchKinichApi('/api/agents/orchestrate', {

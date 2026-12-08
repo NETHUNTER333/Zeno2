@@ -100,8 +100,8 @@ export const StudyHomeQuickActions: React.FC<StudyHomeQuickActionsProps> = ({
         data-testid="study-home-video-studio-btn"
         className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-[0.98] ${
           isDark
-            ? 'bg-[#FC4C01]/15 border-[#FC4C01]/35 text-[#ff8652] hover:bg-[#FC4C01]/25'
-            : 'bg-[#FC4C01]/10 border-[#FC4C01]/30 text-[#d93d00] hover:bg-[#FC4C01]/18'
+            ? 'bg-[#121215] border-white/[0.14] text-white hover:bg-white/[0.08]'
+            : 'bg-white border-black/[0.14] text-black hover:bg-black/[0.05]'
         }`}
       >
         <Film className="w-3.5 h-3.5 shrink-0" />
@@ -209,7 +209,7 @@ export const StudyHomeQuickActions: React.FC<StudyHomeQuickActionsProps> = ({
               }}
               className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${menuRowClass}`}
             >
-              <Film className="w-3.5 h-3.5 shrink-0 text-[#FC4C01]" />
+              <Film className="w-3.5 h-3.5 shrink-0 opacity-80" />
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold">Video Studio</div>
                 <div className={`text-[10px] truncate ${textMuted}`}>Generate 1–10 min study video</div>

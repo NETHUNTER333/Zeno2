@@ -75,8 +75,8 @@ export const VideoGenerateModal: React.FC<VideoGenerateModalProps> = ({
             <span
               className={`size-8 rounded-xl inline-flex items-center justify-center shrink-0 ${
                 isDark
-                  ? 'bg-[#FC4C01]/15 text-[#FC4C01] border border-[#FC4C01]/25'
-                  : 'bg-[#FC4C01]/10 text-[#FC4C01] border border-[#FC4C01]/20'
+                  ? 'bg-white/[0.08] text-white border border-white/15'
+                  : 'bg-black/[0.06] text-black border border-black/15'
               }`}
             >
               <Film className="w-4 h-4" />

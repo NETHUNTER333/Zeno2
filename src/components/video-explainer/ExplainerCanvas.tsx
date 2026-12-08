@@ -1,6 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { Play } from 'lucide-react';
-import type { ExplainerProject, ExplainerScene, ExplainerStyle, ReviewComment } from './types';
+import type {
+  ExplainerProject,
+  ExplainerScene,
+  ExplainerStyle,
+  MapCollagePropType,
+  MapWaypoint,
+  ReviewComment,
+} from './types';
 
 interface ExplainerCanvasProps {
   project: ExplainerProject;
@@ -20,7 +27,28 @@ interface ExplainerCanvasProps {
 const W = 1280;
 const H = 720;
 
+// Map Story Collage exact palette from SKILL.md
+const COLLAGE_BOARD = '#EFEBE3';
+const COLLAGE_INK = '#1D1C20';
+const COLLAGE_SHEET = '#F1EDE4';
+const COLLAGE_CREAM = '#ECE4D2';
+const COLLAGE_WHITE = '#F6F4EE';
+const COLLAGE_YELLOW = '#EDBD2E';
+
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3);
+
+// Slap arrival curve (1.12 -> 0.97 -> 1.0), never a fade
+function slapScale(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  if (c <= 0) return 0.001;
+  if (c < 0.55) {
+    return 0.25 + (c / 0.55) * 0.87; // up to 1.12
+  }
+  if (c < 0.82) {
+    return 1.12 - ((c - 0.55) / 0.27) * 0.15; // down to 0.97
+  }
+  return 0.97 + ((c - 0.82) / 0.18) * 0.03; // settle to 1.0
+}
 
 function hash01(n: number): number {
   const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
@@ -29,6 +57,7 @@ function hash01(n: number): number {
 
 function getActiveSceneAt(project: ExplainerProject, timeSec: number): {
   scene: ExplainerScene;
+  prevScene: ExplainerScene;
   index: number;
   localTime: number;
   progress: number;
@@ -40,12 +69,20 @@ function getActiveSceneAt(project: ExplainerProject, timeSec: number): {
     const dur = Math.max(1, s.durationSec);
     if (timeSec < acc + dur || i === project.scenes.length - 1) {
       const localTime = Math.max(0, Math.min(dur, timeSec - acc));
-      return { scene: s, index: i, localTime, progress: Math.min(1, localTime / dur), startSec: acc };
+      const prevScene = project.scenes[Math.max(0, i - 1)] || s;
+      return {
+        scene: s,
+        prevScene,
+        index: i,
+        localTime,
+        progress: Math.min(1, localTime / dur),
+        startSec: acc,
+      };
     }
     acc += dur;
   }
   const fallback = project.scenes[0];
-  return { scene: fallback, index: 0, localTime: 0, progress: 0, startSec: 0 };
+  return { scene: fallback, prevScene: fallback, index: 0, localTime: 0, progress: 0, startSec: 0 };
 }
 
 function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines = 3): string[] {
@@ -119,6 +156,999 @@ function drawBoilRect(
   ctx.lineWidth = 2.4;
   ctx.strokeStyle = stroke;
   ctx.stroke();
+  ctx.restore();
+}
+
+// ============================================================================
+// MAP STORY COLLAGE ENGINE (Engraved Paper Atlas, Flying Camera, Cut-Outs & Ransom Type)
+// ============================================================================
+
+// Simplified public-domain Natural Earth continent polygons in (lon, lat) degrees
+const CONTINENT_POLYGONS: ReadonlyArray<{
+  id: string;
+  label: string;
+  labelLon: number;
+  labelLat: number;
+  points: ReadonlyArray< readonly [number, number] >;
+}> = [
+  {
+    id: 'alaska',
+    label: 'ALASKA TERRITORY',
+    labelLon: -151,
+    labelLat: 64,
+    points: [
+      [-168, 65], [-162, 71], [-141, 70], [-141, 60], [-133, 55],
+      [-138, 57], [-152, 58], [-166, 54], [-161, 59], [-168, 65],
+    ],
+  },
+  {
+    id: 'north_america',
+    label: 'NORTH AMERICA',
+    labelLon: -102,
+    labelLat: 44,
+    points: [
+      [-141, 70], [-115, 73], [-82, 71], [-62, 62], [-53, 47],
+      [-70, 42], [-76, 35], [-81, 25], [-97, 26], [-105, 19],
+      [-84, 9], [-117, 32], [-124, 48], [-133, 55], [-141, 60],
+    ],
+  },
+  {
+    id: 'south_america',
+    label: 'SOUTH AMERICA',
+    labelLon: -60,
+    labelLat: -16,
+    points: [
+      [-80, 10], [-62, 11], [-35, -6], [-48, -28], [-68, -54],
+      [-75, -46], [-71, -18], [-81, -4], [-80, 10],
+    ],
+  },
+  {
+    id: 'eurasia',
+    label: 'RUSSIAN EMPIRE & EURASIA',
+    labelLon: 55,
+    labelLat: 56,
+    points: [
+      [-9, 38], [-5, 48], [10, 58], [28, 71], [68, 73],
+      [135, 71], [178, 66], [160, 53], [142, 46], [122, 31],
+      [104, 12], [78, 8], [62, 25], [48, 30], [32, 31],
+      [26, 40], [12, 44], [-9, 38],
+    ],
+  },
+  {
+    id: 'africa',
+    label: 'AFRICA',
+    labelLon: 18,
+    labelLat: 8,
+    points: [
+      [-17, 15], [-6, 35], [11, 37], [32, 31], [51, 12],
+      [40, -11], [20, -34], [12, -17], [8, 4], [-17, 15],
+    ],
+  },
+  {
+    id: 'australia',
+    label: 'AUSTRALIA',
+    labelLon: 134,
+    labelLat: -25,
+    points: [
+      [114, -22], [131, -12], [146, -16], [153, -28], [145, -38],
+      [116, -34], [114, -22],
+    ],
+  },
+];
+
+const HISTORICAL_BORDERS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
+  // 1867 Alaska - British North America border (141st meridian)
+  [[-141, 70], [-141, 60], [-133, 55]],
+  // US - British North America 49th parallel
+  [[-124, 49], [-95, 49], [-75, 45]],
+  // Russian Empire - Europe border
+  [[24, 68], [22, 54], [28, 45]],
+  // Suez Isthmus
+  [[32.3, 31.3], [32.6, 29.9]],
+];
+
+function projectLonLatToScreen(
+  lon: number,
+  lat: number,
+  camLon: number,
+  camLat: number,
+  camZoom: number
+): { x: number; y: number } {
+  const pxPerDeg = 12.5 * Math.max(0.24, Math.min(1.6, camZoom));
+  let dLon = lon - camLon;
+  if (dLon > 200) dLon -= 360;
+  if (dLon < -200) dLon += 360;
+  const dLat = lat - camLat;
+  // Offset center slightly right & down so top-left title sheet never covers main action
+  const cx = W * 0.56;
+  const cy = H * 0.53;
+  return {
+    x: cx + dLon * pxPerDeg,
+    y: cy - dLat * pxPerDeg * 1.15,
+  };
+}
+
+function drawCompassRose(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = COLLAGE_INK;
+  ctx.fillStyle = COLLAGE_INK;
+  ctx.lineWidth = 1.6;
+
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+  ctx.stroke();
+
+  for (let i = 0; i < 4; i++) {
+    ctx.save();
+    ctx.rotate((i * Math.PI) / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 1.15);
+    ctx.lineTo(r * 0.22, 0);
+    ctx.lineTo(0, -r * 0.18);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 1.15);
+    ctx.lineTo(-r * 0.22, 0);
+    ctx.lineTo(0, -r * 0.18);
+    ctx.closePath();
+    ctx.fillStyle = COLLAGE_SHEET;
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = COLLAGE_INK;
+    ctx.restore();
+  }
+
+  ctx.font = '700 13px "Fraunces", Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText('N', 0, -r * 1.22);
+  ctx.restore();
+}
+
+function drawHalftoneCutoutProp(
+  ctx: CanvasRenderingContext2D,
+  prop: MapCollagePropType | string,
+  x: number,
+  y: number,
+  scale: number,
+  boilStep: number,
+  seed: number,
+  tagText?: string,
+  subTagText?: string
+) {
+  if (scale <= 0.05) return;
+  const jx = (hash01(boilStep * 19.3 + seed * 11.7) - 0.5) * 3.0;
+  const jy = (hash01(boilStep * 29.1 + seed * 23.3) - 0.5) * 3.0;
+  const jRot = ((hash01(boilStep * 13.1 + seed * 7.9) - 0.5) * 0.8 * Math.PI) / 180;
+
+  ctx.save();
+  ctx.translate(x + jx, y + jy);
+  ctx.rotate(jRot);
+  ctx.scale(scale, scale);
+
+  // Soft drop shadow + 7px white scissor-cut edge
+  ctx.save();
+  ctx.shadowColor = 'rgba(29, 28, 32, 0.28)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetX = 4;
+  ctx.shadowOffsetY = 6;
+
+  // Scissor-cut polygon backing
+  ctx.beginPath();
+  const r = 36;
+  const points = 12;
+  for (let i = 0; i < points; i++) {
+    const a = (i / points) * Math.PI * 2;
+    const rad = r + (i % 2 === 0 ? 4 : -2);
+    const px = Math.cos(a) * rad;
+    const py = Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = COLLAGE_WHITE;
+  ctx.fill();
+  ctx.restore();
+
+  // Inner dark halftone medallion
+  ctx.beginPath();
+  ctx.arc(0, 0, 29, 0, Math.PI * 2);
+  ctx.fillStyle = COLLAGE_CREAM;
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = COLLAGE_INK;
+  ctx.stroke();
+
+  // 45-degree 5px halftone dot pattern inside cut-out
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = 'rgba(29, 28, 32, 0.16)';
+  for (let gx = -28; gx <= 28; gx += 6) {
+    for (let gy = -28; gy <= 28; gy += 6) {
+      ctx.beginPath();
+      ctx.arc(gx + (gy % 12 === 0 ? 2 : 0), gy, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // Code-drawn vector prop figure in #1D1C20 ink & #EDBD2E yellow
+  ctx.strokeStyle = COLLAGE_INK;
+  ctx.fillStyle = COLLAGE_INK;
+  ctx.lineWidth = 2.4;
+
+  const p = String(prop || 'flag').toLowerCase();
+  if (p.includes('money') || p.includes('coin')) {
+    // Money bag / coin pouch with $
+    ctx.beginPath();
+    ctx.arc(0, 4, 15, 0, Math.PI * 2);
+    ctx.fillStyle = COLLAGE_YELLOW;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-7, -11);
+    ctx.lineTo(7, -11);
+    ctx.lineTo(4, -5);
+    ctx.lineTo(-4, -5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = COLLAGE_INK;
+    ctx.font = '800 17px "Fraunces", Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('$', 0, 5);
+  } else if (p.includes('king') || p.includes('crown')) {
+    // Crown + royal figure
+    ctx.beginPath();
+    ctx.moveTo(-14, 10);
+    ctx.lineTo(-16, -8);
+    ctx.lineTo(-7, 1);
+    ctx.lineTo(0, -12);
+    ctx.lineTo(7, 1);
+    ctx.lineTo(16, -8);
+    ctx.lineTo(14, 10);
+    ctx.closePath();
+    ctx.fillStyle = COLLAGE_YELLOW;
+    ctx.fill();
+    ctx.stroke();
+    if (p.includes('sad')) {
+      ctx.beginPath();
+      ctx.arc(0, 17, 5, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    }
+  } else if (p.includes('derrick')) {
+    // Oil derrick tower + gusher plume
+    ctx.beginPath();
+    ctx.moveTo(-11, 16);
+    ctx.lineTo(-3, -12);
+    ctx.lineTo(3, -12);
+    ctx.lineTo(11, 16);
+    ctx.moveTo(-8, 4);
+    ctx.lineTo(8, 4);
+    ctx.moveTo(-6, -4);
+    ctx.lineTo(6, -4);
+    ctx.stroke();
+    ctx.fillStyle = COLLAGE_INK;
+    ctx.beginPath();
+    ctx.arc(0, -16, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.includes('gold')) {
+    // Gold pan with nuggets
+    ctx.beginPath();
+    ctx.ellipse(0, 6, 17, 7, 0, 0, Math.PI);
+    ctx.fillStyle = COLLAGE_INK;
+    ctx.fill();
+    ctx.fillStyle = COLLAGE_YELLOW;
+    [[-6, 3], [1, 4], [7, 2]].forEach(([nx, ny]) => {
+      ctx.beginPath();
+      ctx.arc(nx, ny, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+  } else if (p.includes('ship')) {
+    // Tall ship hull + sail
+    ctx.beginPath();
+    ctx.moveTo(-15, 6);
+    ctx.lineTo(15, 6);
+    ctx.lineTo(10, 14);
+    ctx.lineTo(-10, 14);
+    ctx.closePath();
+    ctx.fillStyle = COLLAGE_INK;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, 6);
+    ctx.lineTo(0, -15);
+    ctx.lineTo(12, -3);
+    ctx.closePath();
+    ctx.fillStyle = COLLAGE_YELLOW;
+    ctx.fill();
+    ctx.stroke();
+  } else if (p.includes('quill') || p.includes('document')) {
+    // Treaty scroll + quill nib
+    drawRoundedRect(ctx, -12, -13, 24, 26, 3);
+    ctx.fillStyle = COLLAGE_WHITE;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-7, -5);
+    ctx.lineTo(7, -5);
+    ctx.moveTo(-7, 1);
+    ctx.lineTo(7, 1);
+    ctx.moveTo(-7, 7);
+    ctx.lineTo(3, 7);
+    ctx.stroke();
+    ctx.fillStyle = COLLAGE_YELLOW;
+    ctx.beginPath();
+    ctx.arc(6, 8, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (p.includes('clock')) {
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
+    ctx.fillStyle = COLLAGE_WHITE;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -9);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(7, 3);
+    ctx.stroke();
+  } else {
+    // Flag / Outpost pin
+    ctx.beginPath();
+    ctx.moveTo(-8, 15);
+    ctx.lineTo(-8, -14);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-8, -14);
+    ctx.lineTo(13, -7);
+    ctx.lineTo(-8, 1);
+    ctx.closePath();
+    ctx.fillStyle = COLLAGE_YELLOW;
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Yellow Special-Elite paper tag pinned below cut-out
+  if (tagText) {
+    ctx.font = '700 12px "JetBrains Mono", monospace';
+    const labelStr = subTagText ? `${tagText} · ${subTagText}` : tagText;
+    const tw = Math.min(220, ctx.measureText(labelStr).width + 20);
+    const tx = -tw / 2;
+    const ty = 38;
+    ctx.fillStyle = COLLAGE_YELLOW;
+    ctx.fillRect(tx, ty, tw, 22);
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = COLLAGE_INK;
+    ctx.strokeRect(tx, ty, tw, 22);
+    ctx.fillStyle = COLLAGE_INK;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(labelStr, 0, ty + 11);
+  }
+
+  ctx.restore();
+}
+
+function drawRansomLetters(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  centerY: number,
+  animTime: number,
+  boilStep: number
+) {
+  const clean = String(text || '').trim().slice(0, 18);
+  if (!clean) return;
+  const chars = Array.from(clean);
+  const tileW = chars.length > 12 ? 32 : 38;
+  const tileH = chars.length > 12 ? 44 : 50;
+  const gap = 5;
+  const totalW = chars.length * (tileW + gap) - gap;
+  const startX = centerX - totalW / 2;
+
+  chars.forEach((ch, idx) => {
+    if (ch === ' ') return;
+    // Ransom letters land every 2-4 frames (~0.07s per letter)
+    const charLocal = (animTime - 0.18 - idx * 0.055) / 0.24;
+    if (charLocal <= 0) return;
+    const scale = slapScale(Math.min(1, charLocal));
+    const x = startX + idx * (tileW + gap) + tileW / 2;
+    const y = centerY;
+    const tilt = ((hash01(idx * 37.1 + boilStep * 3.1) - 0.5) * 9 * Math.PI) / 180;
+    const jx = (hash01(boilStep * 11.3 + idx * 19.7) - 0.5) * 2.2;
+    const jy = (hash01(boilStep * 17.9 + idx * 29.3) - 0.5) * 2.2;
+
+    const styleVariant = idx % 3;
+    const bg =
+      styleVariant === 0 ? COLLAGE_INK : styleVariant === 1 ? COLLAGE_YELLOW : COLLAGE_WHITE;
+    const fg = styleVariant === 0 ? COLLAGE_WHITE : COLLAGE_INK;
+
+    ctx.save();
+    ctx.translate(x + jx, y + jy);
+    ctx.rotate(tilt);
+    ctx.scale(scale, scale);
+
+    // Scissor white outer trim
+    ctx.fillStyle = COLLAGE_WHITE;
+    ctx.fillRect(-tileW / 2 - 3, -tileH / 2 - 3, tileW + 6, tileH + 6);
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(-tileW / 2, -tileH / 2, tileW, tileH);
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = COLLAGE_INK;
+    ctx.strokeRect(-tileW / 2, -tileH / 2, tileW, tileH);
+
+    ctx.fillStyle = fg;
+    ctx.font =
+      idx % 2 === 0
+        ? `800 ${Math.round(tileH * 0.62)}px "Outfit", "Plus Jakarta Sans", sans-serif`
+        : `700 ${Math.round(tileH * 0.6)}px "Fraunces", Georgia, serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ch, 0, 2);
+    ctx.restore();
+  });
+}
+
+function drawMarkerArrowAndTag(
+  ctx: CanvasRenderingContext2D,
+  p1: { x: number; y: number },
+  p2: { x: number; y: number },
+  revealProgress: number,
+  boilStep: number,
+  isDashedArc: boolean,
+  tagLabel?: string
+) {
+  const rev = Math.max(0, Math.min(1, revealProgress));
+  if (rev <= 0.02) return;
+
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 12) return;
+
+  // Control point arched perpendicular to segment
+  const midX = (p1.x + p2.x) / 2;
+  const midY = (p1.y + p2.y) / 2 - Math.min(130, dist * 0.26);
+
+  ctx.save();
+  ctx.strokeStyle = COLLAGE_INK;
+  ctx.lineWidth = 5.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (isDashedArc) {
+    ctx.setLineDash([12, 9]);
+  }
+
+  const steps = Math.max(8, Math.floor(28 * rev));
+  ctx.beginPath();
+  for (let s = 0; s <= steps; s++) {
+    const t = (s / 28);
+    const u = 1 - t;
+    const jitter = (hash01((boilStep % 3) * 41.2 + s * 13.7) - 0.5) * 2.4;
+    const x = u * u * p1.x + 2 * u * t * midX + t * t * p2.x + jitter;
+    const y = u * u * p1.y + 2 * u * t * midY + t * t * p2.y + jitter;
+    if (s === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Arrowhead at current tip
+  if (rev > 0.25) {
+    const tTip = rev;
+    const tPrev = Math.max(0, rev - 0.08);
+    const pt = (t: number) => {
+      const u = 1 - t;
+      return {
+        x: u * u * p1.x + 2 * u * t * midX + t * t * p2.x,
+        y: u * u * p1.y + 2 * u * t * midY + t * t * p2.y,
+      };
+    };
+    const tip = pt(tTip);
+    const prev = pt(tPrev);
+    const angle = Math.atan2(tip.y - prev.y, tip.x - prev.x);
+    ctx.beginPath();
+    ctx.moveTo(tip.x, tip.y);
+    ctx.lineTo(tip.x - Math.cos(angle - 0.45) * 16, tip.y - Math.sin(angle - 0.45) * 16);
+    ctx.moveTo(tip.x, tip.y);
+    ctx.lineTo(tip.x - Math.cos(angle + 0.45) * 16, tip.y - Math.sin(angle + 0.45) * 16);
+    ctx.stroke();
+  }
+
+  // Distance or cause tag at arc apex
+  if (tagLabel && rev > 0.45) {
+    const apexX = 0.25 * p1.x + 0.5 * midX + 0.25 * p2.x;
+    const apexY = 0.25 * p1.y + 0.5 * midY + 0.25 * p2.y - 10;
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    const tw = ctx.measureText(tagLabel).width + 22;
+    ctx.save();
+    ctx.translate(apexX, apexY);
+    ctx.rotate(-0.04);
+    ctx.fillStyle = COLLAGE_YELLOW;
+    ctx.fillRect(-tw / 2, -13, tw, 26);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = COLLAGE_INK;
+    ctx.strokeRect(-tw / 2, -13, tw, 26);
+    ctx.fillStyle = COLLAGE_INK;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tagLabel, 0, 0);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawConsequenceInkX(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  boilStep: number,
+  seed: number
+) {
+  if (scale <= 0.05) return;
+  const j = (k: number) => (hash01(boilStep * 23.1 + seed * 17.5 + k * 9.1) - 0.5) * 3.0;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  // Yellow highlight circle behind X
+  ctx.beginPath();
+  ctx.arc(0, 0, 26, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(237, 189, 46, 0.88)';
+  ctx.fill();
+
+  ctx.strokeStyle = COLLAGE_INK;
+  ctx.lineWidth = 7.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-20 + j(1), -20 + j(2));
+  ctx.lineTo(20 + j(3), 20 + j(4));
+  ctx.moveTo(20 + j(5), -20 + j(6));
+  ctx.lineTo(-20 + j(7), 20 + j(8));
+  ctx.stroke();
+  ctx.restore();
+}
+
+function renderMapStoryCollageFrame(
+  ctx: CanvasRenderingContext2D,
+  project: ExplainerProject,
+  currentTime: number,
+  isPlaying: boolean,
+  showCaptions: boolean,
+  activeWordIndex?: number
+) {
+  const { scene, prevScene, index, localTime, progress } = getActiveSceneAt(project, currentTime);
+  const animTime = !isPlaying && localTime < 0.08 ? 1.35 : localTime;
+  // Animate on twos (~12-15 Hz boil)
+  const boilStep = Math.floor((isPlaying ? currentTime : 1.2) * 12);
+
+  const curMeta = scene.mapMeta || {
+    figLabel: `FIG. ${String(index + 1).padStart(2, '0')}`,
+    regionName: scene.title.toUpperCase().slice(0, 28),
+    periodLabel: scene.kicker,
+    cameraLon: -135,
+    cameraLat: 57,
+    cameraZoom: 0.72,
+    ransomHeadline: `FIG. ${index + 1}`,
+    markerNote: scene.subtitle || '',
+    waypoints: [],
+  };
+  const prevMeta = prevScene.mapMeta || curMeta;
+
+  // Keyframed flying camera with midpoint zoom-out on long pans
+  const camT = isPlaying ? easeOutCubic(Math.min(1, animTime / 0.75)) : 1;
+  const camLon = prevMeta.cameraLon + (curMeta.cameraLon - prevMeta.cameraLon) * camT;
+  const camLat = prevMeta.cameraLat + (curMeta.cameraLat - prevMeta.cameraLat) * camT;
+  const panDist = Math.hypot(curMeta.cameraLon - prevMeta.cameraLon, curMeta.cameraLat - prevMeta.cameraLat);
+  const midDip = panDist > 35 ? Math.sin(camT * Math.PI) * 0.18 : 0;
+  const camZoom = Math.max(
+    0.24,
+    prevMeta.cameraZoom + (curMeta.cameraZoom - prevMeta.cameraZoom) * camT - midDip
+  );
+
+  // 1. Engraved Paper Board Background (#EFEBE3) — NEVER dark background in Map Story Collage
+  ctx.fillStyle = COLLAGE_BOARD;
+  ctx.fillRect(0, 0, W, H);
+
+  // Sea wavy engraving lines every 22px across the board
+  ctx.save();
+  ctx.strokeStyle = 'rgba(29, 28, 32, 0.11)';
+  ctx.lineWidth = 1.1;
+  for (let sy = 14; sy < H; sy += 22) {
+    ctx.beginPath();
+    for (let sx = 0; sx <= W; sx += 24) {
+      const waveY = sy + Math.sin(sx * 0.045 + sy * 0.1) * 2.2;
+      if (sx === 0) ctx.moveTo(sx, waveY);
+      else ctx.lineTo(sx, waveY);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Dotted 10-degree graticule (lon/lat grid)
+  ctx.save();
+  ctx.strokeStyle = 'rgba(29, 28, 32, 0.22)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 6]);
+  for (let lon = -180; lon <= 180; lon += 20) {
+    const pTop = projectLonLatToScreen(lon, 78, camLon, camLat, camZoom);
+    const pBot = projectLonLatToScreen(lon, -68, camLon, camLat, camZoom);
+    if (pTop.x >= -60 && pTop.x <= W + 60) {
+      ctx.beginPath();
+      ctx.moveTo(pTop.x, Math.max(0, pTop.y));
+      ctx.lineTo(pBot.x, Math.min(H, pBot.y));
+      ctx.stroke();
+    }
+  }
+  for (let lat = -60; lat <= 70; lat += 15) {
+    const pLeft = projectLonLatToScreen(-180, lat, camLon, camLat, camZoom);
+    const pRight = projectLonLatToScreen(180, lat, camLon, camLat, camZoom);
+    if (pLeft.y >= -40 && pLeft.y <= H + 40) {
+      ctx.beginPath();
+      ctx.moveTo(0, pLeft.y);
+      ctx.lineTo(W, pRight.y);
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // 2. Engraved Landmasses: 4 coast-parallel sea lines, 22px land hatch, 13px featured cross-hatch + yellow sweep, 6px ink coasts
+  const isAlaskaFocused =
+    /alaska|sitka|seward|bering|yukon|russian america|klondike|prudhoe/i.test(
+      `${project.title} ${scene.title} ${curMeta.regionName}`
+    );
+
+  CONTINENT_POLYGONS.forEach((poly) => {
+    const screenPts = poly.points.map(([ln, lt]) =>
+      projectLonLatToScreen(ln, lt, camLon, camLat, camZoom)
+    );
+    const isFeaturedPoly =
+      (isAlaskaFocused && poly.id === 'alaska') ||
+      (!isAlaskaFocused &&
+        poly.points.some(
+          ([ln, lt]) => Math.hypot(ln - curMeta.cameraLon, lt - curMeta.cameraLat) < 28
+        ));
+
+    const tracePoly = () => {
+      ctx.beginPath();
+      screenPts.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.closePath();
+    };
+
+    // 4 coast-parallel sea ripple lines (8 / 15 / 22 / 30 px outside coast)
+    [26, 19, 13, 7].forEach((expandPx, ri) => {
+      ctx.save();
+      tracePoly();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = expandPx * 2;
+      ctx.strokeStyle = COLLAGE_BOARD;
+      ctx.stroke();
+      ctx.lineWidth = expandPx * 2 + 1.4;
+      ctx.strokeStyle = `rgba(29, 28, 32, ${0.12 + ri * 0.05})`;
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    // Land fill (#F1EDE4 beige sheet)
+    ctx.save();
+    tracePoly();
+    ctx.fillStyle = COLLAGE_SHEET;
+    ctx.fill();
+
+    // Clip inside landmass for hatching and yellow south-to-north sweep
+    ctx.clip();
+
+    // South-to-north yellow paint sweep on featured region (#EDBD2E at 90%)
+    if (isFeaturedPoly) {
+      const ys = screenPts.map((p) => p.y);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const sweepRatio = isPlaying ? easeOutCubic(Math.min(1, animTime / 0.85)) : 1;
+      const sweepTopY = maxY - (maxY - minY) * sweepRatio;
+      ctx.fillStyle = 'rgba(237, 189, 46, 0.86)';
+      ctx.fillRect(0, sweepTopY, W, maxY - sweepTopY + 20);
+    }
+
+    // Land hatch every 22px (or 13px cross-hatch for featured region)
+    const stepPx = isFeaturedPoly ? 13 : 22;
+    ctx.strokeStyle = 'rgba(29, 28, 32, 0.17)';
+    ctx.lineWidth = 1;
+    for (let d = -H; d < W + H; d += stepPx) {
+      ctx.beginPath();
+      ctx.moveTo(d, 0);
+      ctx.lineTo(d - H, H);
+      ctx.stroke();
+      if (isFeaturedPoly) {
+        ctx.beginPath();
+        ctx.moveTo(d - H, 0);
+        ctx.lineTo(d, H);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // 5.5px engraved ink coastline (#1D1C20)
+    ctx.save();
+    tracePoly();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 5.2;
+    ctx.strokeStyle = COLLAGE_INK;
+    ctx.stroke();
+    ctx.restore();
+
+    // Engraved Caslon spaced-capital territory label
+    const lblPos = projectLonLatToScreen(poly.labelLon, poly.labelLat, camLon, camLat, camZoom);
+    if (lblPos.x > 120 && lblPos.x < W - 120 && lblPos.y > 90 && lblPos.y < H - 100) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(29, 28, 32, 0.55)';
+      ctx.font = '700 13px "Fraunces", Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(poly.label, lblPos.x, lblPos.y);
+      ctx.restore();
+    }
+  });
+
+  // Dashed historical borders
+  ctx.save();
+  ctx.strokeStyle = COLLAGE_INK;
+  ctx.lineWidth = 3;
+  ctx.setLineDash([8, 6]);
+  HISTORICAL_BORDERS.forEach((bLine) => {
+    ctx.beginPath();
+    bLine.forEach(([ln, lt], bi) => {
+      const pt = projectLonLatToScreen(ln, lt, camLon, camLat, camZoom);
+      if (bi === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    });
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Italic engraved sea labels
+  const seaLabels: ReadonlyArray<readonly [string, number, number]> = [
+    ['NORTH PACIFIC OCEAN', -155, 42],
+    ['ATLANTIC OCEAN', -38, 28],
+    ['ARCTIC SEA', -150, 74],
+    ['INDIAN OCEAN', 72, -14],
+  ];
+  ctx.save();
+  ctx.fillStyle = 'rgba(29, 28, 32, 0.44)';
+  ctx.font = 'italic 600 14px "Fraunces", Georgia, serif';
+  ctx.textAlign = 'center';
+  seaLabels.forEach(([txt, ln, lt]) => {
+    const pos = projectLonLatToScreen(ln, lt, camLon, camLat, camZoom);
+    if (pos.x > 100 && pos.x < W - 100 && pos.y > 80 && pos.y < H - 90) {
+      ctx.fillText(txt, pos.x, pos.y);
+    }
+  });
+  ctx.restore();
+
+  // Compass rose in top-right corner of the map
+  drawCompassRose(ctx, W - 78, 92, 28);
+
+  // 3. Project Waypoints, Marker Ink Arrows/Arcs, Consequence X Marks, and Halftone Cut-Out Figures
+  const waypoints: MapWaypoint[] =
+    curMeta.waypoints && curMeta.waypoints.length > 0
+      ? curMeta.waypoints
+      : [
+          {
+            name: curMeta.regionName,
+            lon: curMeta.cameraLon,
+            lat: curMeta.cameraLat,
+            year: curMeta.periodLabel,
+            prop: 'flag',
+          },
+        ];
+
+  const projectedWps = waypoints.map((wp, wi) => {
+    const raw = projectLonLatToScreen(wp.lon, wp.lat, camLon, camLat, camZoom);
+    // Keep pinned pieces in the right/center action zone so the top-left title sheet never overlaps them
+    const clampedX = Math.max(460, Math.min(W - 110, raw.x + (wi === 1 && Math.abs(raw.x - 580) < 60 ? 130 : 0)));
+    const clampedY = Math.max(150, Math.min(H - 165, raw.y + (wi % 2 === 1 ? 26 : -14)));
+    return { wp, x: clampedX, y: clampedY };
+  });
+
+  // Draw marker ink spline / dashed great-circle arc between waypoints
+  if (projectedWps.length >= 2) {
+    for (let i = 0; i < projectedWps.length - 1; i++) {
+      const arrowReveal = isPlaying ? Math.max(0, Math.min(1, (animTime - 0.22 - i * 0.2) / 0.55)) : 1;
+      drawMarkerArrowAndTag(
+        ctx,
+        projectedWps[i],
+        projectedWps[i + 1],
+        arrowReveal,
+        boilStep,
+        scene.visualType === 'map-arc',
+        i === 0 ? curMeta.distanceTag : undefined
+      );
+    }
+  }
+
+  // Draw pinned consequence X marks and halftone cut-out props with slap arrival
+  projectedWps.forEach(({ wp, x, y }, wi) => {
+    const pieceScale = isPlaying
+      ? slapScale(Math.max(0, Math.min(1, (animTime - 0.14 - wi * 0.18) / 0.36)))
+      : 1;
+    if (wp.isConsequenceX || scene.visualType === 'map-consequences') {
+      drawConsequenceInkX(ctx, x, y - 48, pieceScale, boilStep, wi + 10);
+    }
+    drawHalftoneCutoutProp(
+      ctx,
+      wp.prop || 'flag',
+      x,
+      y,
+      pieceScale,
+      boilStep,
+      wi + 1,
+      wp.name,
+      wp.year || wp.tag
+    );
+  });
+
+  // Newspaper clipping card on "map-reaction" beats
+  if (scene.visualType === 'map-reaction' && scene.quote) {
+    const clipScale = isPlaying ? slapScale(Math.min(1, (animTime - 0.25) / 0.38)) : 1;
+    ctx.save();
+    ctx.translate(W * 0.67, H * 0.44);
+    ctx.rotate(0.025);
+    ctx.scale(clipScale, clipScale);
+    const cw = 490;
+    const ch = 175;
+    ctx.fillStyle = 'rgba(29, 28, 32, 0.22)';
+    ctx.fillRect(-cw / 2 + 6, -ch / 2 + 8, cw, ch);
+    drawBoilRect(ctx, -cw / 2, -ch / 2, cw, ch, boilStep, 88, COLLAGE_WHITE, COLLAGE_INK);
+
+    ctx.fillStyle = COLLAGE_YELLOW;
+    ctx.fillRect(-cw / 2 + 18, -ch / 2 + 16, 178, 22);
+    ctx.fillStyle = COLLAGE_INK;
+    ctx.font = '700 12px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(scene.quote.author.toUpperCase().slice(0, 24), -cw / 2 + 24, -ch / 2 + 31);
+
+    ctx.font = 'italic 600 19px "Fraunces", Georgia, serif';
+    const qLines = wrapLines(ctx, `“${scene.quote.text}”`, cw - 44, 3);
+    qLines.forEach((ln, li) => {
+      ctx.fillText(ln, -cw / 2 + 22, -ch / 2 + 68 + li * 27);
+    });
+    ctx.restore();
+  }
+
+  // 4. Top-Left Beige Title Sheet (FIG. 01 tag, Caslon headline typed 1 letter/frame, yellow highlighter, marker note)
+  const sheetX = 42;
+  const sheetY = 36;
+  const sheetW = 415;
+  const sheetH = curMeta.markerNote ? 210 : 178;
+  const sheetScale = isPlaying ? slapScale(Math.min(1, animTime / 0.28)) : 1;
+
+  ctx.save();
+  ctx.translate(sheetX + sheetW / 2, sheetY + sheetH / 2);
+  ctx.scale(sheetScale, sheetScale);
+  ctx.translate(-(sheetX + sheetW / 2), -(sheetY + sheetH / 2));
+
+  // Paper drop shadow
+  ctx.fillStyle = 'rgba(29, 28, 32, 0.2)';
+  ctx.fillRect(sheetX + 6, sheetY + 7, sheetW, sheetH);
+
+  drawBoilRect(ctx, sheetX, sheetY, sheetW, sheetH, boilStep, 101, COLLAGE_SHEET, COLLAGE_INK);
+
+  // Yellow FIG tag top-left
+  const figTag = `${curMeta.figLabel} · ${curMeta.periodLabel || curMeta.regionName}`.slice(0, 32);
+  ctx.font = '700 13px "JetBrains Mono", monospace';
+  const figW = Math.min(sheetW - 36, ctx.measureText(figTag).width + 22);
+  ctx.fillStyle = COLLAGE_YELLOW;
+  ctx.fillRect(sheetX + 18, sheetY + 16, figW, 25);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = COLLAGE_INK;
+  ctx.strokeRect(sheetX + 18, sheetY + 16, figW, 25);
+  ctx.fillStyle = COLLAGE_INK;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(figTag, sheetX + 28, sheetY + 28.5);
+
+  // Caslon headline typed 1 letter/frame with yellow highlighter bar under first line
+  ctx.font = '700 26px "Fraunces", Georgia, serif';
+  ctx.textBaseline = 'alphabetic';
+  const titleLines = wrapLines(ctx, scene.title, sheetW - 38, 2);
+  const firstLineW = Math.min(sheetW - 44, ctx.measureText(titleLines[0] || '').width);
+  const hlRatio = isPlaying ? easeOutCubic(Math.min(1, animTime / 0.55)) : 1;
+  ctx.fillStyle = 'rgba(237, 189, 46, 0.72)';
+  ctx.fillRect(sheetX + 18, sheetY + 66, firstLineW * hlRatio, 13);
+
+  ctx.fillStyle = COLLAGE_INK;
+  titleLines.forEach((ln, li) => {
+    const typedChars = isPlaying
+      ? Math.max(1, Math.floor((animTime - li * 0.18) * 38))
+      : ln.length;
+    ctx.fillText(ln.slice(0, typedChars), sheetX + 18, sheetY + 75 + li * 31);
+  });
+
+  // Marker note in handwritten style at bottom of sheet
+  if (curMeta.markerNote) {
+    ctx.fillStyle = '#3f3d46';
+    ctx.font = 'italic 700 15px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(`✎ ${curMeta.markerNote.slice(0, 40)}`, sheetX + 18, sheetY + sheetH - 20);
+  }
+  ctx.restore();
+
+  // 5. Ransom-Note Letters for the Big True Number / Year / Payoff
+  if (curMeta.ransomHeadline) {
+    drawRansomLetters(
+      ctx,
+      curMeta.ransomHeadline,
+      W * 0.68,
+      H - 168,
+      animTime,
+      boilStep
+    );
+  }
+
+  // 6. Paper Tape Captions Bar (when showCaptions is enabled)
+  if (showCaptions && scene.narration) {
+    const words = scene.narration.split(/\s+/).filter(Boolean);
+    const activeIdx =
+      typeof activeWordIndex === 'number' && activeWordIndex >= 0
+        ? Math.min(words.length - 1, activeWordIndex)
+        : Math.min(words.length - 1, Math.floor(progress * words.length));
+    const windowSize = 9;
+    const chunkStart = Math.floor(activeIdx / windowSize) * windowSize;
+    const visibleWords = words.slice(chunkStart, chunkStart + windowSize);
+
+    ctx.save();
+    ctx.font = '700 21px "Plus Jakarta Sans", system-ui, sans-serif';
+    const fullStr = visibleWords.join(' ');
+    const barW = Math.min(W - 160, ctx.measureText(fullStr).width + 48);
+    const barH = 48;
+    const barX = (W - barW) / 2;
+    const barY = H - 84;
+
+    ctx.fillStyle = 'rgba(29, 28, 32, 0.22)';
+    ctx.fillRect(barX + 4, barY + 5, barW, barH);
+    drawBoilRect(ctx, barX, barY, barW, barH, boilStep, 202, COLLAGE_INK, COLLAGE_INK);
+
+    let cursorX = barX + 24;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    visibleWords.forEach((word, wi) => {
+      const globalWordIdx = chunkStart + wi;
+      const isCurrent = globalWordIdx === activeIdx;
+      const isSpoken = globalWordIdx < activeIdx;
+      ctx.fillStyle = isCurrent
+        ? COLLAGE_YELLOW
+        : isSpoken
+        ? COLLAGE_WHITE
+        : 'rgba(246, 244, 238, 0.55)';
+      ctx.fillText(word, cursorX, barY + barH / 2);
+      cursorX += ctx.measureText(`${word} `).width;
+    });
+    ctx.restore();
+  }
+
+  // 7. Engraved Frame Border & Bottom Ink Progress Bar
+  ctx.save();
+  ctx.strokeStyle = COLLAGE_INK;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(14, 14, W - 28, H - 28);
+  ctx.fillStyle = 'rgba(29, 28, 32, 0.16)';
+  ctx.fillRect(14, H - 20, W - 28, 6);
+  ctx.fillStyle = COLLAGE_YELLOW;
+  ctx.fillRect(14, H - 20, (W - 28) * progress, 6);
   ctx.restore();
 }
 
@@ -294,8 +1324,12 @@ function renderExplainerFrame(
   activeWordIndex?: number
 ) {
   const style: ExplainerStyle = project.style;
+  if (style === 'map-collage' || String(project.scenes[0]?.visualType || '').startsWith('map-')) {
+    renderMapStoryCollageFrame(ctx, project, currentTime, isPlaying, showCaptions, activeWordIndex);
+    return;
+  }
+
   const { scene, index, localTime, progress } = getActiveSceneAt(project, currentTime);
-  // Never render a blank frame at 00:00 — when paused at start, settle to hero resting pose
   const animTime = !isPlaying && localTime < 0.08 ? 1.2 : localTime;
   const enter = isPlaying ? 0.35 + 0.65 * easeOutCubic(Math.min(1, animTime / 0.42)) : 1;
   const accent = scene.accentColor || '#38bdf8';
@@ -508,7 +1542,6 @@ function renderExplainerFrame(
         ctx.stroke();
       }
 
-      // Draw clean directional connector arrow strictly in the gap AFTER this card (never over text!)
       if (i < count - 1) {
         const ax1 = x + boxW + 6;
         const ax2 = x + boxW + gap - 6;
@@ -638,12 +1671,11 @@ function renderExplainerFrame(
       ['Grounded', 'Deterministic', 'Synced Audio', 'Reviewable'];
     draw3DOrbitCenterpiece(ctx, W * 0.5, 420, isPlaying ? currentTime : 1.4, accent, labels);
   } else {
-    // metric-grid with automatic measureText font fitting (zero overflow!)
     const metrics = scene.metrics?.length
       ? scene.metrics
       : [
           { value: '60s', label: 'Tight editorial runtime' },
-          { value: '3 Modes', label: 'Motion, Illustrated, 3D' },
+          { value: '4 Modes', label: 'Map Story, Motion, Illustrated, 3D' },
           { value: '100%', label: 'Crisp vector typography' },
         ];
     const count = metrics.length;
@@ -702,7 +1734,7 @@ function renderExplainerFrame(
     ctx.restore();
   }
 
-  // 5. Word-for-Word Synced Captions (driven by live TTS word index when available!)
+  // 5. Word-for-Word Synced Captions
   if (showCaptions && scene.narration) {
     const words = scene.narration.split(/\s+/).filter(Boolean);
     const activeIdx =
@@ -798,23 +1830,23 @@ export const ExplainerCanvas: React.FC<ExplainerCanvasProps> = ({
   return (
     <div
       onClick={handleStageClick}
-      className={`group relative w-full aspect-video rounded-2xl overflow-hidden bg-[#090b10] shadow-lg ring-1 ring-white/10 select-none ${
-        pinMode ? 'cursor-crosshair ring-2 ring-sky-400/80' : 'cursor-pointer'
+      className={`group relative w-full h-full aspect-video overflow-hidden bg-black select-none ${
+        pinMode ? 'cursor-crosshair ring-2 ring-white/80' : 'cursor-pointer'
       }`}
     >
       <canvas ref={canvasRef} width={W} height={H} className="w-full h-full block" />
 
       {!isPlaying && !pinMode && (
         <div className="absolute bottom-3.5 right-3.5 pointer-events-none">
-          <span className="h-10 px-4 rounded-xl bg-black/75 backdrop-blur-md border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-xl group-hover:bg-black/90 transition-colors">
+          <span className="h-10 px-4 rounded-xl bg-black/80 backdrop-blur-md border border-white/25 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-xl group-hover:bg-black transition-colors">
             <Play className="w-3.5 h-3.5 fill-current" />
-            <span>Play Video</span>
+            <span>Play</span>
           </span>
         </div>
       )}
 
       {pinMode && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-xl bg-black/85 text-white text-[11px] font-medium border border-white/15 pointer-events-none whitespace-nowrap shadow-lg">
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-2 rounded-xl bg-black/90 text-white text-xs font-medium border border-white/25 pointer-events-none whitespace-nowrap shadow-lg">
           Tap anywhere on the frame to drop a review pin
         </div>
       )}
@@ -833,10 +1865,10 @@ export const ExplainerCanvas: React.FC<ExplainerCanvasProps> = ({
             title={`${c.sceneTitle} @ ${c.timeSec}s: ${c.text}`}
             className={`absolute -translate-x-1/2 -translate-y-1/2 size-7 rounded-full text-[11px] font-mono font-bold flex items-center justify-center shadow-lg border-2 transition-transform cursor-pointer ${
               c.resolved
-                ? 'bg-emerald-500 text-white border-white/80 opacity-80'
+                ? 'bg-neutral-800 text-neutral-300 border-white/60 opacity-85'
                 : isSelected
-                ? 'bg-sky-400 text-slate-950 border-white scale-115'
-                : 'bg-amber-400 text-slate-950 border-white hover:scale-110'
+                ? 'bg-white text-black border-black scale-115'
+                : 'bg-black text-white border-white hover:scale-110'
             }`}
           >
             {idx + 1}
