@@ -157,17 +157,17 @@ export const StreakModal: React.FC<StreakModalProps> = ({ isOpen, onClose, strea
 
         <div className={`grid grid-cols-3 border-b ${isDark ? 'border-white/10 bg-[#0d0d0d]' : 'border-black/10 bg-neutral-50/40'}`}>
           <div className={`px-4 py-3 border-r ${bdr}`}>
-            <div className={`text-[10px] uppercase tracking-wider ${muted}`}>Current</div>
+            <div className={`text-xs font-medium ${muted}`}>Current</div>
             <div className="text-base font-semibold font-mono tabular-nums mt-0.5 flex items-center gap-1">
               <span>{streak.currentStreak}d</span><Flame className="w-3.5 h-3.5 text-[#FC4C01] fill-[#FC4C01]/20" />
             </div>
           </div>
           <div className={`px-4 py-3 border-r ${bdr}`}>
-            <div className={`text-[10px] uppercase tracking-wider ${muted}`}>Best Streak</div>
+            <div className={`text-xs font-medium ${muted}`}>Best Streak</div>
             <div className="text-base font-semibold font-mono tabular-nums mt-0.5">{streak.longestStreak}d</div>
           </div>
           <div className="px-4 py-3">
-            <div className={`text-[10px] uppercase tracking-wider ${muted}`}>Consistency</div>
+            <div className={`text-xs font-medium ${muted}`}>Consistency</div>
             <div className="text-base font-semibold font-mono tabular-nums mt-0.5">{consistency30d}%</div>
           </div>
         </div>
@@ -218,7 +218,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({ isOpen, onClose, strea
 
               <div className={`p-3.5 rounded-xl border ${isDark ? 'bg-[#0f0f0f] border-white/10' : 'bg-neutral-50/70 border-black/10'}`}>
                 <div className="grid grid-cols-7 gap-1.5 mb-2">
-                  {WEEKDAYS.map((d) => <div key={d} className={`text-center text-[10px] font-mono uppercase tracking-wider ${isDark ? 'text-neutral-500' : 'text-neutral-400'}`}>{d}</div>)}
+                  {WEEKDAYS.map((d) => <div key={d} className={`text-center text-[11px] font-medium ${isDark ? 'text-neutral-500' : 'text-neutral-400'}`}>{d}</div>)}
                 </div>
                 <div className="grid grid-cols-7 gap-1.5">
                   {calendarDays.map((cell, idx) => !cell.key || cell.dayNum === null ? <div key={`empty-${idx}`} className="h-10 rounded-lg" /> : (
@@ -333,16 +333,16 @@ export const StreakModal: React.FC<StreakModalProps> = ({ isOpen, onClose, strea
                 </div>
               </div>
 
-              <div className={`p-4 rounded-xl border transition-all ${isDailyGoalExceeded ? (isDark ? 'bg-[#0f0f0f] border-[#FC4C01]/65 ring-1 ring-[#FC4C01]/30 shadow-[0_0_24px_-4px_rgba(252,76,1,0.38)]' : 'bg-[#FC4C01]/[0.03] border-[#FC4C01]/60 ring-1 ring-[#FC4C01]/25 shadow-[0_0_20px_-4px_rgba(252,76,1,0.28)]') : cardCls}`}>
+              <div className={`p-4 rounded-xl border transition-all ${isDailyGoalExceeded ? (isDark ? 'bg-[#141418] border-[#FC4C01]/50' : 'bg-[#FC4C01]/[0.03] border-[#FC4C01]/45') : cardCls}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2">
                     <Target className="w-4 h-4 text-[#FC4C01]" /><span className="text-xs font-semibold">Daily Interaction Goal</span>
-                    {isDailyGoalExceeded && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#FC4C01]/15 text-[#FC4C01] border border-[#FC4C01]/40 shadow-[0_0_10px_rgba(252,76,1,0.25)]"><Zap className="w-2.5 h-2.5 fill-current" /><span>Level Up</span></span>}
+                    {isDailyGoalExceeded && <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#FC4C01]"><span aria-hidden="true">·</span><Zap className="w-3 h-3 fill-current" /><span>Goal Exceeded</span></span>}
                   </div>
                   <span className="text-xs font-mono tabular-nums font-semibold text-[#FC4C01]">Today: {streak.todayInteractions} / {dailyGoalTarget} ({todayGoalProgress}%{isDailyGoalExceeded ? ` · +${streak.todayInteractions - dailyGoalTarget} bonus` : ''})</span>
                 </div>
-                <div className={`w-full h-2.5 rounded-full overflow-hidden mb-3.5 ${isDark ? 'bg-white/10' : 'bg-black/10'}`}>
-                  <div className={`h-full transition-all duration-300 ${isDailyGoalExceeded ? 'bg-gradient-to-r from-[#FC4C01] via-amber-500 to-emerald-400 shadow-[0_0_12px_rgba(252,76,1,0.6)]' : isDailyGoalReached ? 'bg-[#FC4C01] shadow-[0_0_8px_rgba(252,76,1,0.4)]' : 'bg-[#FC4C01]'}`} style={{ width: `${todayGoalProgress}%` }} />
+                <div className={`w-full h-2 rounded-full overflow-hidden mb-3.5 ${isDark ? 'bg-white/10' : 'bg-black/10'}`}>
+                  <div className="h-full rounded-full transition-all duration-300 bg-[#FC4C01]" style={{ width: `${todayGoalProgress}%` }} />
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {DAILY_GOAL_OPTIONS.map(([val, label, desc]) => {

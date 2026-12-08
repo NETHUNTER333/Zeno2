@@ -160,7 +160,7 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sliders className="w-4 h-4 text-[#FC4C01]" />
-            <span className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+            <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
               Inference &amp; Behavior
             </span>
           </div>
@@ -444,7 +444,7 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+              <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                 System Prompt
               </div>
               <div className={`text-[11px] mt-0.5 ${mutedText}`}>
@@ -506,7 +506,7 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
           <div className="flex items-center gap-2">
             <Eye className="w-4 h-4 text-[#FC4C01]" />
             <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+              <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                 Default Vision Routing Model
               </div>
               <div className={`text-[11px] ${mutedText}`}>
@@ -540,7 +540,7 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
           <div className="flex items-center gap-2">
             <Cpu className="w-4 h-4 text-[#FC4C01]" />
             <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+              <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                 Model Catalog &amp; Active Default
               </div>
               <div className={`text-[11px] ${mutedText}`}>

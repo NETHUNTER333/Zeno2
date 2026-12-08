@@ -8,7 +8,7 @@ on:
 
 jobs:
   security-and-production-validation:
-    name: Typecheck, Rules Lint, Unit/Integration, Live Firestore Emulator & Load Tests
+    name: Typecheck, Rules Lint, Modular Unit/Integration, Live Firestore Emulator & E2E Regressions
     runs-on: ubuntu-latest
 
     steps:
@@ -42,8 +42,24 @@ jobs:
       - name: Run production Vite build
         run: npm run build
 
-      - name: Run unit, staging, distributed rate-limit, and controlled SSE load tests
-        run: npx vitest run tests/auth-and-rate-limit.test.ts tests/search-and-chat-reliability.test.ts tests/staging-and-distributed-rate-limit.test.ts tests/load-and-sse-validation.test.ts
+      - name: Run modular architecture, security, reliability, billing, and SSE load tests
+        run: npx vitest run tests/modular-architecture.test.ts tests/production-readiness.test.ts tests/auth-and-rate-limit.test.ts tests/search-and-chat-reliability.test.ts tests/staging-and-distributed-rate-limit.test.ts tests/load-and-sse-validation.test.ts tests/dodo-billing.test.ts
 
-      - name: Run real Firestore Emulator Suite authorization tests (Java 17)
+      - name: Run real Firestore Emulator Suite authorization tests
         run: npm run test:emulator
+
+      - name: Install Playwright Chromium for automated browser regression checks
+        run: npx playwright install --with-deps chromium
+
+      - name: Run automated browser E2E regressions against built local server
+        run: |
+          NODE_ENV=production PORT=3000 npm run start &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          BASE_URL=http://127.0.0.1:3000 npm run test:e2e

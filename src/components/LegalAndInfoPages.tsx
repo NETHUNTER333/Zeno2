@@ -380,7 +380,7 @@ export const LegalAndInfoPages: React.FC<{ route: LegalPageRoute; onNavigate: (p
           <div className={`max-w-[560px] mx-auto rounded-2xl border p-8 sm:p-10 text-center space-y-5 ${isDark ? 'bg-white/[0.02] border-white/10' : 'bg-white border-black/10 shadow-sm'}`}>
             <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto"><AlertTriangle className="w-6 h-6" /></div>
             <div className="space-y-2">
-              <div className="text-[11px] font-mono uppercase tracking-widest text-[#FC4C01]">HTTP 404 · Page Not Found</div>
+              <div className="text-xs font-medium text-[#FC4C01]">HTTP 404 · Page not found</div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Page not found</h1>
               <p className={`text-sm leading-relaxed ${muted}`}>
                 The route <code className="px-1.5 py-0.5 rounded bg-white/10 font-mono text-xs">{typeof window !== 'undefined' ? window.location.pathname : '/404'}</code> does not exist on {TRADE_NAME}.
@@ -394,7 +394,7 @@ export const LegalAndInfoPages: React.FC<{ route: LegalPageRoute; onNavigate: (p
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-[230px_minmax(0,720px)] gap-8 lg:gap-12 justify-center items-start">
             <aside className="hidden lg:block sticky top-20 space-y-4">
-              <div className="text-[11px] font-mono uppercase tracking-wider opacity-50">On this page</div>
+              <div className="text-xs font-semibold opacity-60">On this page</div>
               <nav aria-label="Table of contents" className="space-y-1 border-l border-current/10 pl-3">
                 <a href="#short-version" className={`block py-1 text-xs transition-colors ${isDark ? 'text-white/65 hover:text-white' : 'text-black/65 hover:text-black'}`}>The short version</a>
                 {activeDoc.sections.map((sec) => (
@@ -411,7 +411,7 @@ export const LegalAndInfoPages: React.FC<{ route: LegalPageRoute; onNavigate: (p
 
             <article className="w-full max-w-[720px] mx-auto space-y-8">
               <header className="space-y-3 border-b border-current/10 pb-6">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#FC4C01]">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FC4C01]">
                   <span>{TRADE_NAME} Legal &amp; Trust</span><span>·</span><span>Last updated: {activeDoc.lastUpdated}</span><span>·</span><span>Effective: {activeDoc.effectiveDate}</span>
                 </div>
                 <h1 className="text-2xl sm:text-4xl font-bold tracking-tight leading-tight">{activeDoc.title}</h1>
@@ -420,7 +420,7 @@ export const LegalAndInfoPages: React.FC<{ route: LegalPageRoute; onNavigate: (p
 
               <section id="short-version" className={`rounded-2xl border p-5 sm:p-6 space-y-3 scroll-mt-24 ${isDark ? 'border-white/15 bg-white/[0.03]' : 'border-black/15 bg-white shadow-xs'}`}>
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xs font-mono uppercase tracking-wider text-[#FC4C01] font-semibold">The short version (Plain-English Summary)</h2>
+                  <h2 className="text-xs font-semibold text-[#FC4C01]">The short version (Plain-English summary)</h2>
                   <span className={`text-[11px] ${isDark ? 'text-white/45' : 'text-black/45'}`}>Non-binding summary · Full terms below govern</span>
                 </div>
                 <ul className="space-y-2 text-xs sm:text-sm leading-relaxed">
@@ -539,7 +539,7 @@ export const LegalAndInfoPages: React.FC<{ route: LegalPageRoute; onNavigate: (p
               )}
 
               <section id="version-history" className={`rounded-2xl border p-5 space-y-2.5 text-xs scroll-mt-24 ${isDark ? 'border-white/10 bg-white/[0.015]' : 'border-black/10 bg-black/[0.02]'}`}>
-                <div className="font-mono uppercase tracking-wider opacity-60">Version History</div>
+                <div className="text-xs font-semibold opacity-65">Version History</div>
                 {activeDoc.versionHistory.map((vh, i) => (
                   <div key={i} className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold">{vh.version} — {vh.date}</span>

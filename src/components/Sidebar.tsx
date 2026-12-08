@@ -570,8 +570,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items.push({
         id: 'action-video-studio',
         label: 'Video Studio',
-        sublabel: 'Generate AI videos from text prompts',
-        icon: <Film className="w-3.5 h-3.5 text-sky-500" />,
+        sublabel: 'Full 1–10 min chaptered study videos',
+        icon: <Film className="w-3.5 h-3.5 text-[#FC4C01]" />,
         onClick: () => {
           window.dispatchEvent(new CustomEvent('kinich-open-video-gen'));
           if (window.innerWidth < 768) onClose();

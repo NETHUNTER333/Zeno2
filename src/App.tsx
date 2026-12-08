@@ -784,12 +784,23 @@ export default function App() {
   const [quotaLimitModalOpen, setQuotaLimitModalOpen] = useState(false);
   const [isSnapSolveOpen, setIsSnapSolveOpen] = useState(false);
   const [isVideoGenOpen, setIsVideoGenOpen] = useState(false);
+  const [videoGenContext, setVideoGenContext] = useState<{ prompt: string; sourceText: string }>({
+    prompt: '',
+    sourceText: '',
+  });
   const [freeQuotaWindow, setFreeQuotaWindow] = useState(() =>
     UserAccountStore.getFreeQuotaWindowInfo()
   );
 
   useEffect(() => {
-    const openVideo = () => setIsVideoGenOpen(true);
+    const openVideo = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ prompt?: string; sourceText?: string }>)?.detail;
+      setVideoGenContext({
+        prompt: typeof detail?.prompt === 'string' ? detail.prompt : '',
+        sourceText: typeof detail?.sourceText === 'string' ? detail.sourceText : '',
+      });
+      setIsVideoGenOpen(true);
+    };
     window.addEventListener('kinich-open-video-gen', openVideo);
     return () => window.removeEventListener('kinich-open-video-gen', openVideo);
   }, []);
@@ -3593,22 +3604,8 @@ export default function App() {
                   />
                 </div>
 
-                {/* Top Right Controls: Video Studio + Instant Snap & Solve + Study Studio + New Chat Button */}
+                {/* Top Right Controls: Instant Snap & Solve + Study Studio + New Chat Button */}
                 <div className="flex items-center gap-1.5 pointer-events-auto">
-                  <button
-                    type="button"
-                    onClick={() => setIsVideoGenOpen(true)}
-                    className={`pointer-events-auto size-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
-                      isDark
-                        ? 'bg-[#09090b] hover:bg-white/[0.08] border-white/[0.14] text-white'
-                        : 'bg-white hover:bg-black/[0.05] border-black/[0.1] text-[#000000]'
-                    }`}
-                    title="Video Studio"
-                    aria-label="Video Studio"
-                    data-testid="chat-video-gen-btn"
-                  >
-                    <Film className="w-3.5 h-3.5" />
-                  </button>
                   <button
                     type="button"
                     onClick={() => setIsSnapSolveOpen(true)}
@@ -4763,6 +4760,8 @@ export default function App() {
             isOpen={isVideoGenOpen}
             onClose={() => setIsVideoGenOpen(false)}
             isDark={isDark}
+            initialPrompt={videoGenContext.prompt}
+            initialSourceText={videoGenContext.sourceText}
           />
         </Suspense>
       )}

@@ -562,7 +562,7 @@ export const PublicArtifactView: React.FC<PublicArtifactViewProps> = ({
                       : 'bg-[#f8f8fa] border-black/[0.08]'
                   }`}
                 >
-                  <div className="text-[11px] uppercase tracking-wider text-neutral-500 mb-1">
+                  <div className="text-xs font-medium text-neutral-500 mb-1">
                     Research Question
                   </div>
                   <div className="text-sm font-medium">{artifact.promptText}</div>
@@ -621,7 +621,7 @@ export const PublicArtifactView: React.FC<PublicArtifactViewProps> = ({
                     isDark ? 'border-white/[0.08]' : 'border-black/[0.08]'
                   }`}
                 >
-                  <h4 className="text-xs uppercase tracking-wider text-neutral-500 font-medium">
+                  <h4 className="text-xs font-semibold text-neutral-500">
                     Cited References ({artifact.sources.length})
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

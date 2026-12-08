@@ -791,9 +791,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       <div className="relative w-full h-full sm:max-w-[490px] sm:aspect-[9/16] sm:max-h-[96dvh] sm:rounded-[36px] sm:border sm:border-white/12 sm:shadow-[0_30px_100px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col" style={{ background: stageBg }}>
         {(activeBackground.id === 'cozy-twilight' || activeBackground.id === 'cozy-night-room') && (
           <div className="absolute inset-0 pointer-events-none overflow-hidden">
-            <div className="absolute top-[18%] left-1/2 -translate-x-1/2 w-[380px] h-[380px] rounded-full blur-[110px] opacity-25 transition-colors duration-700" style={{ background: activeCatalogMeta?.accentColor || '#8B5CF6' }} />
-            <div className="absolute right-[12%] top-[42%] w-28 h-28 rounded-full bg-amber-300/15 blur-3xl" />
-            <div className="absolute left-[14%] top-[30%] w-24 h-24 rounded-full bg-purple-400/15 blur-3xl" />
+            <div className="absolute inset-0 bg-gradient-to-b from-white/[0.03] via-transparent to-black/35" />
           </div>
         )}
 

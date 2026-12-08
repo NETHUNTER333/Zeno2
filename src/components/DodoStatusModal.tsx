@@ -235,7 +235,7 @@ export const DodoStatusModal: React.FC<DodoStatusModalProps> = ({
 
         {/* Payment Rails Grid */}
         <div>
-          <h4 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider mb-2.5">
+          <h4 className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-2.5">
             Active Payment Rails & Methods
           </h4>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

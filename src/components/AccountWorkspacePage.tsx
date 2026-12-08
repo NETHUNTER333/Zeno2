@@ -410,7 +410,7 @@ export const CancelSubscriptionSection: React.FC<{
             <form onSubmit={handleConfirmCancelSubscription} className="space-y-4">
               {/* Reason-for-Cancellation Survey */}
               <div className="space-y-2">
-                <label className="block text-xs font-bold uppercase tracking-wider opacity-80">
+                <label className="block text-xs font-semibold opacity-80">
                   Reason for Cancellation Survey
                 </label>
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
@@ -462,7 +462,7 @@ export const CancelSubscriptionSection: React.FC<{
 
               {/* Termination Mode Choice */}
               <div className="space-y-2 pt-1">
-                <label className="block text-xs font-bold uppercase tracking-wider opacity-80">
+                <label className="block text-xs font-semibold opacity-80">
                   When should cancellation take effect?
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -688,7 +688,7 @@ export const RefundPolicySection: React.FC<{
         }`}
       >
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-wider opacity-70 mb-1">
+          <label className="block text-xs font-medium opacity-75 mb-1">
             Subscription Charge / Invoice
           </label>
           <select
@@ -711,7 +711,7 @@ export const RefundPolicySection: React.FC<{
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-wider opacity-70 mb-1">
+          <label className="block text-xs font-medium opacity-75 mb-1">
             Refund Reason
           </label>
           <select
@@ -967,7 +967,7 @@ export const ReferralsAndRewardsSection: React.FC<{
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider opacity-80">
+            <h4 className="text-xs font-semibold opacity-80">
               Referral Signups ({referralList.length || successfulReferralsCount})
             </h4>
             <span className="text-[11px] text-neutral-400">
@@ -1062,7 +1062,7 @@ export const ReferralsAndRewardsSection: React.FC<{
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider opacity-80">
+            <h4 className="text-xs font-semibold opacity-80">
               Pending &amp; Claimed Rewards
             </h4>
             <span className="text-[11px] text-neutral-400">
@@ -2185,7 +2185,7 @@ export const AccountWorkspacePage: React.FC<AccountWorkspacePageProps> = ({
 
                       {/* Mode Selector */}
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                        <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                           Detection Mode
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -2708,7 +2708,7 @@ export const AccountWorkspacePage: React.FC<AccountWorkspacePageProps> = ({
                       isDark ? 'border-white/10 bg-white/[0.02]' : 'border-black/10 bg-neutral-50'
                     }`}
                   >
-                    <div className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                    <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                       Conversations ({threads.length})
                     </div>
                     {threads.length > 0 && (
@@ -2841,7 +2841,7 @@ export const AccountWorkspacePage: React.FC<AccountWorkspacePageProps> = ({
                     isDark ? 'bg-white/[0.02] border-white/10' : 'bg-white border-black/10 shadow-xs'
                   }`}
                 >
-                  <div className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                  <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                     Theme
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -2885,7 +2885,7 @@ export const AccountWorkspacePage: React.FC<AccountWorkspacePageProps> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <div className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                      <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                         Language
                       </div>
                       <p className="text-[11px] text-neutral-400 mt-0.5">
@@ -2909,7 +2909,7 @@ export const AccountWorkspacePage: React.FC<AccountWorkspacePageProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                      <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                         Ambient Background Glow
                       </div>
                       <p className="text-[11px] text-neutral-400 mt-0.5">
@@ -3029,7 +3029,7 @@ export const AccountWorkspacePage: React.FC<AccountWorkspacePageProps> = ({
                     isDark ? 'bg-white/[0.02] border-white/10' : 'bg-white border-black/10 shadow-xs'
                   }`}
                 >
-                  <div className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                  <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                     Search Grounding
                   </div>
 
@@ -3087,7 +3087,7 @@ export const AccountWorkspacePage: React.FC<AccountWorkspacePageProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <div className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                    <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                       Legal, Trust & Compliance
                     </div>
                     <span className="text-[10px] text-neutral-500 font-mono">DPDP Act 2023 · IT Act 2000</span>

@@ -167,33 +167,29 @@ export const StudyFocusTimer: React.FC<StudyFocusTimerProps> = ({ isDark }) => {
   const totalSec = activePreset.minutes * 60;
   const pct = Math.min(100, Math.max(0, Math.round(((totalSec - secondsLeft) / Math.max(1, totalSec)) * 100)));
 
-  const divider = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]';
   const muted = isDark ? 'text-neutral-400' : 'text-neutral-500';
   const primaryBtn = isDark
-    ? 'bg-white text-black hover:bg-neutral-200'
-    : 'bg-black text-white hover:bg-neutral-800';
-  const ghostBtn = isDark
-    ? 'border-white/[0.12] text-neutral-200 hover:bg-white/[0.06]'
-    : 'border-black/[0.12] text-neutral-800 hover:bg-black/[0.05]';
+    ? 'bg-white text-[#09090b] hover:bg-neutral-200 shadow-[0_2px_10px_rgba(255,255,255,0.12)] active:scale-[0.98]'
+    : 'bg-[#111113] text-white hover:bg-[#27272a] shadow-[0_2px_8px_rgba(0,0,0,0.16)] active:scale-[0.98]';
+  const surfaceBtn = isDark
+    ? 'bg-[#18181d] hover:bg-[#222229] border border-white/[0.08] text-neutral-100 shadow-[0_1px_2px_rgba(0,0,0,0.3)] active:scale-[0.98]'
+    : 'bg-white hover:bg-neutral-50 border border-black/[0.07] text-neutral-800 shadow-[0_1px_2px_rgba(0,0,0,0.04)] active:scale-[0.98]';
+  const subtleBtn = isDark
+    ? 'bg-white/[0.06] hover:bg-white/[0.12] text-neutral-200'
+    : 'bg-[#f4f4f6] hover:bg-[#eaeaee] text-neutral-800';
 
   return (
     <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`h-8 px-2.5 sm:px-3 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95 ${
-          running
-            ? isDark
-              ? 'bg-white text-black border-white font-semibold'
-              : 'bg-black text-white border-black font-semibold'
-            : isDark
-            ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.1] text-neutral-200'
-            : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.1] text-neutral-800'
+        className={`h-9 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+          running ? `${primaryBtn} font-semibold` : surfaceBtn
         }`}
         title="Study Focus Timer"
         aria-label="Study Focus Timer"
       >
-        <Timer className="w-3 h-3 shrink-0" />
+        <Timer className="w-3.5 h-3.5 shrink-0" />
         <span className={running ? 'font-mono tabular-nums' : ''}>
           {running || secondsLeft !== totalSec ? formatted : 'Focus'}
         </span>
@@ -206,98 +202,104 @@ export const StudyFocusTimer: React.FC<StudyFocusTimerProps> = ({ isDark }) => {
           <div
             ref={popoverRef}
             style={{ top: popoverPos.top, left: popoverPos.left }}
-            className={`fixed w-72 rounded-2xl border p-4 z-[90] shadow-2xl space-y-4 ${
+            className={`fixed w-76 rounded-[24px] border p-5 z-[90] space-y-4 ${
               isDark
-                ? 'bg-[#141418] border-white/[0.12] text-neutral-100'
-                : 'bg-white border-black/[0.12] text-neutral-900'
+                ? 'bg-[#141418] border-white/[0.1] text-neutral-100 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.8)]'
+                : 'bg-white border-black/[0.08] text-[#111113] shadow-[0_20px_50px_-12px_rgba(0,0,0,0.16)]'
             }`}
           >
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="text-sm font-semibold tracking-tight">Focus Session</div>
-              <div className={`text-xs ${muted}`}>
-                Today: {stats.minutes}m · {stats.sessions} {stats.sessions === 1 ? 'session' : 'sessions'}
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-semibold tracking-tight">Focus Session</div>
+                <div className={`text-xs mt-0.5 tabular-nums ${muted}`}>
+                  Today: {stats.minutes}m · {stats.sessions} {stats.sessions === 1 ? 'session' : 'sessions'}
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setSoundEnabled((s) => !s)}
+                aria-label={soundEnabled ? 'Mute completion chime' : 'Enable completion chime'}
+                className={`size-9 rounded-xl inline-flex items-center justify-center transition-colors cursor-pointer ${subtleBtn}`}
+              >
+                {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setSoundEnabled((s) => !s)}
-              aria-label={soundEnabled ? 'Mute completion chime' : 'Enable completion chime'}
-              className={`size-8 rounded-xl border inline-flex items-center justify-center cursor-pointer ${ghostBtn}`}
+
+            {/* Preset Selector */}
+            <div
+              className={`grid grid-cols-2 gap-1.5 p-1 rounded-2xl ${
+                isDark ? 'bg-white/[0.04]' : 'bg-[#f4f4f6]'
+              }`}
             >
-              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-
-          {/* Preset Selector */}
-          <div className="grid grid-cols-2 gap-1.5">
-            {FOCUS_PRESETS.map((p) => {
-              const active = p.id === presetId;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => selectPreset(p)}
-                  className={`h-8 px-2.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-                    active
-                      ? isDark
-                        ? 'bg-white text-black font-semibold'
-                        : 'bg-black text-white font-semibold'
-                      : isDark
-                      ? 'bg-white/[0.05] text-neutral-300 hover:bg-white/[0.1]'
-                      : 'bg-black/[0.04] text-neutral-700 hover:bg-black/[0.08]'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Large Tabular Countdown Display */}
-          <div className={`py-4 rounded-xl border text-center space-y-2.5 ${divider}`}>
-            <div className="text-4xl font-mono font-semibold tracking-tight tabular-nums">
-              {formatted}
+              {FOCUS_PRESETS.map((p) => {
+                const active = p.id === presetId;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => selectPreset(p)}
+                    className={`h-9 px-3 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                      active
+                        ? isDark
+                          ? 'bg-[#222229] text-white font-semibold shadow-xs'
+                          : 'bg-white text-[#111113] font-semibold shadow-xs'
+                        : isDark
+                        ? 'text-neutral-400 hover:text-neutral-100'
+                        : 'text-neutral-600 hover:text-neutral-900'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
             </div>
-            <div className="px-4">
+
+            {/* Large Tabular Countdown Display */}
+            <div
+              className={`py-5 px-4 rounded-2xl text-center space-y-3 ${
+                isDark ? 'bg-white/[0.04]' : 'bg-[#f4f4f6]'
+              }`}
+            >
+              <div className="text-4xl font-mono font-semibold tracking-tight tabular-nums">
+                {formatted}
+              </div>
               <div className={`w-full h-1.5 rounded-full overflow-hidden ${isDark ? 'bg-white/10' : 'bg-black/10'}`}>
                 <div
-                  className={`h-full transition-[width] duration-300 ${isDark ? 'bg-white' : 'bg-black'}`}
+                  className="h-full rounded-full transition-[width] duration-300 bg-[#FC4C01]"
                   style={{ width: `${pct}%` }}
                 />
               </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (secondsLeft === 0) {
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (secondsLeft === 0) {
+                    setSecondsLeft(activePreset.minutes * 60);
+                    setRunning(true);
+                  } else {
+                    setRunning((r) => !r);
+                  }
+                }}
+                className={`flex-1 h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${primaryBtn}`}
+              >
+                {running ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                <span>{running ? 'Pause' : secondsLeft === 0 ? 'Restart' : 'Start Focus'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRunning(false);
                   setSecondsLeft(activePreset.minutes * 60);
-                  setRunning(true);
-                } else {
-                  setRunning((r) => !r);
-                }
-              }}
-              className={`flex-1 h-9 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${primaryBtn}`}
-            >
-              {running ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-              <span>{running ? 'Pause' : secondsLeft === 0 ? 'Restart' : 'Start'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setRunning(false);
-                setSecondsLeft(activePreset.minutes * 60);
-              }}
-              aria-label="Reset timer"
-              className={`size-9 rounded-xl border inline-flex items-center justify-center cursor-pointer ${ghostBtn}`}
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
-          </div>
-        </div>,
+                }}
+                aria-label="Reset timer"
+                className={`size-10 rounded-xl inline-flex items-center justify-center transition-colors cursor-pointer ${subtleBtn}`}
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+            </div>
+          </div>,
           document.body
         )}
     </div>

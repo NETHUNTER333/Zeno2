@@ -410,7 +410,7 @@ export const InstantSnapSolveModal: React.FC<InstantSnapSolveModalProps> = ({ is
               {croppedPreview && (
                 <div className="relative rounded-2xl overflow-hidden border border-white/15 bg-black/50 max-h-48 flex items-center justify-center">
                   <img src={croppedPreview} alt="Analyzing question" className="max-h-48 w-auto object-contain opacity-80" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-transparent via-white/15 to-transparent animate-pulse" />
+                  <div className="absolute inset-0 bg-black/20" />
                 </div>
               )}
               <div className="flex flex-col items-center gap-2.5">
@@ -433,16 +433,16 @@ export const InstantSnapSolveModal: React.FC<InstantSnapSolveModalProps> = ({ is
 
             <div className="flex-1 overflow-y-auto px-4 py-4">
               <div className="max-w-2xl mx-auto space-y-4 pb-6">
-                <div className={`rounded-2xl border p-3.5 space-y-2.5 ${panelCls}`}>
-                  <div className="text-[11px] font-semibold uppercase tracking-wider opacity-55">Question</div>
+                <div className={`rounded-2xl border p-4 space-y-2.5 ${panelCls}`}>
+                  <div className="text-xs font-semibold opacity-65">Question</div>
                   {croppedPreview && <img src={croppedPreview} alt="Cropped question" className={`max-h-36 rounded-xl border object-contain ${isDark ? 'border-white/10 bg-black/40' : 'border-black/10 bg-white'}`} />}
                   <div className="text-sm leading-relaxed"><MathMarkdown content={result.questionExtracted} isDark={isDark} autoDetectLatex /></div>
                 </div>
 
-                <div className={`rounded-2xl border-2 p-4 space-y-2 ${isDark ? 'bg-[#141418] border-white/25' : 'bg-neutral-50 border-black/25'}`}>
+                <div className={`rounded-2xl border p-5 space-y-2.5 ${isDark ? 'bg-[#141418] border-white/15' : 'bg-[#f4f4f6] border-black/12'}`}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider opacity-70">Final Answer</span>
-                    <button type="button" onClick={handleCopyAnswer} className={`h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer ${isDark ? 'border-white/15 bg-white/[0.06] text-white hover:bg-white/[0.1]' : 'border-black/12 bg-white text-black hover:bg-neutral-100'}`}>
+                    <span className="text-xs font-semibold opacity-75">Final Answer</span>
+                    <button type="button" onClick={handleCopyAnswer} className={`h-8 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${isDark ? 'border-white/12 bg-white/[0.06] text-white hover:bg-white/[0.1]' : 'border-black/10 bg-white text-black hover:bg-neutral-50'}`}>
                       {copiedAnswer ? <><Check className="w-3.5 h-3.5" /><span>Copied</span></> : <><Copy className="w-3.5 h-3.5" /><span>Copy</span></>}
                     </button>
                   </div>
@@ -450,10 +450,10 @@ export const InstantSnapSolveModal: React.FC<InstantSnapSolveModalProps> = ({ is
                 </div>
 
                 <div className="space-y-2.5">
-                  <div className="text-xs font-semibold uppercase tracking-wider opacity-60 px-0.5">Steps ({result.steps.length})</div>
+                  <div className="text-xs font-semibold opacity-70 px-0.5">Steps ({result.steps.length})</div>
                   {result.steps.map((step, i) => (
-                    <div key={i} className={`rounded-2xl border p-3.5 flex items-start gap-3 ${isDark ? 'bg-[#121215] border-white/10' : 'bg-white border-black/10'}`}>
-                      <span className={`size-6 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${isDark ? 'bg-white text-black' : 'bg-black text-white'}`}>{i + 1}</span>
+                    <div key={i} className={`rounded-2xl border p-4 flex items-start gap-3 ${isDark ? 'bg-[#141418] border-white/[0.08]' : 'bg-white border-black/[0.07]'}`}>
+                      <span className={`size-6 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${isDark ? 'bg-white text-black' : 'bg-[#111113] text-white'}`}>{i + 1}</span>
                       <div className="min-w-0 flex-1 text-sm leading-relaxed overflow-x-auto"><MathMarkdown content={step} isDark={isDark} autoDetectLatex /></div>
                     </div>
                   ))}
@@ -471,8 +471,8 @@ export const InstantSnapSolveModal: React.FC<InstantSnapSolveModalProps> = ({ is
                 )}
 
                 {!!result.similarPracticeQuestion?.options?.length && (
-                  <div className={`rounded-2xl border p-4 space-y-3 ${isDark ? 'bg-[#121215] border-white/10' : 'bg-white border-black/10'}`}>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider opacity-60">Try a Similar Question</div>
+                  <div className={`rounded-2xl border p-4 space-y-3 ${isDark ? 'bg-[#141418] border-white/[0.08]' : 'bg-white border-black/[0.07]'}`}>
+                    <div className="text-xs font-semibold opacity-70">Try a Similar Question</div>
                     <div className="text-sm font-medium leading-relaxed"><MathMarkdown content={result.similarPracticeQuestion.question} isDark={isDark} autoDetectLatex /></div>
                     <div className="space-y-2">
                       {result.similarPracticeQuestion.options.map((opt, idx) => {

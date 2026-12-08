@@ -17,8 +17,9 @@ import {
   AlertCircle,
   Link2,
   Clock,
+  BookOpen,
 } from 'lucide-react';
-import { apiFetch, INSTACLOUD_ZENO_API_ORIGIN } from '../../lib/apiBase';
+import { apiFetch } from '../../lib/apiBase';
 import { getAuthHeaders } from '../../lib/firebase';
 import { speakTextWithSmallestAi, stopSmallestSpeech } from '../../lib/smallestAi';
 import { ExplainerCanvas } from './ExplainerCanvas';
@@ -41,23 +42,32 @@ export type ExportFormat = 'both' | 'mp4' | 'mp3';
 interface VideoExplainerStudioProps {
   isDark?: boolean;
   initialPrompt?: string;
+  initialSourceText?: string;
   exportRequest?: { seq: number; format: ExportFormat };
   onExportStateChange?: (exporting: boolean) => void;
 }
 
-const STORAGE_PROJECTS_KEY = 'kinich_explainer_projects_v1';
+const STORAGE_PROJECTS_KEY = 'kinich_explainer_projects_v2';
 
 const STYLES: ReadonlyArray<{ id: ExplainerStyle; label: string }> = [
   { id: 'motion', label: 'Motion' },
   { id: 'illustrated', label: 'Illustrated' },
-  { id: '3d', label: '3D' },
+  { id: '3d', label: '3D Stage' },
 ];
 
-const DURATION_PRESETS: ReadonlyArray<{ sec: number; label: string }> = [
-  { sec: 60, label: '1m' },
-  { sec: 180, label: '3m' },
-  { sec: 300, label: '5m' },
-  { sec: 600, label: '10m' },
+const DURATION_PRESETS: ReadonlyArray<{ sec: number; label: string; chapters: string }> = [
+  { sec: 60, label: '1m', chapters: '~6 ch' },
+  { sec: 180, label: '3m', chapters: '~12 ch' },
+  { sec: 300, label: '5m', chapters: '~19 ch' },
+  { sec: 480, label: '8m', chapters: '~27 ch' },
+  { sec: 600, label: '10m', chapters: '~34 ch' },
+];
+
+const GENERATION_PHASES = [
+  'Mapping full curriculum acts…',
+  'Writing deep chapter scripts & visual cues…',
+  'Calibrating chapter runtimes & pacing…',
+  'Finalizing HD storyboard & citations…',
 ];
 
 function formatTime(sec: number): string {
@@ -70,27 +80,30 @@ function formatTime(sec: number): string {
 export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
   isDark = true,
   initialPrompt = '',
+  initialSourceText = '',
   exportRequest,
   onExportStateChange,
 }) => {
   const [topic, setTopic] = useState(initialPrompt || '');
   const [sourceUrl, setSourceUrl] = useState('');
-  const [sourceText, setSourceText] = useState('');
-  const [showSourcesDrawer, setShowSourcesDrawer] = useState(false);
+  const [sourceText, setSourceText] = useState(initialSourceText || '');
+  const [showSourcesDrawer, setShowSourcesDrawer] = useState(Boolean(initialSourceText));
   const [style, setStyle] = useState<ExplainerStyle>('motion');
-  const [targetDurationSec, setTargetDurationSec] = useState<number>(600);
+  const [targetDurationSec, setTargetDurationSec] = useState<number>(300);
   const [webGrounded, setWebGrounded] = useState(true);
   const [railTab, setRailTab] = useState<'scenes' | 'notes'>('scenes');
 
   const [project, setProject] = useState<ExplainerProject>(() => {
     try {
+      localStorage.removeItem('kinich_explainer_projects_v1');
       const saved = JSON.parse(localStorage.getItem(STORAGE_PROJECTS_KEY) || 'null');
-      if (saved?.scenes?.length) return saved;
+      if (saved?.scenes?.length >= 5) return saved;
     } catch {}
     return STARTER_EXPLAINER_PROJECT;
   });
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [genPhaseIdx, setGenPhaseIdx] = useState(0);
   const [isRevising, setIsRevising] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -138,6 +151,17 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
     onExportStateChange?.(isExporting);
   }, [isExporting, onExportStateChange]);
 
+  useEffect(() => {
+    if (!isGenerating) {
+      setGenPhaseIdx(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setGenPhaseIdx((prev) => Math.min(GENERATION_PHASES.length - 1, prev + 1));
+    }, 3600);
+    return () => window.clearInterval(timer);
+  }, [isGenerating]);
+
   const totalDuration = useMemo(
     () => Math.max(1, project.scenes.reduce((acc, s) => acc + Math.max(1, s.durationSec), 0)),
     [project.scenes]
@@ -158,6 +182,11 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
     [sceneOffsets, currentTime]
   );
 
+  const activeSceneIndex = useMemo(() => {
+    if (!activeSceneEntry) return 0;
+    return Math.max(0, sceneOffsets.findIndex((o) => o.scene.id === activeSceneEntry.scene.id));
+  }, [sceneOffsets, activeSceneEntry]);
+
   const uniqueSources = useMemo(() => {
     const seen = new Set<string>();
     return (project.sources || [])
@@ -166,12 +195,19 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
         seen.add(s.domain);
         return true;
       })
-      .slice(0, 3);
+      .slice(0, 4);
   }, [project.sources]);
 
   useEffect(() => {
     if (initialPrompt) setTopic(initialPrompt);
   }, [initialPrompt]);
+
+  useEffect(() => {
+    if (initialSourceText) {
+      setSourceText(initialSourceText);
+      setShowSourcesDrawer(true);
+    }
+  }, [initialSourceText]);
 
   useEffect(() => {
     try {
@@ -349,18 +385,19 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
           return next;
         }
 
+        // Gentle end-of-scene transition only once 88%+ of the chapter has elapsed
         if (
           voiceEnabled &&
           voiceDoneSceneRef.current === entry.scene.id &&
-          prev - entry.start >= entry.duration * 0.72 &&
+          prev - entry.start >= entry.duration * 0.88 &&
           next < entry.end
         ) {
-          const fastNext = prev + dt * 2.2;
-          if (fastNext >= totalDuration) {
+          const smoothNext = prev + dt * 1.45;
+          if (smoothNext >= totalDuration) {
             setIsPlaying(false);
             return totalDuration;
           }
-          return fastNext;
+          return smoothNext;
         }
 
         if (next >= totalDuration) {
@@ -435,21 +472,14 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
     });
 
     try {
-      let resp = await apiFetch('/api/video/explainer', {
+      const resp = await apiFetch('/api/video/explainer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: payload,
       });
-      if (resp.status === 404) {
-        resp = await fetch(`${INSTACLOUD_ZENO_API_ORIGIN}/api/video/explainer`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: payload,
-        });
-      }
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data?.success || !data?.project?.scenes?.length) {
-        throw new Error(data?.error || `Could not create explainer (${resp.status})`);
+        throw new Error(data?.error || `Could not create video (${resp.status})`);
       }
       ttsBlobCacheRef.current.forEach((url) => URL.revokeObjectURL(url));
       ttsBlobCacheRef.current.clear();
@@ -458,10 +488,10 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
       setComments([]);
       setPendingPin(null);
       setCurrentTime(0);
-      const durSum = data.project.scenes.reduce((a: number, s: ExplainerScene) => a + (s.durationSec || 8), 0);
-      setStatusNotice(`Ready · ${data.project.scenes.length} scenes · ${formatTime(durSum)}`);
+      const durSum = data.project.scenes.reduce((a: number, s: ExplainerScene) => a + (s.durationSec || 12), 0);
+      setStatusNotice(`Ready · ${data.project.scenes.length} chapters · ${formatTime(durSum)}`);
     } catch (err: any) {
-      setError(err?.message || 'Unable to generate explainer video right now.');
+      setError(err?.message || 'Unable to generate study video right now.');
     } finally {
       setIsGenerating(false);
     }
@@ -494,19 +524,11 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
     setStatusNotice(null);
 
     try {
-      const payload = JSON.stringify({ project, comments: open });
-      let resp = await apiFetch('/api/video/explainer/revise', {
+      const resp = await apiFetch('/api/video/explainer/revise', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: payload,
+        body: JSON.stringify({ project, comments: open }),
       });
-      if (resp.status === 404) {
-        resp = await fetch(`${INSTACLOUD_ZENO_API_ORIGIN}/api/video/explainer/revise`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: payload,
-        });
-      }
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data?.success || !data?.project?.scenes?.length) {
         throw new Error(data?.error || `Revision failed (${resp.status})`);
@@ -523,7 +545,6 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
     }
   };
 
-  // Full combined render & export: bakes Canvas HD video + live TTS voiceover + optional music into MP4 and/or MP3
   const handleExportVideo = useCallback(
     async (format: ExportFormat = 'both') => {
       if (!canvasRef.current || isExporting) return;
@@ -535,7 +556,6 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
 
       const mixer = new ExplainerExportMixer();
       try {
-        // 1. Pre-fetch & decode all scene TTS voiceovers into Web Audio buffers
         const decodedBuffers = new Map<string, AudioBuffer>();
         if (voiceEnabled) {
           for (let i = 0; i < project.scenes.length; i++) {
@@ -549,7 +569,6 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
           }
         }
 
-        // 2. Start optional background score mixed into the same destination
         if (musicEnabled) {
           mixer.startMusic(project.musicMood || 'editorial', voiceEnabled ? 0.1 : 0.22);
         }
@@ -559,7 +578,6 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
         setActiveWordIndex(-1);
         recorder.start();
 
-        // 3. Render every scene in sequence, playing its decoded voiceover into the mixed stream & syncing captions
         for (let i = 0; i < sceneOffsets.length; i++) {
           const entry = sceneOffsets[i];
           const voiceBuf = decodedBuffers.get(entry.scene.id);
@@ -571,7 +589,7 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
             .split(/\s+/)
             .filter(Boolean);
 
-          setStatusNotice(`Recording scene ${i + 1}/${sceneOffsets.length}…`);
+          setStatusNotice(`Recording chapter ${i + 1}/${sceneOffsets.length}…`);
           if (voiceBuf) mixer.playVoiceBuffer(voiceBuf);
 
           const sceneStartMs = performance.now();
@@ -604,7 +622,7 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
           project.title
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '-')
-            .replace(/^-|-$/g, '') || 'explainer-video';
+            .replace(/^-|-$/g, '') || 'study-video';
 
         const transcodeAndDownload = async (target: 'mp4' | 'mp3') => {
           setStatusNotice(`Encoding ${target.toUpperCase()}…`);
@@ -618,7 +636,7 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
           downloadBlob(outBlob, `${safeName}.${target}`);
         };
 
-        let exportedList: string[] = [];
+        const exportedList: string[] = [];
         try {
           if (format === 'mp4' || format === 'both') {
             await transcodeAndDownload('mp4');
@@ -630,7 +648,6 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
           }
           setStatusNotice(`Exported ${safeName} (${exportedList.join(' + ')})`);
         } catch {
-          // Clean fallback to combined WebM if server transcode is unavailable
           downloadBlob(recordedWebm, `${safeName}.webm`);
           setStatusNotice(`Exported ${safeName}.webm (combined video + audio)`);
         }
@@ -665,210 +682,275 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
 
   const muted = isDark ? 'text-neutral-400' : 'text-neutral-500';
   const bdr = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]';
-  const subtleBg = isDark ? 'bg-white/[0.03]' : 'bg-black/[0.025]';
-  const primaryBtn = isDark
-    ? 'bg-white text-black hover:bg-neutral-200'
-    : 'bg-neutral-950 text-white hover:bg-neutral-800';
-  const pillIdle = isDark
-    ? 'border border-white/10 bg-white/[0.04] text-neutral-300 hover:text-white hover:bg-white/[0.1]'
-    : 'border border-black/10 bg-black/[0.03] text-neutral-600 hover:text-black hover:bg-black/[0.07]';
-  const pillActive = isDark
-    ? 'border border-white/25 bg-white text-black font-semibold'
+  const surfaceCard = isDark
+    ? 'bg-[#121216] border border-white/[0.08] shadow-lg shadow-black/25'
+    : 'bg-white border border-black/[0.07] shadow-sm';
+  const segTrack = isDark
+    ? 'bg-white/[0.04] border border-white/[0.08] p-1 rounded-xl'
+    : 'bg-black/[0.04] border border-black/[0.06] p-1 rounded-xl';
+  const segIdle = isDark
+    ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
+    : 'text-neutral-600 hover:text-neutral-950 hover:bg-black/[0.05]';
+  const segActive = isDark
+    ? 'bg-white text-black font-semibold shadow-xs'
+    : 'bg-neutral-950 text-white font-semibold shadow-xs';
+  const ctrlIdle = isDark
+    ? 'border border-white/[0.1] bg-white/[0.04] text-neutral-300 hover:text-white hover:bg-white/[0.09]'
+    : 'border border-black/[0.09] bg-black/[0.025] text-neutral-700 hover:text-black hover:bg-black/[0.06]';
+  const ctrlActive = isDark
+    ? 'border border-white/20 bg-white text-black font-semibold'
     : 'border border-black/20 bg-neutral-950 text-white font-semibold';
+  const brandBtn =
+    'bg-[#FC4C01] hover:bg-[#e34300] text-white font-semibold shadow-sm shadow-[#FC4C01]/25';
 
   const openCommentsCount = comments.filter((c) => !c.resolved).length;
+  const activePreset = DURATION_PRESETS.find((d) => d.sec === targetDurationSec) || DURATION_PRESETS[2];
+  const progressPct = Math.min(100, Math.max(0, (currentTime / totalDuration) * 100));
 
   return (
     <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-y-auto lg:overflow-hidden">
-      {/* Main Full-Page Stage Column */}
+      {/* Main Stage & Director Column */}
       <div className="flex-1 flex flex-col min-w-0 lg:overflow-y-auto slim-scrollbar">
-        <div className="w-full max-w-[960px] mx-auto px-4 sm:px-6 py-4 sm:py-5 flex flex-col gap-4">
-          {/* 16:9 HD Stage */}
-          <ExplainerCanvas
-            project={project}
-            currentTime={currentTime}
-            isPlaying={isPlaying || isExporting}
-            showCaptions={showCaptions}
-            activeWordIndex={voiceEnabled && (isPlaying || isExporting) ? activeWordIndex : undefined}
-            comments={comments}
-            pinMode={pinMode}
-            selectedCommentId={selectedCommentId}
-            canvasRef={canvasRef}
-            onTogglePlay={handleTogglePlay}
-            onCanvasPin={(pin) => {
-              setIsPlaying(false);
-              setPendingPin(pin);
-              setRailTab('notes');
-            }}
-            onSelectComment={(id) => {
-              setSelectedCommentId(id);
-              setRailTab('notes');
-              const found = comments.find((c) => c.id === id);
-              if (found) setCurrentTime(found.timeSec);
-            }}
-          />
-
-          {/* Pill-Shaped Single-Row Transport + Media Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleTogglePlay}
-                disabled={isExporting}
-                className={`h-9 px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors disabled:opacity-45 ${primaryBtn}`}
-              >
-                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                <span>{isPlaying ? 'Pause' : 'Play'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsPlaying(false);
-                  setCurrentTime(0);
-                }}
-                aria-label="Restart"
-                title="Restart"
-                className={`size-9 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${pillIdle}`}
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-              <span className={`text-xs font-mono tabular-nums pl-1 ${muted}`}>
+        <div className="w-full max-w-[980px] mx-auto px-4 sm:px-6 py-4 sm:py-6 flex flex-col gap-4 sm:gap-5">
+          {/* Elevated Stage + Transport + Scrubber Card */}
+          <section className={`rounded-[24px] p-3 sm:p-4 space-y-3.5 ${surfaceCard}`}>
+            {/* Active Lesson Header Bar */}
+            <div className="flex items-center justify-between gap-3 px-1">
+              <div className="min-w-0">
+                <h1 className="text-sm sm:text-base font-semibold tracking-tight truncate">
+                  {project.title}
+                </h1>
+                <p className={`text-[11.5px] truncate ${muted}`}>
+                  Chapter {String(activeSceneIndex + 1).padStart(2, '0')} of {project.scenes.length}
+                  {activeSceneEntry ? ` · ${activeSceneEntry.scene.title}` : ''}
+                </p>
+              </div>
+              <div className={`text-xs font-mono tabular-nums shrink-0 ${muted}`}>
                 {formatTime(currentTime)} / {formatTime(totalDuration)}
-              </span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setVoiceEnabled((v) => !v)}
-                aria-label="Toggle voiceover"
-                title={voiceEnabled ? 'Voiceover on' : 'Voiceover muted'}
-                className={`h-8 px-3 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  voiceEnabled ? pillActive : pillIdle
-                }`}
-              >
-                {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                <span className="hidden sm:inline">Voice</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMusicEnabled((v) => !v)}
-                aria-label="Toggle background music"
-                title={musicEnabled ? 'Score on' : 'Score off'}
-                className={`h-8 px-3 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  musicEnabled ? pillActive : pillIdle
-                }`}
-              >
-                <Music className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Score</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCaptions((v) => !v)}
-                aria-label="Toggle captions"
-                title={showCaptions ? 'Captions on' : 'Captions off'}
-                className={`h-8 px-3 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  showCaptions ? pillActive : pillIdle
-                }`}
-              >
-                <Subtitles className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Captions</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsPlaying(false);
-                  setPinMode((v) => !v);
+            {/* 16:9 HD Stage */}
+            <ExplainerCanvas
+              project={project}
+              currentTime={currentTime}
+              isPlaying={isPlaying || isExporting}
+              showCaptions={showCaptions}
+              activeWordIndex={voiceEnabled && (isPlaying || isExporting) ? activeWordIndex : undefined}
+              comments={comments}
+              pinMode={pinMode}
+              selectedCommentId={selectedCommentId}
+              canvasRef={canvasRef}
+              onTogglePlay={handleTogglePlay}
+              onCanvasPin={(pin) => {
+                setIsPlaying(false);
+                setPendingPin(pin);
+                setRailTab('notes');
+              }}
+              onSelectComment={(id) => {
+                setSelectedCommentId(id);
+                setRailTab('notes');
+                const found = comments.find((c) => c.id === id);
+                if (found) setCurrentTime(found.timeSec);
+              }}
+            />
+
+            {/* Continuous Progress Scrubber */}
+            <div className="px-1 space-y-2">
+              <div
+                role="slider"
+                tabIndex={0}
+                aria-label="Video timeline"
+                aria-valuemin={0}
+                aria-valuemax={Math.round(totalDuration)}
+                aria-valuenow={Math.round(currentTime)}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                  voicePlayingSceneRef.current = null;
+                  setCurrentTime(ratio * totalDuration);
                 }}
-                aria-label="Pin frame comment"
-                title="Pin a review comment on this frame"
-                className={`h-8 px-3 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  pinMode ? 'bg-sky-400 text-slate-950 font-semibold border border-sky-300' : pillIdle
+                className={`relative h-2 w-full rounded-full overflow-hidden cursor-pointer ${
+                  isDark ? 'bg-white/[0.1]' : 'bg-black/[0.09]'
                 }`}
               >
-                <MessageSquarePlus className="w-3.5 h-3.5" />
-                <span>{pinMode ? 'Cancel' : 'Pin'}</span>
-              </button>
+                <div
+                  className="h-full rounded-full bg-[#FC4C01] transition-[width] duration-75"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+
+              {/* Scrollable Chapter Jump Strip */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 study-slim-x-scroll">
+                {sceneOffsets.map((o, idx) => {
+                  const isCurrent = activeSceneEntry?.scene.id === o.scene.id;
+                  const pinCount = comments.filter((c) => c.sceneId === o.scene.id).length;
+                  return (
+                    <button
+                      key={o.scene.id}
+                      type="button"
+                      onClick={() => {
+                        voicePlayingSceneRef.current = null;
+                        setCurrentTime(o.start);
+                      }}
+                      title={`${o.scene.title} (${o.duration}s)`}
+                      className={`h-7 px-2.5 rounded-lg border text-[11px] font-mono tabular-nums inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                        isCurrent
+                          ? isDark
+                            ? 'border-[#FC4C01]/60 bg-[#FC4C01]/15 text-white font-semibold'
+                            : 'border-[#FC4C01]/50 bg-[#FC4C01]/10 text-[#c93b00] font-semibold'
+                          : isDark
+                          ? 'border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:text-white hover:bg-white/[0.07]'
+                          : 'border-black/[0.08] bg-black/[0.025] text-neutral-600 hover:text-black hover:bg-black/[0.06]'
+                      }`}
+                    >
+                      <span>{String(idx + 1).padStart(2, '0')}</span>
+                      <span className="max-w-[92px] truncate font-sans text-[11px] hidden sm:inline">
+                        {o.scene.title}
+                      </span>
+                      {pinCount > 0 && <span className="text-amber-400 font-bold">·{pinCount}</span>}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
 
-          {/* Sleek Segmented Scene Scrub Timeline */}
-          <div className="flex gap-1 min-h-[34px] pb-1 overflow-x-auto study-slim-x-scroll">
-            {sceneOffsets.map((o, idx) => {
-              const isCurrent = activeSceneEntry?.scene.id === o.scene.id;
-              const pct = (o.duration / totalDuration) * 100;
-              const localPct = isCurrent
-                ? Math.max(0, Math.min(100, ((currentTime - o.start) / o.duration) * 100))
-                : currentTime >= o.end
-                ? 100
-                : 0;
-              const pinCount = comments.filter((c) => c.sceneId === o.scene.id).length;
-
-              return (
+            {/* Clean Single-Row Transport & Media Controls */}
+            <div className={`pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 ${bdr}`}>
+              <div className="flex items-center gap-2">
                 <button
-                  key={o.scene.id}
                   type="button"
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                    voicePlayingSceneRef.current = null;
-                    setCurrentTime(o.start + ratio * o.duration);
+                  onClick={handleTogglePlay}
+                  disabled={isExporting}
+                  className={`h-9 px-4 rounded-xl text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors disabled:opacity-45 ${brandBtn}`}
+                >
+                  {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                  <span>{isPlaying ? 'Pause' : 'Play'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPlaying(false);
+                    setCurrentTime(0);
                   }}
-                  style={{ width: `${Math.max(pct, 6)}%`, minWidth: sceneOffsets.length > 10 ? '42px' : undefined }}
-                  title={`${o.scene.title} (${o.duration}s)`}
-                  className={`relative rounded-full border overflow-hidden px-2.5 flex items-center justify-between text-[10.5px] font-mono tabular-nums transition-colors cursor-pointer shrink-0 ${
-                    isCurrent
-                      ? isDark
-                        ? 'border-white/40 bg-white/12 text-white'
-                        : 'border-black/40 bg-black/10 text-black'
-                      : isDark
-                      ? 'border-white/10 bg-white/[0.03] text-neutral-400 hover:bg-white/[0.07]'
-                      : 'border-black/10 bg-black/[0.025] text-neutral-600 hover:bg-black/[0.06]'
+                  aria-label="Restart video"
+                  title="Restart"
+                  className={`size-9 rounded-xl inline-flex items-center justify-center transition-colors cursor-pointer ${ctrlIdle}`}
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setVoiceEnabled((v) => !v)}
+                  aria-label="Toggle voiceover"
+                  title={voiceEnabled ? 'Voiceover on' : 'Voiceover muted'}
+                  className={`h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    voiceEnabled ? ctrlActive : ctrlIdle
                   }`}
                 >
-                  <span
-                    className="absolute inset-y-0 left-0 opacity-20 pointer-events-none"
-                    style={{ width: `${localPct}%`, backgroundColor: o.scene.accentColor }}
-                  />
-                  <span className="relative truncate">{String(idx + 1).padStart(2, '0')}</span>
-                  {pinCount > 0 && <span className="relative text-amber-400 font-bold">{pinCount}</span>}
+                  {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">Voice</span>
                 </button>
-              );
-            })}
-          </div>
+                <button
+                  type="button"
+                  onClick={() => setMusicEnabled((v) => !v)}
+                  aria-label="Toggle background score"
+                  title={musicEnabled ? 'Score on' : 'Score off'}
+                  className={`h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    musicEnabled ? ctrlActive : ctrlIdle
+                  }`}
+                >
+                  <Music className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Score</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCaptions((v) => !v)}
+                  aria-label="Toggle captions"
+                  title={showCaptions ? 'Captions on' : 'Captions off'}
+                  className={`h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    showCaptions ? ctrlActive : ctrlIdle
+                  }`}
+                >
+                  <Subtitles className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Captions</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPlaying(false);
+                    setPinMode((v) => !v);
+                  }}
+                  aria-label="Pin frame comment"
+                  title="Pin a review comment on this frame"
+                  className={`h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    pinMode
+                      ? 'bg-sky-500 text-white font-semibold border border-sky-400'
+                      : ctrlIdle
+                  }`}
+                >
+                  <MessageSquarePlus className="w-3.5 h-3.5" />
+                  <span>{pinMode ? 'Cancel' : 'Pin'}</span>
+                </button>
+              </div>
+            </div>
+          </section>
 
-          {/* Clean Pill-Framed Director Composer */}
-          <form onSubmit={(e) => void handleGenerate(e)} className={`pt-3 border-t space-y-2.5 ${bdr}`}>
-            <div className="flex items-center gap-2">
+          {/* Elevated Director Composer Card */}
+          <form onSubmit={(e) => void handleGenerate(e)} className={`rounded-[24px] p-4 sm:p-5 space-y-4 ${surfaceCard}`}>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
               <input
                 type="text"
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="Describe any topic, product, or paper to direct a video (up to 10 min)…"
-                className={`flex-1 h-10 rounded-full border px-4 text-sm outline-none transition-colors ${
+                placeholder="Enter any topic, chapter, or paper to direct a full study video…"
+                className={`flex-1 h-11 rounded-xl border px-3.5 text-sm outline-none transition-colors ${
                   isDark
-                    ? 'bg-white/[0.04] border-white/14 text-white placeholder:text-neutral-500 focus:border-white/35'
-                    : 'bg-white border-black/14 text-neutral-950 placeholder:text-neutral-400 focus:border-black/35'
+                    ? 'bg-[#0b0b0f] border-white/[0.12] text-white placeholder:text-neutral-500 focus:border-[#FC4C01]/70'
+                    : 'bg-[#f8f8fa] border-black/[0.1] text-neutral-950 placeholder:text-neutral-400 focus:border-[#FC4C01]/70'
                 }`}
               />
               <button
                 type="submit"
                 disabled={isGenerating || isExporting || (!topic.trim() && !sourceUrl.trim() && !sourceText.trim())}
-                className={`h-10 px-5 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 transition-colors ${primaryBtn}`}
+                className={`h-11 px-5 rounded-xl text-xs inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 transition-colors ${brandBtn}`}
               >
                 {isGenerating ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Creating {Math.round(targetDurationSec / 60)}m…</span>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Directing {activePreset.label}…</span>
                   </>
                 ) : (
-                  <span>Create</span>
+                  <span>Generate {activePreset.label} Video</span>
                 )}
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-1.5">
+            {isGenerating && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs ${
+                  isDark
+                    ? 'bg-[#FC4C01]/10 border-[#FC4C01]/25 text-orange-200'
+                    : 'bg-orange-50 border-orange-200 text-orange-900'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FC4C01]" />
+                  {GENERATION_PHASES[genPhaseIdx]}
+                </span>
+                <span className="font-mono tabular-nums text-[11px] opacity-80">
+                  Target {activePreset.label} ({activePreset.chapters})
+                </span>
+              </div>
+            )}
+
+            {/* Structured Controls Row: Visual Style + Runtime Selector + Sources */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Style Segmented Track */}
+              <div className={`inline-flex items-center gap-0.5 ${segTrack}`}>
                 {STYLES.map((st) => {
                   const active = style === st.id;
                   return (
@@ -879,146 +961,166 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
                         setStyle(st.id);
                         setProject((p) => ({ ...p, style: st.id }));
                       }}
-                      className={`h-7 px-3 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                        active ? pillActive : pillIdle
+                      className={`h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                        active ? segActive : segIdle
                       }`}
                     >
                       {st.label}
                     </button>
                   );
                 })}
+              </div>
 
-                <span className={`mx-0.5 ${muted}`} aria-hidden="true">·</span>
-
-                <span className={`inline-flex items-center gap-1 text-[11px] ${muted}`}>
-                  <Clock className="w-3 h-3" />
+              {/* Duration Segmented Track (1m to 10m Max) */}
+              <div className="flex items-center gap-2">
+                <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${muted}`}>
+                  <Clock className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Length</span>
                 </span>
-                {DURATION_PRESETS.map((d) => {
-                  const active = targetDurationSec === d.sec;
-                  return (
-                    <button
-                      key={d.sec}
-                      type="button"
-                      onClick={() => setTargetDurationSec(d.sec)}
-                      className={`h-7 px-2.5 rounded-full text-[11px] font-mono tabular-nums whitespace-nowrap transition-colors cursor-pointer ${
-                        active ? pillActive : pillIdle
-                      }`}
-                    >
-                      {d.label}
-                    </button>
-                  );
-                })}
+                <div className={`inline-flex items-center gap-0.5 ${segTrack}`}>
+                  {DURATION_PRESETS.map((d) => {
+                    const active = targetDurationSec === d.sec;
+                    return (
+                      <button
+                        key={d.sec}
+                        type="button"
+                        onClick={() => setTargetDurationSec(d.sec)}
+                        className={`h-8 px-2.5 rounded-lg text-xs font-mono tabular-nums whitespace-nowrap transition-colors cursor-pointer ${
+                          active ? segActive : segIdle
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-                <span className={`mx-0.5 ${muted}`} aria-hidden="true">·</span>
-
+              {/* Grounding & Notes Toggles */}
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setWebGrounded((v) => !v)}
-                  className={`h-7 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                     webGrounded
                       ? isDark
                         ? 'border border-sky-400/35 text-sky-300 bg-sky-500/15'
                         : 'border border-sky-500/35 text-sky-700 bg-sky-500/10'
-                      : pillIdle
+                      : ctrlIdle
                   }`}
                 >
-                  <Globe className="w-3 h-3" />
-                  <span>Web</span>
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>Web Facts</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowSourcesDrawer((v) => !v)}
-                  className={`h-7 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
-                    showSourcesDrawer ? pillActive : pillIdle
+                  className={`h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                    showSourcesDrawer || sourceText.trim() || sourceUrl.trim() ? ctrlActive : ctrlIdle
                   }`}
                 >
-                  <Link2 className="w-3 h-3" />
-                  <span>URL / Notes</span>
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span>Notes / URL</span>
                 </button>
               </div>
-
-              {statusNotice && !error && (
-                <span className={`text-[11px] font-mono tabular-nums ${muted}`}>{statusNotice}</span>
-              )}
             </div>
 
             {showSourcesDrawer && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <div className={`pt-3 border-t grid grid-cols-1 gap-2.5 ${bdr}`}>
                 <input
                   type="url"
                   value={sourceUrl}
                   onChange={(e) => setSourceUrl(e.target.value)}
-                  placeholder="Source URL (docs, article, repo)…"
-                  className={`h-9 rounded-full border px-3.5 text-xs outline-none ${
-                    isDark ? 'bg-white/[0.04] border-white/12 text-white placeholder:text-neutral-500' : 'bg-white border-black/12 text-black'
+                  placeholder="Optional reference URL (article, textbook page, paper)…"
+                  className={`h-10 rounded-xl border px-3.5 text-xs outline-none ${
+                    isDark
+                      ? 'bg-[#0b0b0f] border-white/[0.1] text-white placeholder:text-neutral-500'
+                      : 'bg-[#f8f8fa] border-black/[0.1] text-black placeholder:text-neutral-400'
                   }`}
                 />
-                <input
-                  type="text"
+                <textarea
+                  rows={3}
                   value={sourceText}
                   onChange={(e) => setSourceText(e.target.value)}
-                  placeholder="Optional pasted notes or outline…"
-                  className={`h-9 rounded-full border px-3.5 text-xs outline-none ${
-                    isDark ? 'bg-white/[0.04] border-white/12 text-white placeholder:text-neutral-500' : 'bg-white border-black/12 text-black'
+                  placeholder="Paste full study notes, syllabus chapters, or textbook text to cover thoroughly…"
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs outline-none resize-y ${
+                    isDark
+                      ? 'bg-[#0b0b0f] border-white/[0.1] text-white placeholder:text-neutral-500'
+                      : 'bg-[#f8f8fa] border-black/[0.1] text-black placeholder:text-neutral-400'
                   }`}
                 />
+              </div>
+            )}
+
+            {(statusNotice || uniqueSources.length > 0) && !error && (
+              <div className={`pt-2 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] ${bdr} ${muted}`}>
+                <span className="font-mono tabular-nums">
+                  {statusNotice || `${project.scenes.length} chapters · ${formatTime(totalDuration)}`}
+                </span>
+                {uniqueSources.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {uniqueSources.map((src) => (
+                      <a
+                        key={src.domain}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 hover:underline"
+                      >
+                        <span>{src.domain}</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </form>
 
           {error && (
-            <div className="rounded-full border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-400 flex items-center gap-2">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-400 flex items-center gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
-            </div>
-          )}
-
-          {uniqueSources.length > 0 && (
-            <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] ${muted}`}>
-              <span>Sources:</span>
-              {uniqueSources.map((src) => (
-                <a
-                  key={src.domain}
-                  href={src.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 hover:underline"
-                >
-                  <span>{src.domain}</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </a>
-              ))}
             </div>
           )}
         </div>
       </div>
 
-      {/* Right Full-Height Editorial Rail: Scenes & Pinned Review Notes */}
-      <aside className={`w-full lg:w-[340px] shrink-0 border-t lg:border-t-0 lg:border-l flex flex-col min-h-0 ${bdr} ${subtleBg}`}>
-        <div className={`px-4 h-12 border-b flex items-center justify-between shrink-0 ${bdr}`}>
-          <div className="flex items-center gap-1.5">
+      {/* Right Full-Height Chapter & Review Rail */}
+      <aside
+        className={`w-full lg:w-[360px] shrink-0 border-t lg:border-t-0 lg:border-l flex flex-col min-h-0 ${bdr} ${
+          isDark ? 'bg-[#0d0d11]' : 'bg-white'
+        }`}
+      >
+        <div className={`px-4 h-14 border-b flex items-center justify-between gap-2 shrink-0 ${bdr}`}>
+          <div className={`inline-flex items-center gap-0.5 ${segTrack}`}>
             {([
-              ['scenes', `Scenes (${project.scenes.length})`],
+              ['scenes', `Chapters (${project.scenes.length})`],
               ['notes', `Notes (${openCommentsCount})`],
             ] as const).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => setRailTab(id)}
-                className={`h-7 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                  railTab === id ? pillActive : pillIdle
+                className={`h-7 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  railTab === id ? segActive : segIdle
                 }`}
               >
                 {label}
               </button>
             ))}
           </div>
-          <span className={`text-[11px] font-mono tabular-nums ${muted}`}>{formatTime(totalDuration)}</span>
+          <span className={`text-xs font-mono tabular-nums ${muted}`}>{formatTime(totalDuration)}</span>
         </div>
 
-        <div className="flex-1 overflow-y-auto slim-scrollbar p-4 space-y-3">
+        <div className="flex-1 overflow-y-auto slim-scrollbar p-4 space-y-2.5">
           {pendingPin && (
-            <form onSubmit={handleAddPinnedComment} className={`p-3 rounded-2xl border space-y-2 ${isDark ? 'bg-sky-500/10 border-sky-400/35' : 'bg-sky-50 border-sky-300'}`}>
+            <form
+              onSubmit={handleAddPinnedComment}
+              className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                isDark ? 'bg-sky-500/10 border-sky-400/35' : 'bg-sky-50 border-sky-300'
+              }`}
+            >
               <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
                 <span className="font-semibold truncate">{pendingPin.sceneTitle}</span>
                 <span>@{formatTime(pendingPin.timeSec)}</span>
@@ -1028,7 +1130,7 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
                 autoFocus
                 value={draftCommentText}
                 onChange={(e) => setDraftCommentText(e.target.value)}
-                placeholder="What should change on this frame?"
+                placeholder="What should change on this chapter frame?"
                 className={`w-full rounded-xl border px-3 py-2 text-xs outline-none resize-none ${
                   isDark ? 'bg-[#09090b] border-white/15 text-white' : 'bg-white border-black/15 text-black'
                 }`}
@@ -1040,24 +1142,24 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
                     setPendingPin(null);
                     setDraftCommentText('');
                   }}
-                  className={`h-7 px-3 rounded-full text-[11px] cursor-pointer ${pillIdle}`}
+                  className={`h-8 px-3 rounded-lg text-xs cursor-pointer ${ctrlIdle}`}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={!draftCommentText.trim()}
-                  className={`h-7 px-3.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 ${primaryBtn}`}
+                  className={`h-8 px-3.5 rounded-lg text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 ${brandBtn}`}
                 >
                   <Send className="w-3 h-3" />
-                  <span>Pin</span>
+                  <span>Pin Note</span>
                 </button>
               </div>
             </form>
           )}
 
           {railTab === 'scenes' ? (
-            <div className={`divide-y ${isDark ? 'divide-white/[0.06]' : 'divide-black/[0.06]'}`}>
+            <div className="space-y-2">
               {sceneOffsets.map((o, idx) => {
                 const isCurrent = activeSceneEntry?.scene.id === o.scene.id;
                 return (
@@ -1068,12 +1170,21 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
                       voicePlayingSceneRef.current = null;
                       setCurrentTime(o.start);
                     }}
-                    className={`w-full text-left py-3 first:pt-0 transition-opacity cursor-pointer ${
-                      isCurrent ? 'opacity-100' : 'opacity-65 hover:opacity-95'
+                    className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer ${
+                      isCurrent
+                        ? isDark
+                          ? 'bg-white/[0.06] border-white/20 shadow-xs'
+                          : 'bg-[#f6f6f8] border-black/15 shadow-xs'
+                        : isDark
+                        ? 'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.045] hover:border-white/[0.12]'
+                        : 'bg-white border-black/[0.06] hover:bg-neutral-50 hover:border-black/[0.12]'
                     }`}
                   >
                     <div className="flex items-center justify-between text-[11px] font-mono tabular-nums mb-1">
-                      <span style={{ color: isCurrent ? o.scene.accentColor : undefined }} className="font-semibold">
+                      <span
+                        style={{ color: isCurrent ? o.scene.accentColor : undefined }}
+                        className="font-semibold"
+                      >
                         {String(idx + 1).padStart(2, '0')} · {formatTime(o.start)}
                       </span>
                       <span className={muted}>{o.duration}s</span>
@@ -1093,14 +1204,14 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
                     setSelectedCommentId(c.id);
                     setCurrentTime(c.timeSec);
                   }}
-                  className={`p-3 rounded-2xl border transition-colors cursor-pointer ${
+                  className={`p-3.5 rounded-2xl border transition-colors cursor-pointer ${
                     c.id === selectedCommentId
                       ? isDark
                         ? 'bg-white/[0.08] border-white/25'
-                        : 'bg-black/[0.06] border-black/25'
+                        : 'bg-black/[0.05] border-black/20'
                       : isDark
-                      ? 'bg-white/[0.02] border-white/10 hover:bg-white/[0.05]'
-                      : 'bg-white border-black/10 hover:bg-neutral-50'
+                      ? 'bg-white/[0.02] border-white/[0.08] hover:bg-white/[0.05]'
+                      : 'bg-white border-black/[0.08] hover:bg-neutral-50'
                   }`}
                 >
                   <div className="flex items-center justify-between text-[10.5px] font-mono tabular-nums">
@@ -1116,27 +1227,30 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
                       aria-label="Delete note"
                       className={`${muted} hover:text-red-400 cursor-pointer`}
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <p className="text-xs mt-1 leading-snug">{c.text}</p>
+                  <p className="text-xs mt-1.5 leading-snug">{c.text}</p>
                 </div>
               ))}
             </div>
           ) : (
-            <div className={`py-8 text-center text-xs ${muted}`}>
-              Tap <strong>Pin</strong> above the timeline to leave frame-specific feedback.
+            <div className={`py-10 px-4 text-center space-y-2 ${muted}`}>
+              <BookOpen className="w-5 h-5 mx-auto opacity-50" />
+              <p className="text-xs leading-relaxed">
+                Tap <strong>Pin</strong> below the player to leave frame-specific revision notes.
+              </p>
             </div>
           )}
         </div>
 
         {comments.length > 0 && (
-          <div className={`p-3 border-t shrink-0 ${bdr}`}>
+          <div className={`p-3.5 border-t shrink-0 ${bdr}`}>
             <button
               type="button"
               disabled={openCommentsCount === 0 || isRevising}
               onClick={() => void handleApplyRevisions()}
-              className={`w-full h-9 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 transition-colors ${primaryBtn}`}
+              className={`w-full h-10 rounded-xl text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 transition-colors ${brandBtn}`}
             >
               {isRevising ? (
                 <>
@@ -1145,11 +1259,13 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
                 </>
               ) : openCommentsCount === 0 ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  <Check className="w-3.5 h-3.5" />
                   <span>All notes applied</span>
                 </>
               ) : (
-                <span>Apply {openCommentsCount} {openCommentsCount === 1 ? 'Note' : 'Notes'}</span>
+                <span>
+                  Apply {openCommentsCount} {openCommentsCount === 1 ? 'Note' : 'Notes'}
+                </span>
               )}
             </button>
           </div>

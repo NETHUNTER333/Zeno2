@@ -271,37 +271,37 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
   const activeCard =
     revisionSummary.mixedQueue[currentCardIndex] || revisionSummary.mixedQueue[0] || null;
 
-  // Theme helper tokens for crisp Light & Dark mode
+  // Premium elevated tonal tokens matching Kinich Study Workspace
   const surfaceOuter = isDark
-    ? 'bg-[#121215] border-white/[0.08] text-neutral-100'
-    : 'bg-white border-black/[0.08] text-neutral-900 shadow-xs';
+    ? 'bg-[#141418] border-white/[0.08] text-neutral-100 shadow-[0_2px_10px_rgba(0,0,0,0.35)]'
+    : 'bg-white border-black/[0.06] text-[#111113] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_6px_18px_-6px_rgba(0,0,0,0.06)]';
   const surfaceHeader = isDark
-    ? 'bg-white/[0.015] border-white/[0.07]'
-    : 'bg-[#f8f8fa] border-black/[0.06]';
+    ? 'bg-white/[0.025] border-white/[0.07]'
+    : 'bg-[#f6f6f8] border-black/[0.06]';
   const surfaceInner = isDark
-    ? 'bg-white/[0.025] border-white/[0.08]'
-    : 'bg-[#f9f9fb] border-black/[0.07]';
+    ? 'bg-white/[0.035] border-white/[0.07]'
+    : 'bg-[#f6f6f8] border-black/[0.05]';
   const surfaceElevated = isDark
-    ? 'bg-black/40 border-white/[0.09]'
-    : 'bg-white border-black/[0.08]';
+    ? 'bg-[#19191f] border-white/[0.08]'
+    : 'bg-white border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.03)]';
   const inputClass = isDark
-    ? 'bg-black/40 border-white/[0.12] text-white placeholder:text-neutral-500 focus:border-white/35'
-    : 'bg-white border-black/[0.12] text-neutral-900 placeholder:text-neutral-400 focus:border-black/35';
-  const textPrimary = isDark ? 'text-neutral-100' : 'text-neutral-900';
+    ? 'bg-[#0c0c0f] border-white/[0.1] text-white placeholder:text-neutral-500 focus:border-white/30'
+    : 'bg-[#f4f4f6] border-black/[0.08] text-[#111113] placeholder:text-neutral-400 focus:bg-white focus:border-black/25';
+  const textPrimary = isDark ? 'text-neutral-100' : 'text-[#111113]';
   const textSecondary = isDark ? 'text-neutral-400' : 'text-neutral-500';
-  const borderSubtle = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]';
+  const borderSubtle = isDark ? 'border-white/[0.08]' : 'border-black/[0.07]';
   const btnGhost = isDark
-    ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.1] text-neutral-200'
-    : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.1] text-neutral-700';
+    ? 'bg-[#18181d] hover:bg-[#222229] border-white/[0.08] text-neutral-100 shadow-[0_1px_2px_rgba(0,0,0,0.28)]'
+    : 'bg-white hover:bg-neutral-50 border-black/[0.07] text-neutral-800 shadow-[0_1px_2px_rgba(0,0,0,0.04)]';
   const primaryBtn = isDark
-    ? 'bg-white text-black hover:bg-neutral-200'
-    : 'bg-black text-white hover:bg-neutral-800';
+    ? 'bg-white text-[#09090b] hover:bg-neutral-200 shadow-[0_2px_10px_rgba(255,255,255,0.12)]'
+    : 'bg-[#111113] text-white hover:bg-[#27272a] shadow-[0_2px_8px_rgba(0,0,0,0.16)]';
   const btnActive = isDark
-    ? 'bg-white text-black border-white font-semibold'
-    : 'bg-black text-white border-black font-semibold';
+    ? 'bg-white text-[#09090b] border-white font-semibold'
+    : 'bg-[#111113] text-white border-[#111113] font-semibold';
   const surfaceSelected = isDark
-    ? 'bg-white/[0.05] border-white/25'
-    : 'bg-black/[0.04] border-black/25';
+    ? 'bg-white/[0.06] border-white/20'
+    : 'bg-black/[0.045] border-black/15';
 
   const handleGradeCard = async (grade: RecallGrade) => {
     if (!activeCard) return;
@@ -1098,7 +1098,7 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
 
                   {/* Question / Front */}
                   <div className="py-1">
-                    <div className={`text-[11px] uppercase tracking-wider mb-1 font-semibold ${textSecondary}`}>
+                    <div className={`text-xs mb-1.5 font-semibold ${textSecondary}`}>
                       {activeCard.type === 'quiz' ? 'Active Recall Quiz' : 'Recall Prompt'}
                     </div>
                     <div className={`text-sm sm:text-base font-semibold leading-relaxed ${textPrimary}`}>
@@ -1115,8 +1115,8 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                           const isSelected = selectedQuizOption === idx;
                           const isCorrect = activeCard.correctIndex === idx;
                           let btnStyle = isDark
-                            ? 'bg-white/[0.03] border-white/10 text-neutral-200 hover:border-white/25'
-                            : 'bg-[#f8f8fa] border-black/10 text-neutral-800 hover:border-black/25';
+                            ? 'bg-white/[0.03] border-white/[0.08] text-neutral-200 hover:border-white/25'
+                            : 'bg-white border-black/[0.07] text-neutral-800 hover:border-black/20';
                           if (selectedQuizOption !== null) {
                             if (isCorrect) {
                               btnStyle =
@@ -1133,7 +1133,7 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                                 setSelectedQuizOption(idx);
                                 setIsCardFlipped(true);
                               }}
-                              className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm transition cursor-pointer ${btnStyle}`}
+                              className={`w-full text-left px-4 py-3 rounded-xl border text-xs sm:text-sm transition cursor-pointer ${btnStyle}`}
                             >
                               <span className="font-mono font-bold mr-2">
                                 {String.fromCharCode(65 + idx)}.
@@ -1151,14 +1151,14 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                       type="button"
                       data-testid="reveal-recall-answer-btn"
                       onClick={() => setIsCardFlipped(true)}
-                      className={`w-full py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition cursor-pointer ${btnGhost}`}
+                      className={`w-full py-3 rounded-xl border text-xs sm:text-sm font-semibold transition cursor-pointer ${btnGhost}`}
                     >
                       Show Answer &amp; Grade Recall
                     </button>
                   ) : (
                     <div className={`space-y-3.5 pt-3 border-t ${borderSubtle}`}>
-                      <div className={`p-3.5 rounded-xl border ${surfaceSelected}`}>
-                        <div className={`text-[11px] uppercase tracking-wider font-semibold mb-1 ${textPrimary}`}>
+                      <div className={`p-4 rounded-xl border ${surfaceSelected}`}>
+                        <div className={`text-xs font-semibold mb-1 ${textPrimary}`}>
                           Verified Answer
                         </div>
                         <div className={`text-xs sm:text-sm leading-relaxed ${textPrimary}`}>
@@ -1331,13 +1331,13 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                                     Day {day.dayNumber} · {day.dateIst}
                                   </span>
                                   {isToday && (
-                                    <span className={`text-[10px] font-bold uppercase ${textPrimary}`}>
+                                    <span className={`text-xs font-semibold ${textPrimary}`}>
                                       · Today (IST)
                                     </span>
                                   )}
                                   {day.isFullRevision && (
-                                    <span className={`text-[10px] font-bold uppercase ${textSecondary}`}>
-                                      · Last 2 Days: Full Revision
+                                    <span className={`text-xs font-medium ${textSecondary}`}>
+                                      · Full Revision
                                     </span>
                                   )}
                                 </div>
@@ -1364,20 +1364,20 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
           {/* TAB 3: WEAK SPOTS (% CORRECT PER CHAPTER + 5-QUESTION DRILL)      */}
           {/* ================================================================ */}
           {activeTab === 'weak_spots' && (
-            <div className="space-y-3.5" data-testid="weak-spots-screen">
+            <div className="space-y-4" data-testid="weak-spots-screen">
               <h3 className={`text-sm font-semibold ${textPrimary}`}>
                 Weak Spots by Chapter
               </h3>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {weakSpots.map((ws) => (
                   <div
                     key={ws.chapter}
-                    className={`p-3.5 rounded-xl border flex flex-col justify-between gap-3 ${surfaceInner}`}
+                    className={`p-4 rounded-2xl border flex flex-col justify-between gap-3.5 ${surfaceInner}`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className={`text-[11px] uppercase tracking-wider font-semibold ${textSecondary}`}>
+                        <span className={`text-xs font-medium ${textSecondary}`}>
                           {ws.subject}
                         </span>
                         <span
@@ -1392,14 +1392,14 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                           {ws.percentCorrect}% correct
                         </span>
                       </div>
-                      <h4 className={`text-sm font-bold mt-0.5 ${textPrimary}`}>{ws.chapter}</h4>
-                      <div className={`w-full h-1.5 rounded-full overflow-hidden mt-2 ${isDark ? 'bg-white/10' : 'bg-black/10'}`}>
+                      <h4 className={`text-sm font-bold mt-1 ${textPrimary}`}>{ws.chapter}</h4>
+                      <div className={`w-full h-1.5 rounded-full overflow-hidden mt-2.5 ${isDark ? 'bg-white/10' : 'bg-black/10'}`}>
                         <div
-                          className={`h-full transition-all ${isDark ? 'bg-white' : 'bg-black'}`}
+                          className="h-full rounded-full transition-all bg-[#FC4C01]"
                           style={{ width: `${Math.max(8, ws.percentCorrect)}%` }}
                         />
                       </div>
-                      <div className={`flex items-center justify-between text-[11px] mt-1.5 ${textSecondary}`}>
+                      <div className={`flex items-center justify-between text-xs mt-2 ${textSecondary}`}>
                         <span>
                           {ws.correctCount} right / {ws.wrongCount} wrong
                         </span>
@@ -1412,7 +1412,7 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                       data-testid="practice-weak-topic-btn"
                       onClick={() => handlePracticeWeakTopic(ws.chapter, ws.subject)}
                       disabled={drillLoading && drillingChapter === ws.chapter}
-                      className={`w-full py-2 px-3 rounded-lg border text-xs font-semibold transition cursor-pointer ${btnGhost}`}
+                      className={`w-full h-9 px-3.5 rounded-xl border text-xs font-semibold transition cursor-pointer ${btnGhost}`}
                     >
                       {drillLoading && drillingChapter === ws.chapter
                         ? 'Generating 5 questions...'
@@ -1424,15 +1424,15 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
 
               {drillingChapter && (
                 <div
-                  className={`rounded-xl border p-4 space-y-3.5 ${surfaceInner}`}
+                  className={`rounded-2xl border p-5 space-y-3.5 ${surfaceInner}`}
                   data-testid="weak-spot-drill-container"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <span className={`text-[11px] uppercase tracking-wider font-bold ${textSecondary}`}>
+                      <span className={`text-xs font-semibold ${textSecondary}`}>
                         Targeted 5-Question Drill
                       </span>
-                      <h4 className={`text-sm sm:text-base font-bold ${textPrimary}`}>{drillingChapter}</h4>
+                      <h4 className={`text-sm sm:text-base font-bold mt-0.5 ${textPrimary}`}>{drillingChapter}</h4>
                     </div>
                   </div>
 
@@ -2030,7 +2030,7 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                 >
                   <div className={`flex flex-wrap items-center justify-between gap-2 border-b pb-3 ${borderSubtle}`}>
                     <div>
-                      <span className={`text-[11px] uppercase tracking-wider font-bold ${textSecondary}`}>
+                      <span className={`text-xs font-semibold ${textSecondary}`}>
                         Step-by-Step Worked Solution
                       </span>
                       <h4 className={`text-sm sm:text-base font-bold mt-0.5 ${textPrimary}`}>
@@ -2042,7 +2042,7 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                       {snapResult.checkWithTextbook && (
                         <span
                           data-testid="check-with-textbook-badge"
-                          className={`px-2.5 py-1 rounded-lg border text-xs font-semibold ${surfaceSelected} ${textPrimary}`}
+                          className={`px-3 py-1 rounded-xl border text-xs font-semibold ${surfaceSelected} ${textPrimary}`}
                         >
                           Check with your textbook
                         </span>
@@ -2051,12 +2051,12 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                   </div>
 
                   {snapTranslateError && (
-                    <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-200 flex items-center justify-between">
+                    <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-200 flex items-center justify-between">
                       <span>{snapTranslateError}</span>
                       <button
                         type="button"
                         onClick={() => handleExplainSnapSolve(language)}
-                        className={`px-2.5 py-1 rounded font-semibold ${primaryBtn}`}
+                        className={`px-3 py-1 rounded-lg font-semibold ${primaryBtn}`}
                       >
                         Retry
                       </button>
@@ -2064,21 +2064,21 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                   )}
 
                   {snapTranslatedText && (
-                    <div className={`p-3.5 rounded-xl border text-xs leading-relaxed ${surfaceSelected}`}>
+                    <div className={`p-4 rounded-xl border text-xs leading-relaxed ${surfaceSelected}`}>
                       <MathMarkdown content={snapTranslatedText} isDark={isDark} autoDetectLatex />
                     </div>
                   )}
 
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     {snapResult.steps.map((step, idx) => (
                       <div
                         key={idx}
-                        className={`p-3 rounded-xl border text-xs sm:text-sm leading-relaxed ${surfaceElevated} ${textPrimary}`}
+                        className={`p-3.5 rounded-xl border text-xs sm:text-sm leading-relaxed ${surfaceElevated} ${textPrimary}`}
                       >
                         <MathMarkdown content={step} isDark={isDark} autoDetectLatex />
                       </div>
                     ))}
-                    <div className={`p-3 rounded-xl border text-xs sm:text-sm font-bold ${surfaceSelected} ${textPrimary}`}>
+                    <div className={`p-3.5 rounded-xl border text-xs sm:text-sm font-bold ${surfaceSelected} ${textPrimary}`}>
                       <span>Final Answer: </span>
                       <MathMarkdown
                         content={snapResult.answer || snapResult.finalAnswer || ''}
@@ -2090,9 +2090,9 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                   </div>
 
                   {snapResult.conceptBehindIt && (
-                    <div className={`p-3.5 rounded-xl border space-y-1 ${surfaceElevated}`}>
-                      <div className={`text-[11px] uppercase tracking-wider font-bold ${textSecondary}`}>
-                        Concept Behind It · {snapResult.conceptBehindIt.subject} → {snapResult.conceptBehindIt.chapter}
+                    <div className={`p-4 rounded-xl border space-y-1.5 ${surfaceElevated}`}>
+                      <div className={`text-xs font-semibold ${textSecondary}`}>
+                        Concept Behind It · {snapResult.conceptBehindIt.subject} · {snapResult.conceptBehindIt.chapter}
                       </div>
                       <div className={`text-sm font-bold ${textPrimary}`}>
                         <MathText text={snapResult.conceptBehindIt.title} />
@@ -2104,9 +2104,9 @@ export const StudyLoopPanel: React.FC<StudyLoopPanelProps> = ({
                   )}
 
                   {snapResult.similarPracticeQuestion && (
-                    <div className={`p-3.5 rounded-xl border space-y-2.5 ${surfaceElevated}`}>
+                    <div className={`p-4 rounded-xl border space-y-2.5 ${surfaceElevated}`}>
                       <div className="flex items-center justify-between">
-                        <span className={`text-xs font-bold uppercase tracking-wider ${textSecondary}`}>
+                        <span className={`text-xs font-semibold ${textSecondary}`}>
                           1 Similar Practice Question
                         </span>
                         <button

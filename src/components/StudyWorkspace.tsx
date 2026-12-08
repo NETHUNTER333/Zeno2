@@ -35,6 +35,7 @@ import {
   Network,
   Radio,
   Video,
+  Film,
   ClipboardPaste,
   Box,
   Clock,
@@ -100,314 +101,41 @@ import {
   saveStudyWorkspaceToHitaishiBridge,
 } from '../lib/hitaishiWorkspaceBridge';
 
-export interface StudyWorkspaceProps {
-  initialVideo?: YouTubeVideoInfo | null;
-  initialPdf?: {
-    pdfUrl?: string;
-    pdfName?: string;
-    extractedText?: string;
-  } | null;
-  onBackToChat: () => void;
-  isDark?: boolean;
-  onAskKinich?: (prompt: string) => void;
-  onOpenPricing?: (highlightPlan?: 'spark' | 'fire', reason?: string) => void;
-}
+import {
+  STUDY_LANGUAGES as LANGUAGES,
+  type StudyWorkspaceProps,
+  type WorkspaceTabType,
+  type OpenWorkspaceTab,
+  type VideoChatTurn,
+  type StudySpaceItem,
+  type MindMapNode,
+  type DetailedStatementItem,
+} from './study/studyTypes';
+import {
+  extractYouTubeIdFromInput,
+  cleanCaptionText,
+  splitSegmentIntoSentences,
+  consolidateTranscriptSegments,
+  extractYouTubeTranscriptViaCapacitorClient,
+  buildDetailedStatementBreakdown,
+} from './study/studyUtils';
+import { StudyHomeQuickActions } from './study/StudyHomeQuickActions';
+import { StudyHomeSpacesList } from './study/StudyHomeSpacesList';
+import { StudyWorkspaceTabBar } from './study/StudyWorkspaceTabBar';
+import { StudyToolsHub } from './study/StudyToolsHub';
 
-export type WorkspaceTabType =
-  | 'learn'
-  | 'summary'
-  | 'videos'
-  | 'lesson_plan'
-  | 'flashcards'
-  | 'quiz'
-  | 'chapters'
-  | 'transcripts'
-  | 'notes'
-  | 'chat'
-  | 'map'
-  | 'answer_writing'
-  | 'quiz_battles'
-  | 'playlist_course'
-  | 'important_questions'
-  | 'cheat_sheet'
-  | 'mind_map'
-  | 'code_extractor'
-  | 'study_loop'
-  | 'visualize'
-  | 'diagram'
-  | 'mastery_path'
-  | 'deep_solve'
-  | 'plotter'
-  | 'sketch_tutor'
-  | 'arxiv_reader';
-
-export interface OpenWorkspaceTab {
-  id: string;
-  type: WorkspaceTabType;
-  title: string;
-  moduleIndex?: number;
-}
-
-interface VideoChatTurn {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  quotedQuestion?: string;
-  includeMindMap?: boolean;
-  includeFlowChart?: boolean;
-}
-
-interface StudySpaceItem {
-  id: string;
-  name: string;
-  createdAt: number;
-  contentCount: number;
-  videoId?: string;
-  sourceType?: 'youtube' | 'pdf' | 'text' | 'topic';
-  rawText?: string;
-}
-
-interface MindMapNode {
-  id: string;
-  label: string;
-  children?: MindMapNode[];
-}
-
-export interface DetailedStatementItem {
-  index: number;
-  heading: string;
-  claim: string;
-  elaboration: string;
-}
-
-const LANGUAGES = SUPPORTED_STUDY_LANGUAGES.map((l) => ({
-  code: l.code,
-  id: l.id,
-  label: l.nativeLabel,
-  flag: l.flag,
-}));
-
-import { extractYouTubeIdFromInput } from '../lib/youtube';
-export { extractYouTubeIdFromInput };
-
-function cleanCaptionText(raw: string): string {
-  return normalizeDisplayText(raw || '')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/\[(?:music|applause|laughter)\]/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-export function splitSegmentIntoSentences(
-  text: string
-): { sentence: string; charOffset: number }[] {
-  if (!text) return [];
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  const parts = trimmed.split(/(?<=[.!?])\s+(?=[A-Z0-9"'\n])/);
-  let offset = 0;
-  const results: { sentence: string; charOffset: number }[] = [];
-  for (const p of parts) {
-    const clean = p.trim();
-    if (clean) {
-      results.push({ sentence: clean, charOffset: offset });
-      offset += p.length + 1;
-    }
-  }
-  return results.length > 0 ? results : [{ sentence: trimmed, charOffset: 0 }];
-}
-
-export function consolidateTranscriptSegments(
-  rawSegments: YouTubeTranscriptSegment[]
-): YouTubeTranscriptSegment[] {
-  if (!Array.isArray(rawSegments) || rawSegments.length === 0) return [];
-
-  const allDurationsHugeMs =
-    rawSegments.length >= 3 &&
-    rawSegments.every(
-      (s: any) => Number(s.duration_s ?? s.duration ?? s.dur ?? (s as any).durationMs ?? 0) >= 600
-    );
-
-  const isMs =
-    allDurationsHugeMs ||
-    rawSegments.some((s: any) => {
-      if (s.start_s !== undefined || s.duration_s !== undefined) return false;
-      const d = Number(s.duration ?? s.dur ?? (s as any).durationMs ?? 0);
-      const st = Number((s as any).offset ?? (s as any).start ?? (s as any).startMs ?? 0);
-      return d > 80 || st > 36000 || (s as any).startMs !== undefined;
-    });
-
-  const cleanedRaw = rawSegments
-    .map((s: any) => {
-      const hasExplicitSeconds =
-        (s.start_s !== undefined || s.duration_s !== undefined) && !allDurationsHugeMs;
-      let rawStart = Number(s.start_s ?? s.offset ?? s.start ?? s.startMs ?? 0);
-      let rawDur = Number(s.duration_s ?? s.duration ?? s.dur ?? s.durationMs ?? 2.5);
-      if (!hasExplicitSeconds && (isMs || rawDur > 80 || rawStart > 36000)) {
-        if (rawStart > 100) rawStart = rawStart / 1000;
-        if (rawDur > 50) rawDur = rawDur / 1000;
-      } else if (hasExplicitSeconds && rawStart > 86400) {
-        rawStart = rawStart / 1000;
-        if (rawDur > 600) rawDur = rawDur / 1000;
-      }
-      return {
-        ...s,
-        start_s: Math.max(0, Math.floor(rawStart)),
-        duration_s: Math.max(0.4, Number(rawDur.toFixed(2))),
-        text: cleanCaptionText(s.text),
-      };
-    })
-    .filter((s) => Boolean(s.text));
-
-  const avgLen =
-    cleanedRaw.reduce((acc, s) => acc + (s.text || '').length, 0) /
-    Math.max(1, cleanedRaw.length);
-  if (avgLen > 140) {
-    return cleanedRaw.map((s, idx) => ({
-      ...s,
-      start_s: idx === 0 && (s.start_s || 0) <= 25 ? 0 : s.start_s,
-      text: cleanCaptionText(s.text),
-    }));
-  }
-
-  const consolidated: YouTubeTranscriptSegment[] = [];
-  let currentStart = cleanedRaw[0]?.start_s || 0;
-  let currentDuration = 0;
-  let buffer: string[] = [];
-  let charCount = 0;
-
-  for (let i = 0; i < cleanedRaw.length; i++) {
-    const seg = cleanedRaw[i];
-    const text = cleanCaptionText(seg.text);
-    if (!text) continue;
-
-    if (buffer.length === 0) {
-      currentStart = seg.start_s || 0;
-      currentDuration = seg.duration_s || 4;
-    } else {
-      currentDuration = Math.max(
-        currentDuration + (seg.duration_s || 3),
-        (seg.start_s || currentStart) - currentStart + (seg.duration_s || 3)
-      );
-    }
-
-    buffer.push(text);
-    charCount += text.length;
-
-    const endsWithPunctuation = /[.!?।॥]["']?$/.test(text);
-    const isLast = i === cleanedRaw.length - 1;
-
-    if ((charCount >= 220 && endsWithPunctuation) || charCount >= 380 || isLast) {
-      let combined = buffer.join(' ').replace(/\s+/g, ' ').trim();
-      if (combined.length > 0) {
-        if (/^[a-z]/.test(combined)) {
-          combined = combined.charAt(0).toUpperCase() + combined.slice(1);
-        }
-        if (!/[.!?।॥]$/.test(combined)) combined += '.';
-        const effectiveStart =
-          consolidated.length === 0 && currentStart <= 25 ? 0 : currentStart;
-        consolidated.push({
-          start_s: effectiveStart,
-          duration_s: Math.max(10, Math.round(currentDuration)),
-          text: combined,
-        });
-      }
-      buffer = [];
-      charCount = 0;
-      currentDuration = 0;
-    }
-  }
-
-  if (buffer.length > 0) {
-    let combined = buffer.join(' ').replace(/\s+/g, ' ').trim();
-    if (combined.length > 0) {
-      if (!/[.!?।॥]$/.test(combined)) combined += '.';
-      consolidated.push({
-        start_s: consolidated.length === 0 && currentStart <= 25 ? 0 : currentStart,
-        duration_s: Math.max(10, Math.round(currentDuration)),
-        text: combined,
-      });
-    }
-  }
-
-  return consolidated.length > 0 ? consolidated : cleanedRaw;
-}
-
-async function extractYouTubeTranscriptViaCapacitorClient(
-  videoId: string
-): Promise<YouTubeTranscriptSegment[]> {
-  try {
-    const capHttp =
-      typeof window !== 'undefined' ? (window as any)?.Capacitor?.Plugins?.CapacitorHttp : null;
-    if (!capHttp || typeof capHttp.get !== 'function') return [];
-
-    const watchRes = await capHttp.get({
-      url: `https://www.youtube.com/watch?v=${videoId}`,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-        'Accept-Language': 'te-IN,te;q=0.9,hi-IN,hi;q=0.8,ta-IN,ta;q=0.7,en-IN,en;q=0.6',
-      },
-    });
-    const html = typeof watchRes?.data === 'string' ? watchRes.data : '';
-    const capMatch = html.match(/"captionTracks":\s*(\[.*?\])/);
-    if (!capMatch?.[1]) return [];
-
-    const tracks: any[] = JSON.parse(capMatch[1]);
-    if (!Array.isArray(tracks) || tracks.length === 0) return [];
-
-    const indianPriority = ['te', 'hi', 'ta', 'kn', 'ml', 'bn', 'mr', 'gu', 'en'];
-    let chosen = tracks[0];
-    for (const code of indianPriority) {
-      const found =
-        tracks.find((t) => t.languageCode === code && t.kind !== 'asr') ||
-        tracks.find((t) => t.languageCode?.startsWith(code));
-      if (found) {
-        chosen = found;
-        break;
-      }
-    }
-
-    if (!chosen?.baseUrl) return [];
-    const trackRes = await capHttp.get({
-      url: `${chosen.baseUrl}&fmt=json3`,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-      },
-    });
-    const trackData =
-      typeof trackRes?.data === 'string' ? JSON.parse(trackRes.data) : trackRes?.data;
-    if (!Array.isArray(trackData?.events)) return [];
-
-    const segs: YouTubeTranscriptSegment[] = [];
-    for (const ev of trackData.events) {
-      if (!Array.isArray(ev?.segs)) continue;
-      const text = cleanCaptionText(ev.segs.map((s: any) => s?.utf8 || '').join(''));
-      if (!text) continue;
-      segs.push({
-        start_s: Math.max(0, Number(((ev.tStartMs || 0) / 1000).toFixed(2))),
-        duration_s: Math.max(0.5, Number(((ev.dDurationMs || 2500) / 1000).toFixed(2))),
-        text,
-      });
-    }
-    return segs;
-  } catch {
-    return [];
-  }
-}
-
-export function buildDetailedStatementBreakdown(
-  chapters: Array<{ title: string; summary: string }>
-): DetailedStatementItem[] {
-  return (chapters || []).map((ch, idx) => ({
-    index: idx + 1,
-    heading: ch.title,
-    claim: ch.summary,
-    elaboration: ch.summary,
-  }));
-}
+export type {
+  StudyWorkspaceProps,
+  WorkspaceTabType,
+  OpenWorkspaceTab,
+  DetailedStatementItem,
+};
+export {
+  extractYouTubeIdFromInput,
+  splitSegmentIntoSentences,
+  consolidateTranscriptSegments,
+  buildDetailedStatementBreakdown,
+};
 
 export const StudyWorkspace: React.FC<StudyWorkspaceProps> = ({
   initialVideo,
@@ -2940,19 +2668,19 @@ ${fullTranscriptText}`;
           )}
 
           {/* Minimal 3-Zone Header: Back + Title | Focus + Tools Dropdown */}
-          <header className="h-13 px-3.5 sm:px-5 lg:px-8 max-w-2xl lg:max-w-4xl xl:max-w-5xl w-full mx-auto bg-transparent flex items-center justify-between gap-2 shrink-0 relative z-50">
-            <div className="flex items-center gap-2 min-w-0">
+          <header className="h-14 px-3.5 sm:px-5 lg:px-8 max-w-2xl lg:max-w-4xl xl:max-w-5xl w-full mx-auto bg-transparent flex items-center justify-between gap-2 shrink-0 relative z-50">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={onBackToChat}
-                className={`h-8 px-3 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap active:scale-95 ${
+                className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap active:scale-95 ${
                   isDark
                     ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.1] text-neutral-200 hover:text-white'
                     : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.1] text-neutral-800 hover:text-black'
                 }`}
                 title="Back to Chat"
               >
-                <ArrowLeft className="w-3 h-3 shrink-0" />
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                 <span>Back</span>
               </button>
               <span className="font-semibold text-[13px] sm:text-sm tracking-tight truncate">
@@ -2960,10 +2688,10 @@ ${fullTranscriptText}`;
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <StudyFocusTimer isDark={isDark} />
 
-              {/* Compact Tools Dropdown (arXiv Reader, Podcast, Formulas, Recall, Hitaishi) */}
+              {/* Compact Tools Dropdown (arXiv Reader, Video Studio, Podcast, Formulas, Recall, Hitaishi) */}
               <div className="relative">
                 <button
                   type="button"
@@ -2972,7 +2700,7 @@ ${fullTranscriptText}`;
                   }
                   data-testid="study-home-tools-dropdown"
                   aria-expanded={homeDropdown === 'tools'}
-                  className={`h-8 px-2.5 sm:px-3 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95 ${
+                  className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95 ${
                     homeDropdown === 'tools'
                       ? isDark
                         ? 'bg-white text-black border-white'
@@ -2982,7 +2710,7 @@ ${fullTranscriptText}`;
                       : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.1] text-neutral-800 hover:text-black'
                   }`}
                 >
-                  <Sliders className="w-3 h-3 shrink-0" />
+                  <Sliders className="w-3.5 h-3.5 shrink-0" />
                   <span>Tools</span>
                   <ChevronDown
                     className={`w-3 h-3 opacity-70 transition-transform duration-150 ${
@@ -2993,7 +2721,8 @@ ${fullTranscriptText}`;
 
                 {homeDropdown === 'tools' && (
                   <div
-                    className={`absolute right-0 top-full mt-2 w-56 rounded-3xl border p-1.5 shadow-2xl z-50 ${
+                    data-testid="study-home-tools-menu"
+                    className={`absolute right-0 top-full mt-2 w-[min(16rem,calc(100vw-2rem))] rounded-2xl border p-1.5 shadow-2xl z-50 ${
                       isDark
                         ? 'bg-[#141417] border-white/[0.12] text-neutral-100'
                         : 'bg-white border-black/[0.1] text-neutral-900'
@@ -3007,7 +2736,7 @@ ${fullTranscriptText}`;
                         setActiveArxivPaperId(null);
                         openOrFocusTab('arxiv_reader', 'arXiv Reader');
                       }}
-                      className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
+                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
                         isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
                       }`}
                     >
@@ -3022,12 +2751,36 @@ ${fullTranscriptText}`;
 
                     <button
                       type="button"
+                      data-testid="study-home-tools-video-studio-btn"
+                      onClick={() => {
+                        setHomeDropdown(null);
+                        window.dispatchEvent(
+                          new CustomEvent('kinich-open-video-gen', {
+                            detail: { prompt: homePromptDraft.trim() },
+                          })
+                        );
+                      }}
+                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
+                        isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
+                      }`}
+                    >
+                      <Film className="w-3.5 h-3.5 shrink-0 text-[#FC4C01]" />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold">Video Studio</div>
+                        <div className={`text-[10px] truncate ${textMuted}`}>
+                          Full 1–10 min chaptered study videos
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
                       data-testid="study-home-podcast-btn"
                       onClick={() => {
                         setHomeDropdown(null);
                         setPodcastOpen(true);
                       }}
-                      className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
+                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
                         isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
                       }`}
                     >
@@ -3046,7 +2799,7 @@ ${fullTranscriptText}`;
                         setHomeDropdown(null);
                         setFormulaScratchpadOpen(true);
                       }}
-                      className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
+                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
                         isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
                       }`}
                     >
@@ -3065,7 +2818,7 @@ ${fullTranscriptText}`;
                         setHomeDropdown(null);
                         setShowHomeStudyLoop((v) => !v);
                       }}
-                      className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
+                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
                         isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
                       }`}
                     >
@@ -3093,7 +2846,7 @@ ${fullTranscriptText}`;
                           `Help me study my Study Space "${resolvedTitle || 'Study Space'}".`
                         );
                       }}
-                      className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
+                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
                         isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
                       }`}
                     >
@@ -3117,7 +2870,7 @@ ${fullTranscriptText}`;
                 <button
                   type="button"
                   onClick={() => setViewMode('workspace')}
-                  className={`h-8 px-3 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95 ${
+                  className={`h-9 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95 ${
                     isDark
                       ? 'bg-white text-black border-white hover:bg-neutral-200'
                       : 'bg-black text-white border-black hover:bg-neutral-800'
@@ -3130,8 +2883,8 @@ ${fullTranscriptText}`;
           </header>
 
           {/* Clean, Focused Study Home Body */}
-          <div className="max-w-2xl lg:max-w-4xl xl:max-w-5xl w-full mx-auto px-3.5 sm:px-5 lg:px-8 pt-2 pb-10 space-y-4">
-            {/* Primary Command Input + Single Compact Action Strip */}
+          <div className="max-w-2xl lg:max-w-4xl xl:max-w-5xl w-full mx-auto px-3.5 sm:px-5 lg:px-8 pt-2 pb-10 space-y-5">
+            {/* Primary Command Input + Symmetric Quick Action Grid */}
             <div className="space-y-2.5 relative z-30">
               <form
                 onSubmit={(e) => {
@@ -3155,20 +2908,20 @@ ${fullTranscriptText}`;
                     loadTopicStudySpace(q);
                   }
                 }}
-                className={`flex items-center justify-between gap-2 p-1 pl-3.5 sm:p-1.5 sm:pl-4 rounded-full border transition-colors ${
+                className={`flex items-center justify-between gap-2 p-1.5 pl-4 rounded-2xl border transition-colors ${
                   isDark
                     ? 'bg-[#121215] border-white/[0.1] focus-within:border-white/[0.25]'
                     : 'bg-white border-black/[0.1] focus-within:border-black/[0.25] shadow-2xs'
                 }`}
               >
-                <div className="flex items-center gap-2 flex-1 min-w-0">
-                  <Search className="w-3.5 h-3.5 opacity-40 shrink-0" />
+                <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                  <Search className="w-4 h-4 opacity-40 shrink-0" />
                   <input
                     type="text"
                     value={homePromptDraft}
                     onChange={(e) => setHomePromptDraft(e.target.value)}
                     placeholder="Ask a topic, paste a YouTube or arXiv link..."
-                    className="w-full h-8 bg-transparent border-0 text-xs sm:text-[13px] outline-none placeholder:text-muted-foreground/60"
+                    className="w-full h-9 bg-transparent border-0 text-xs sm:text-[13px] outline-none placeholder:text-muted-foreground/60"
                   />
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -3186,7 +2939,7 @@ ${fullTranscriptText}`;
                         });
                       }
                     }}
-                    className={`h-7 px-2.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                       isDark
                         ? 'border-white/[0.1] text-neutral-200 hover:bg-white/[0.08]'
                         : 'border-black/[0.1] text-neutral-800 hover:bg-black/[0.05]'
@@ -3194,13 +2947,13 @@ ${fullTranscriptText}`;
                     title="Ask Study Tutor directly"
                     data-testid="home-ask-tutor-btn"
                   >
-                    <MessageSquare className="w-3 h-3" />
+                    <MessageSquare className="w-3.5 h-3.5" />
                     <span>Tutor</span>
                   </button>
                   <button
                     type="submit"
                     disabled={!homePromptDraft.trim()}
-                    className={`size-8 rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+                    className={`size-9 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 ${
                       !homePromptDraft.trim()
                         ? 'opacity-30 cursor-not-allowed bg-neutral-500/20 text-neutral-400'
                         : isDark
@@ -3209,321 +2962,35 @@ ${fullTranscriptText}`;
                     }`}
                     title="Start learning"
                   >
-                    <ArrowUp className="w-3.5 h-3.5" />
+                    <ArrowUp className="w-4 h-4" />
                   </button>
                 </div>
               </form>
 
-              {/* Single Clean Quick-Action Row: Snap & Solve + Add Dropdown + Labs Dropdown */}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHomeDropdown(null);
-                    setSnapSolveModalOpen(true);
-                  }}
-                  data-testid="study-home-snap-solve-btn"
-                  className={`h-9 px-3.5 sm:px-4 rounded-full border text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.98] ${
-                    isDark
-                      ? 'bg-white text-black border-white hover:bg-neutral-200'
-                      : 'bg-black text-white border-black hover:bg-neutral-800'
-                  }`}
-                >
-                  <Camera className="w-3.5 h-3.5 shrink-0" />
-                  <span>Snap &amp; Solve</span>
-                </button>
-
-                {/* Add Source Dropdown (Upload, Link, Paste, Podcast) */}
-                <div className="relative flex-1 sm:flex-none">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setHomeDropdown((prev) => (prev === 'add' ? null : 'add'))
-                    }
-                    data-testid="study-home-add-dropdown"
-                    aria-expanded={homeDropdown === 'add'}
-                    className={`w-full sm:w-auto h-9 px-3 rounded-full border text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                      homeDropdown === 'add'
-                        ? isDark
-                          ? 'bg-white/[0.12] border-white/30 text-white'
-                          : 'bg-black/[0.08] border-black/30 text-black'
-                        : isDark
-                        ? 'bg-[#121215] border-white/[0.1] hover:border-white/[0.22] text-neutral-200'
-                        : 'bg-white border-black/[0.1] hover:border-black/[0.22] text-neutral-800'
-                    }`}
-                  >
-                    <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span>Add</span>
-                    <ChevronDown
-                      className={`w-3 h-3 opacity-60 transition-transform duration-150 ${
-                        homeDropdown === 'add' ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {homeDropdown === 'add' && (
-                    <div
-                      className={`absolute left-0 top-full mt-2 w-56 rounded-3xl border p-1.5 shadow-2xl z-40 ${
-                        isDark
-                          ? 'bg-[#141417] border-white/[0.12] text-neutral-100'
-                          : 'bg-white border-black/[0.1] text-neutral-900'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHomeDropdown(null);
-                          fileInputRef.current?.click();
-                        }}
-                        className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                        }`}
-                      >
-                        <Upload className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-semibold">Upload File</div>
-                          <div className={`text-[10px] truncate ${textMuted}`}>
-                            PDF, audio, or slides
-                          </div>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHomeDropdown(null);
-                          setLinkModalOpen(true);
-                        }}
-                        className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                        }`}
-                      >
-                        <Link2 className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-semibold">YouTube / Web Link</div>
-                          <div className={`text-[10px] truncate ${textMuted}`}>
-                            Import video or article
-                          </div>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHomeDropdown(null);
-                          setPasteModalOpen(true);
-                        }}
-                        className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                        }`}
-                      >
-                        <ClipboardPaste className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-semibold">Paste Notes</div>
-                          <div className={`text-[10px] truncate ${textMuted}`}>
-                            Turn raw text into study pack
-                          </div>
-                        </div>
-                      </button>
-
-                      <div
-                        className={`my-1 h-px ${
-                          isDark ? 'bg-white/[0.08]' : 'bg-black/[0.07]'
-                        }`}
-                      />
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHomeDropdown(null);
-                          setActiveArxivPaperId(null);
-                          openOrFocusTab('arxiv_reader', 'arXiv Reader');
-                        }}
-                        className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                        }`}
-                      >
-                        <BookOpen className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-semibold">arXiv Paper Reader</div>
-                          <div className={`text-[10px] truncate ${textMuted}`}>
-                            Long-form typography &amp; notes
-                          </div>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHomeDropdown(null);
-                          setPodcastOpen(true);
-                        }}
-                        className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                        }`}
-                      >
-                        <Mic2 className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-semibold">2-Host Podcast</div>
-                          <div className={`text-[10px] truncate ${textMuted}`}>
-                            Generate dual-voice episode
-                          </div>
-                        </div>
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Study Labs Dropdown (6 Interactive Labs + Daily Recall) */}
-                <div className="relative flex-1 sm:flex-none" data-testid="study-home-deeptutor-bar">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setHomeDropdown((prev) => (prev === 'labs' ? null : 'labs'))
-                    }
-                    data-testid="study-home-labs-dropdown"
-                    aria-expanded={homeDropdown === 'labs'}
-                    className={`w-full sm:w-auto h-9 px-3 rounded-full border text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                      homeDropdown === 'labs'
-                        ? isDark
-                          ? 'bg-white/[0.12] border-white/30 text-white'
-                          : 'bg-black/[0.08] border-black/30 text-black'
-                        : isDark
-                        ? 'bg-[#121215] border-white/[0.1] hover:border-white/[0.22] text-neutral-200'
-                        : 'bg-white border-black/[0.1] hover:border-black/[0.22] text-neutral-800'
-                    }`}
-                  >
-                    <Layers className="w-3.5 h-3.5 shrink-0" />
-                    <span>Labs</span>
-                    <ChevronDown
-                      className={`w-3 h-3 opacity-60 transition-transform duration-150 ${
-                        homeDropdown === 'labs' ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {homeDropdown === 'labs' && (
-                    <div
-                      className={`absolute right-0 sm:left-0 sm:right-auto top-full mt-2 w-60 rounded-3xl border p-1.5 shadow-2xl z-40 ${
-                        isDark
-                          ? 'bg-[#141417] border-white/[0.12] text-neutral-100'
-                          : 'bg-white border-black/[0.1] text-neutral-900'
-                      }`}
-                    >
-                      {[
-                        {
-                          mode: 'sketch_tutor' as const,
-                          title: 'Visual Whiteboard',
-                          sub: 'Drawn lessons & audio',
-                          Icon: Pencil,
-                        },
-                        {
-                          mode: 'visualize' as const,
-                          title: 'Physics Lab',
-                          sub: 'Interactive simulation',
-                          Icon: Atom,
-                        },
-                        {
-                          mode: 'diagram' as const,
-                          title: 'Concept Diagram',
-                          sub: 'Flows & SVG export',
-                          Icon: Network,
-                        },
-                        {
-                          mode: 'mastery_path' as const,
-                          title: 'Mastery Path',
-                          sub: 'Skill checkpoints',
-                          Icon: Compass,
-                        },
-                        {
-                          mode: 'deep_solve' as const,
-                          title: 'Deep Solve',
-                          sub: 'Step-by-step proofs',
-                          Icon: Sigma,
-                        },
-                        {
-                          mode: 'plotter' as const,
-                          title: 'Curve Plotter',
-                          sub: 'y(x) function graph',
-                          Icon: Activity,
-                        },
-                      ].map((lab) => {
-                        const Icon = lab.Icon;
-                        return (
-                          <button
-                            key={lab.mode}
-                            type="button"
-                            onClick={() => {
-                              setHomeDropdown(null);
-                              launchDeepTutorMode(lab.mode, lab.title);
-                            }}
-                            className={`w-full px-3 py-2 rounded-2xl text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
-                              isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <Icon className="w-3.5 h-3.5 shrink-0 opacity-75" strokeWidth={1.9} />
-                              <div className="min-w-0">
-                                <div className="text-[11px] font-semibold truncate">{lab.title}</div>
-                                <div className={`text-[10px] truncate ${textMuted}`}>{lab.sub}</div>
-                              </div>
-                            </div>
-                            <ArrowUpRight className="w-3 h-3 shrink-0 opacity-40" />
-                          </button>
-                        );
-                      })}
-
-                      <div
-                        className={`my-1 h-px ${
-                          isDark ? 'bg-white/[0.08]' : 'bg-black/[0.07]'
-                        }`}
-                      />
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHomeDropdown(null);
-                          setActiveArxivPaperId(null);
-                          openOrFocusTab('arxiv_reader', 'arXiv Reader');
-                        }}
-                        className={`w-full px-3 py-2 rounded-2xl text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <BookOpen className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                          <div className="min-w-0">
-                            <div className="text-[11px] font-semibold">arXiv Reader</div>
-                            <div className={`text-[10px] truncate ${textMuted}`}>
-                              Full HTML papers, notes &amp; TOC
-                            </div>
-                          </div>
-                        </div>
-                        <ArrowUpRight className="w-3 h-3 shrink-0 opacity-40" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHomeDropdown(null);
-                          setShowHomeStudyLoop((v) => !v);
-                        }}
-                        className={`w-full px-3 py-2 rounded-2xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                        }`}
-                      >
-                        <Clock className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-semibold">Daily Recall &amp; Exam Plan</div>
-                          <div className={`text-[10px] truncate ${textMuted}`}>
-                            Spaced review &amp; schedule
-                          </div>
-                        </div>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
+              <StudyHomeQuickActions
+                isDark={isDark}
+                textMuted={textMuted}
+                homeDropdown={homeDropdown}
+                setHomeDropdown={setHomeDropdown}
+                onOpenSnapSolve={() => setSnapSolveModalOpen(true)}
+                onOpenVideoStudio={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('kinich-open-video-gen', {
+                      detail: { prompt: homePromptDraft.trim() },
+                    })
+                  )
+                }
+                onUploadFile={() => fileInputRef.current?.click()}
+                onOpenLinkModal={() => setLinkModalOpen(true)}
+                onOpenPasteModal={() => setPasteModalOpen(true)}
+                onOpenArxivReader={() => {
+                  setActiveArxivPaperId(null);
+                  openOrFocusTab('arxiv_reader', 'arXiv Reader');
+                }}
+                onOpenPodcast={() => setPodcastOpen(true)}
+                onLaunchLab={(mode, title) => launchDeepTutorMode(mode, title)}
+                onToggleStudyLoop={() => setShowHomeStudyLoop((v) => !v)}
+              />
             </div>
 
             {typeof window !== 'undefined' && window.location.pathname.startsWith('/battle/') && (
@@ -3567,146 +3034,34 @@ ${fullTranscriptText}`;
             )}
 
             {/* Saved Spaces Section — Immediately Visible Above the Fold */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between px-0.5">
-                <div className="flex items-center gap-1.5 text-[11px] sm:text-xs">
-                  <h2 className="font-semibold tracking-tight">Spaces</h2>
-                  <span aria-hidden="true" className={textMuted}>
-                    ·
-                  </span>
-                  <span className={`font-mono tabular-nums text-[11px] ${textMuted}`}>
-                    {spaces.length}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSpacesSort((s) => (s === 'Newest' ? 'Oldest' : 'Newest'))}
-                  className={`inline-flex items-center gap-1 text-[11px] font-medium ${textMuted} hover:opacity-100 cursor-pointer`}
-                >
-                  <span>{spacesSort}</span>
-                  <ChevronDown className="w-3 h-3 opacity-60" />
-                </button>
-              </div>
-
-              <div className="space-y-2 lg:space-y-0 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-2.5">
-                {[...spaces]
-                  .sort((a, b) =>
-                    spacesSort === 'Newest' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt
-                  )
-                  .map((sp) => {
-                    const isYt = sp.sourceType === 'youtube';
-                    const isPdf = sp.sourceType === 'pdf';
-                    return (
-                      <div
-                        key={sp.id}
-                        onClick={() => {
-                          if (sp.videoId) {
-                            loadYouTubeSource(sp.videoId, sp.name);
-                          } else if (sp.rawText && sp.rawText.length >= 240) {
-                            loadTextOrPdfSource(
-                              sp.name,
-                              sp.rawText,
-                              sp.sourceType === 'pdf' ? 'pdf' : 'text'
-                            );
-                          } else {
-                            loadTopicStudySpace(sp.name);
-                          }
-                        }}
-                        className={`group relative min-h-[48px] px-3 py-2 rounded-full border flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
-                          openSpaceMenuId === sp.id ? 'z-30' : 'z-10'
-                        } ${
-                          isDark
-                            ? 'bg-[#121215] border-white/[0.07] hover:border-white/[0.18] hover:bg-[#16161a]'
-                            : 'bg-white border-black/[0.08] hover:border-black/[0.18] hover:bg-neutral-50'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <div
-                            className={`size-7 rounded-full flex items-center justify-center shrink-0 ${
-                              isDark ? 'bg-white/[0.05] text-neutral-300' : 'bg-black/[0.04] text-neutral-700'
-                            }`}
-                          >
-                            {isYt ? (
-                              <Video className="w-3.5 h-3.5" />
-                            ) : isPdf ? (
-                              <FileText className="w-3.5 h-3.5" />
-                            ) : (
-                              <BookOpen className="w-3.5 h-3.5" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs sm:text-[13px] font-medium truncate leading-tight">
-                              {sp.name}
-                            </div>
-                            <div className={`text-[10px] truncate mt-0.5 ${textMuted}`}>
-                              {isYt ? 'YouTube' : isPdf ? 'PDF' : 'Topic'}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setOpenSpaceMenuId((prev) => (prev === sp.id ? null : sp.id))
-                            }
-                            className={`size-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                              isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.06]'
-                            }`}
-                            title="Space options"
-                          >
-                            <MoreVertical className="w-3.5 h-3.5 opacity-50 hover:opacity-100" />
-                          </button>
-
-                          {openSpaceMenuId === sp.id && (
-                            <div
-                              className={`absolute right-0 top-full mt-1 w-36 rounded-2xl border p-1 z-40 shadow-xl ${
-                                isDark
-                                  ? 'bg-[#18181b] border-white/[0.12] text-white'
-                                  : 'bg-white border-black/[0.1] text-black'
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenSpaceMenuId(null);
-                                  if (sp.videoId) {
-                                    loadYouTubeSource(sp.videoId, sp.name);
-                                  } else if (sp.rawText && sp.rawText.length >= 240) {
-                                    loadTextOrPdfSource(
-                                      sp.name,
-                                      sp.rawText,
-                                      sp.sourceType === 'pdf' ? 'pdf' : 'text'
-                                    );
-                                  } else {
-                                    loadTopicStudySpace(sp.name);
-                                  }
-                                  openOrFocusTab('chat', 'Tutor');
-                                }}
-                                className="w-full px-2.5 py-1.5 rounded-xl text-[11px] text-left flex items-center gap-2 hover:bg-current/5 cursor-pointer transition-colors font-medium"
-                              >
-                                <MessageSquare className="w-3 h-3" />
-                                <span>Study Tutor</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSpaces((prev) => prev.filter((item) => item.id !== sp.id));
-                                  setOpenSpaceMenuId(null);
-                                }}
-                                className="w-full px-2.5 py-1.5 rounded-xl text-[11px] text-left flex items-center gap-2 hover:bg-red-500/10 text-red-500 cursor-pointer transition-colors"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                <span>Delete</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
+            <StudyHomeSpacesList
+              isDark={isDark}
+              textMuted={textMuted}
+              spaces={spaces}
+              spacesSort={spacesSort}
+              setSpacesSort={setSpacesSort}
+              openSpaceMenuId={openSpaceMenuId}
+              setOpenSpaceMenuId={setOpenSpaceMenuId}
+              onOpenSpace={(sp, focusTutor) => {
+                if (sp.videoId) {
+                  loadYouTubeSource(sp.videoId, sp.name);
+                } else if (sp.rawText && sp.rawText.length >= 240) {
+                  loadTextOrPdfSource(
+                    sp.name,
+                    sp.rawText,
+                    sp.sourceType === 'pdf' ? 'pdf' : 'text'
+                  );
+                } else {
+                  loadTopicStudySpace(sp.name);
+                }
+                if (focusTutor) {
+                  openOrFocusTab('chat', 'Tutor');
+                }
+              }}
+              onDeleteSpace={(spaceId) =>
+                setSpaces((prev) => prev.filter((item) => item.id !== spaceId))
+              }
+            />
           </div>
 
           {/* Link Input Full-Screen Overlay (No Scrim) */}
@@ -3863,12 +3218,12 @@ ${fullTranscriptText}`;
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
           {/* Top Header — Clean Pill Control Row with Ultra-Slim Scrollbar Beneath Pills */}
           <header className="px-2.5 sm:px-5 pt-2 pb-1 bg-transparent flex items-start gap-1.5 sm:gap-2 shrink-0 w-full max-w-full">
-            <div className="flex-1 min-w-0 overflow-x-auto study-slim-x-scroll pb-1.5 flex items-center justify-start sm:justify-between gap-1.5 sm:gap-2">
+            <div className="flex-1 min-w-0 overflow-x-auto study-slim-x-scroll pb-1.5 flex items-center justify-start sm:justify-between gap-2">
               <div className="flex items-center shrink-0">
                 <button
                   type="button"
                   onClick={onBackToChat}
-                  className={`h-8 px-2.5 sm:px-3.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 active:scale-95 ${
+                  className={`h-9 px-3 sm:px-3.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 active:scale-95 ${
                     isDark
                       ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200 hover:text-white'
                       : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800 hover:text-black'
@@ -3888,7 +3243,7 @@ ${fullTranscriptText}`;
                 <button
                   type="button"
                   onClick={() => setFormulaScratchpadOpen(true)}
-                  className={`h-8 px-2.5 sm:px-3 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     isDark
                       ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200 hover:text-white'
                       : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800 hover:text-black'
@@ -3907,7 +3262,7 @@ ${fullTranscriptText}`;
                       `Quiz me or help me study "${resolvedTitle || 'this topic'}" from my Study Space!`
                     )
                   }
-                  className={`h-8 px-2.5 sm:px-3 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     isDark
                       ? 'bg-white/[0.05] hover:bg-white/[0.11] border-white/[0.14] text-white'
                       : 'bg-black/[0.04] hover:bg-black/[0.08] border-black/[0.12] text-black'
@@ -3935,7 +3290,7 @@ ${fullTranscriptText}`;
                         ? 'Show Video Player'
                         : 'Show Source'
                     }
-                    className={`h-8 px-2.5 sm:px-3.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`h-9 px-3 sm:px-3.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       showSourceViewer
                         ? isDark
                           ? 'bg-white text-black border-white'
@@ -3958,7 +3313,7 @@ ${fullTranscriptText}`;
                 <button
                   type="button"
                   onClick={() => setViewMode('home')}
-                  className={`h-8 px-3.5 rounded-full border text-xs font-medium hidden sm:inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`h-9 px-3.5 rounded-xl border text-xs font-medium hidden sm:inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     isDark
                       ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200'
                       : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800'
@@ -3980,7 +3335,7 @@ ${fullTranscriptText}`;
                     )
                   }
                   data-testid="study-save-to-vault-btn"
-                  className={`h-8 px-3 sm:px-3.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
+                  className={`h-9 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
                     savedStudyVaultId
                       ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
                       : isGuestStudyUser
@@ -4002,7 +3357,7 @@ ${fullTranscriptText}`;
                 <button
                   type="button"
                   onClick={handleExportStudyPack}
-                  className={`size-8 rounded-full border hidden sm:inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  className={`size-9 rounded-xl border hidden sm:inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                     isDark
                       ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200'
                       : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800'
@@ -4021,7 +3376,7 @@ ${fullTranscriptText}`;
                 onClick={() => setTopMoreMenuOpen((p) => !p)}
                 aria-label="More study options"
                 title="More options"
-                className={`size-8 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                className={`size-9 rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                   isDark
                     ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200'
                     : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800'
@@ -4032,7 +3387,7 @@ ${fullTranscriptText}`;
 
               {topMoreMenuOpen && (
                 <div
-                  className={`absolute right-0 top-full mt-1.5 w-48 rounded-xl border p-1.5 z-50 shadow-2xl ${
+                  className={`absolute right-0 top-full mt-2 w-52 rounded-2xl border p-1.5 z-50 shadow-2xl ${
                     isDark
                       ? 'bg-[#18181b] border-white/[0.12] text-white'
                       : 'bg-white border-black/[0.1] text-black'
@@ -4050,7 +3405,7 @@ ${fullTranscriptText}`;
                           : 'lecture'
                       );
                     }}
-                    className="w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
+                    className="w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
                   >
                     <Bookmark className={`w-3.5 h-3.5 ${savedStudyVaultId ? 'fill-current text-emerald-500' : ''}`} />
                     <span>{savedStudyVaultId ? 'Update in Vault' : 'Save to Vault'}</span>
@@ -4062,7 +3417,7 @@ ${fullTranscriptText}`;
                       setFullPageFeature(null);
                       openOrFocusTab('chat', 'Tutor');
                     }}
-                    className="w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
+                    className="w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
                     <span>Study Tutor</span>
@@ -4073,7 +3428,7 @@ ${fullTranscriptText}`;
                       setTopMoreMenuOpen(false);
                       setViewMode('home');
                     }}
-                    className="w-full sm:hidden px-3 py-2 rounded-lg text-xs flex items-center justify-between hover:bg-current/5 cursor-pointer"
+                    className="w-full sm:hidden px-3 py-2 rounded-xl text-xs flex items-center justify-between hover:bg-current/5 cursor-pointer"
                   >
                     <span>New Topic</span>
                     <Plus className="w-3.5 h-3.5 opacity-60" />
@@ -4084,7 +3439,7 @@ ${fullTranscriptText}`;
                       setTopMoreMenuOpen(false);
                       setViewMode('home');
                     }}
-                    className="w-full px-3 py-2 rounded-lg text-xs flex items-center justify-between hover:bg-current/5 cursor-pointer"
+                    className="w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between hover:bg-current/5 cursor-pointer"
                   >
                     <span>All Study Spaces</span>
                     <ChevronRight className="w-3.5 h-3.5 opacity-60" />
@@ -4095,7 +3450,7 @@ ${fullTranscriptText}`;
                       setTopMoreMenuOpen(false);
                       fileInputRef.current?.click();
                     }}
-                    className="w-full px-3 py-2 rounded-lg text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
+                    className="w-full px-3 py-2 rounded-xl text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     <span>Upload PDF / File</span>
@@ -4106,7 +3461,7 @@ ${fullTranscriptText}`;
                       setTopMoreMenuOpen(false);
                       handleExportStudyPack();
                     }}
-                    className="w-full px-3 py-2 rounded-lg text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
+                    className="w-full px-3 py-2 rounded-xl text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Export Notes</span>
@@ -4125,7 +3480,7 @@ ${fullTranscriptText}`;
                         })
                       );
                     }}
-                    className="w-full px-3 py-2 rounded-lg text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer text-neutral-500 dark:text-neutral-400"
+                    className="w-full px-3 py-2 rounded-xl text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer text-neutral-500 dark:text-neutral-400"
                   >
                     <span>Report Issue</span>
                   </button>
@@ -4186,72 +3541,36 @@ ${fullTranscriptText}`;
             </div>
           )}
 
-          {/* Workspace Navigation Tabs (Pill style, no scrim bar) */}
-          <div className="px-3 sm:px-5 py-1.5 bg-transparent flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
-            {openTabs.map((tab) => {
-              const isActive = tab.id === activeTabObj?.id;
-              return (
-                <div
-                  key={tab.id}
-                  onClick={() => {
-                    setFocusedModuleView(null);
-                    setActiveTabId(tab.id);
-                  }}
-                  className={`h-8 inline-flex items-center gap-2 px-3.5 rounded-full border text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    isActive
-                      ? isDark
-                        ? 'bg-white text-black border-white font-semibold shadow-xs'
-                        : 'bg-black text-white border-black font-semibold shadow-xs'
-                      : isDark
-                      ? 'border-white/10 text-neutral-400 hover:text-white hover:bg-white/[0.05]'
-                      : 'border-black/10 text-neutral-600 hover:text-black hover:bg-black/[0.05]'
-                  }`}
-                >
-                  <span className="max-w-[150px] truncate">{tab.title}</span>
-                  {openTabs.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => closeTab(tab.id, e)}
-                      aria-label={`Close ${tab.title} tab`}
-                      title={`Close ${tab.title} tab`}
-                      className="size-4 rounded-full flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/20 p-0.5 cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+          {/* Workspace Navigation Tabs (Unified h-9 rounded-xl geometry) */}
+          <StudyWorkspaceTabBar
+            isDark={isDark}
+            openTabs={openTabs}
+            activeTabId={activeTabObj?.id}
+            sourceType={sourceType}
+            topicVideosCount={topicVideos.length}
+            onSelectTab={(tabId) => {
+              setFocusedModuleView(null);
+              setActiveTabId(tabId);
+            }}
+            onCloseTab={closeTab}
+            onOpenTab={openOrFocusTab}
+            onOpenVideoStudio={() => {
+              const contextSnippet = [
+                studyBundle?.summary?.overview || '',
+                rawSourceText ? rawSourceText.slice(0, 6000) : '',
+              ]
+                .filter(Boolean)
+                .join('\n\n');
+              window.dispatchEvent(
+                new CustomEvent('kinich-open-video-gen', {
+                  detail: {
+                    prompt: resolvedTitle || '',
+                    sourceText: contextSnippet,
+                  },
+                })
               );
-            })}
-
-            {sourceType === 'topic' && topicVideos.length > 0 && !openTabs.some((t) => t.type === 'videos') && (
-              <button
-                type="button"
-                onClick={() => openOrFocusTab('videos', `Videos (${topicVideos.length})`)}
-                className={`h-8 inline-flex items-center gap-1.5 px-3.5 rounded-full border border-black/10 dark:border-white/10 text-xs font-medium transition-colors cursor-pointer shrink-0 ${
-                  isDark
-                    ? 'text-neutral-400 hover:text-white hover:bg-white/[0.05]'
-                    : 'text-neutral-600 hover:text-black hover:bg-black/[0.05]'
-                }`}
-              >
-                <Video className="w-3.5 h-3.5" />
-                <span>Videos ({topicVideos.length})</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => openOrFocusTab('learn', 'Study Tools')}
-              className={`size-8 inline-flex items-center justify-center rounded-full border text-xs font-medium transition-colors cursor-pointer shrink-0 ${
-                isDark
-                  ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-300'
-                  : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-700'
-              }`}
-              title="Open Study Tools"
-              aria-label="Open Study Tools"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </div>
+            }}
+          />
 
           {/* 2-Host Podcast Studio is mounted at the root of StudyWorkspace so it works from Home & Workspace */}
 
@@ -4557,267 +3876,51 @@ ${fullTranscriptText}`;
                 {/* =========================================================== */}
                 {activeTabObj?.type === 'learn' && (
                   <div className="max-w-3xl mx-auto px-4 sm:px-6 py-5 space-y-7 pb-24">
-                    <div className="space-y-3">
-                      <h2 className="text-sm font-semibold">Study Tools</h2>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                        {[
-                          {
-                            id: 'summary',
-                            label: 'Summary',
-                            sub: `${statementBreakdown.length} key points`,
-                            onClick: () => openOrFocusTab('summary', 'Summary'),
-                          },
-                          {
-                            id: 'quiz',
-                            label: 'Quiz',
-                            sub: `${quizList.length} questions`,
-                            onClick: () => openOrFocusTab('quiz', 'Quiz'),
-                          },
-                          {
-                            id: 'flashcards',
-                            label: 'Flashcards',
-                            sub: `${customFlashcards.length} cards`,
-                            onClick: () => openOrFocusTab('flashcards', 'Flashcards'),
-                          },
-                          ...(sourceType === 'topic' && topicVideos.length > 0
-                            ? [
-                                {
-                                  id: 'videos',
-                                  label: 'YouTube Videos',
-                                  sub: `${topicVideos.length} videos`,
-                                  onClick: () => openOrFocusTab('videos', `Videos (${topicVideos.length})`),
-                                },
-                              ]
-                            : []),
-                          {
-                            id: 'lesson_plan',
-                            label: 'Lesson Plan',
-                            sub: `${lessonModules.length} lessons`,
-                            onClick: () => openOrFocusTab('lesson_plan', 'Lesson Plan'),
-                          },
-                          {
-                            id: 'transcripts',
-                            label: 'Transcript',
-                            sub: `${segments.length} paragraphs`,
-                            onClick: () => openOrFocusTab('transcripts', 'Transcript'),
-                          },
-                          {
-                            id: 'podcast',
-                            label: '2-Host Podcast',
-                            sub: 'Alex & Maya audio',
-                            onClick: () => handleTogglePodcast(),
-                          },
-                          {
-                            id: 'notes',
-                            label: 'Notes',
-                            sub: 'Your notes',
-                            onClick: () => openOrFocusTab('notes', 'Notes'),
-                          },
-                          {
-                            id: 'chat',
-                            label: 'Tutor Chat',
-                            sub: 'Ask questions',
-                            onClick: () => openOrFocusTab('chat', 'Tutor'),
-                          },
-                          {
-                            id: 'answer_writing',
-                            label: 'Answer Grader',
-                            sub: '5m & 10m exam',
-                            onClick: () => openOrFocusTab('answer_writing', 'Answer Grader'),
-                          },
-                          {
-                            id: 'important_questions',
-                            label: 'Important Questions',
-                            sub: 'Top 10 exam Qs',
-                            onClick: () => openOrFocusTab('important_questions', 'Important Qs'),
-                          },
-                          {
-                            id: 'cheat_sheet',
-                            label: 'Cheat Sheet',
-                            sub: '1-page PDF',
-                            onClick: () => openOrFocusTab('cheat_sheet', 'Cheat Sheet'),
-                          },
-                          {
-                            id: 'mind_map',
-                            label: 'Mind Map',
-                            sub: 'Concept map',
-                            onClick: () => openOrFocusTab('mind_map', 'Mind Map'),
-                          },
-                          {
-                            id: 'quiz_battles',
-                            label: 'Quiz Battles',
-                            sub: 'Share & leaderboard',
-                            onClick: () => openOrFocusTab('quiz_battles', 'Quiz Battles'),
-                          },
-                          {
-                            id: 'playlist_course',
-                            label: 'Playlist Course',
-                            sub: 'Modules & final test',
-                            onClick: () => openOrFocusTab('playlist_course', 'Playlist Course'),
-                          },
-                          {
-                            id: 'code_extractor',
-                            label: 'Code Extractor',
-                            sub: 'Runnable code',
-                            onClick: () => openOrFocusTab('code_extractor', 'Code Extractor'),
-                          },
-                          {
-                            id: 'study_loop',
-                            label: 'Daily Recall',
-                            sub: 'SM-2 & exam plan',
-                            onClick: () => openOrFocusTab('study_loop', 'Daily Recall'),
-                          },
-                          {
-                            id: 'sketch_tutor',
-                            label: 'Visual Whiteboard',
-                            sub: 'Drawn lessons & audio',
-                            onClick: () => openOrFocusTab('sketch_tutor', 'Visual Whiteboard'),
-                          },
-                          {
-                            id: 'visualize',
-                            label: 'Physics Lab',
-                            sub: 'Interactive simulation',
-                            onClick: () => openOrFocusTab('visualize', 'Physics Lab'),
-                          },
-                          {
-                            id: 'diagram',
-                            label: 'Concept Diagram',
-                            sub: 'Flows & SVG export',
-                            onClick: () => openOrFocusTab('diagram', 'Concept Diagram'),
-                          },
-                          {
-                            id: 'mastery_path',
-                            label: 'Mastery Path',
-                            sub: 'Roadmap & checkpoints',
-                            onClick: () => openOrFocusTab('mastery_path', 'Mastery Path'),
-                          },
-                          {
-                            id: 'deep_solve',
-                            label: 'Deep Solve',
-                            sub: 'Step-by-step derivations',
-                            onClick: () => openOrFocusTab('deep_solve', 'Deep Solve'),
-                          },
-                          {
-                            id: 'plotter',
-                            label: 'Curve Plotter',
-                            sub: 'y(x) function graph',
-                            onClick: () => openOrFocusTab('plotter', 'Curve Plotter'),
-                          },
-                          {
-                            id: 'map',
-                            label: 'Location & Map',
-                            sub: 'Campus & sites',
-                            onClick: () => {
-                              if (!mapLocationQuery) {
-                                setMapLocationQuery(resolvedTitle || 'Boston Public Garden');
-                              }
-                              openOrFocusTab('map', 'Location Map');
+                    <StudyToolsHub
+                      isDark={isDark}
+                      textMuted={textMuted}
+                      bgCard={bgCard}
+                      borderSubtle={borderSubtle}
+                      sourceType={sourceType}
+                      statementCount={statementBreakdown.length}
+                      quizCount={quizList.length}
+                      flashcardsCount={customFlashcards.length}
+                      lessonModulesCount={lessonModules.length}
+                      segmentsCount={segments.length}
+                      topicVideos={topicVideos}
+                      onOpenTab={openOrFocusTab}
+                      onOpenVideoStudio={() => {
+                        const contextSnippet = [
+                          studyBundle?.summary?.overview || '',
+                          rawSourceText ? rawSourceText.slice(0, 6000) : '',
+                        ]
+                          .filter(Boolean)
+                          .join('\n\n');
+                        window.dispatchEvent(
+                          new CustomEvent('kinich-open-video-gen', {
+                            detail: {
+                              prompt: resolvedTitle || '',
+                              sourceText: contextSnippet,
                             },
-                          },
-                        ].map((item, idx, arr) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={item.onClick}
-                            className={`p-3.5 rounded-2xl border flex items-center justify-between gap-2 transition-all cursor-pointer text-left ${
-                              idx === arr.length - 1 && arr.length % 2 === 1
-                                ? 'col-span-2 sm:col-span-1'
-                                : ''
-                            } ${
-                              isDark
-                                ? 'bg-[#121215] border-white/[0.08] hover:border-white/[0.22]'
-                                : 'bg-white border-black/[0.08] hover:border-black/[0.22]'
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="text-xs sm:text-sm font-medium truncate">
-                                {item.label}
-                              </div>
-                              <div className={`text-[11px] truncate ${textMuted}`}>
-                                {item.sub}
-                              </div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Related YouTube Videos in Study Tools Hub — ONLY for general topic queries */}
-                    {sourceType === 'topic' && topicVideos.length > 0 && (
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <h2 className="text-sm font-semibold">Related YouTube Videos</h2>
-                          <span className={`text-xs ${textMuted}`}>{topicVideos.length} videos</span>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          {topicVideos.slice(0, 6).map((vid) => (
-                            <div
-                              key={vid.videoId || vid.link}
-                              className={`p-3 rounded-2xl border flex flex-col justify-between gap-3 ${bgCard}`}
-                            >
-                              <div className="flex gap-3">
-                                {vid.thumbnail && (
-                                  <div className="relative w-28 h-16 rounded-xl overflow-hidden bg-black shrink-0">
-                                    <img
-                                      src={vid.thumbnail}
-                                      alt={vid.title}
-                                      className="w-full h-full object-cover"
-                                    />
-                                    {vid.length && (
-                                      <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-mono">
-                                        {vid.length}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-xs sm:text-sm font-medium line-clamp-2 leading-snug">
-                                    {vid.title}
-                                  </div>
-                                  <div className={`text-[11px] mt-1 truncate ${textMuted}`}>
-                                    {vid.author}
-                                    {vid.views ? ` · ${vid.views}` : ''}
-                                  </div>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2 pt-1">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (vid.videoId) {
-                                      setActiveVideoId(vid.videoId);
-                                      setShowSourceViewer(true);
-                                      setAutoPlayVideo(true);
-                                    }
-                                  }}
-                                  className={`flex-1 py-1.5 px-3 rounded-full border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${borderSubtle}`}
-                                >
-                                  <Play className="w-3 h-3" />
-                                  <span>Watch</span>
-                                </button>
-                                {vid.videoId && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      loadYouTubeSource(vid.videoId!, vid.title, vid.author)
-                                    }
-                                    className={`flex-1 py-1.5 px-3 rounded-full text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                                      isDark
-                                        ? 'bg-white text-black hover:bg-neutral-200'
-                                        : 'bg-black text-white hover:bg-neutral-800'
-                                    }`}
-                                  >
-                                    <BookOpen className="w-3 h-3" />
-                                    <span>Study Video</span>
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                          })
+                        );
+                      }}
+                      onTogglePodcast={() => handleTogglePodcast()}
+                      onOpenMapTab={() => {
+                        if (!mapLocationQuery) {
+                          setMapLocationQuery(resolvedTitle || 'Boston Public Garden');
+                        }
+                        openOrFocusTab('map', 'Location Map');
+                      }}
+                      onWatchVideo={(videoId) => {
+                        setActiveVideoId(videoId);
+                        setShowSourceViewer(true);
+                        setAutoPlayVideo(true);
+                      }}
+                      onStudyVideo={(videoId, title, author) =>
+                        loadYouTubeSource(videoId, title, author)
+                      }
+                    />
 
                     {/* Study Sets */}
                     <div className="space-y-3">

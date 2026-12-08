@@ -798,22 +798,23 @@ export const ExplainerCanvas: React.FC<ExplainerCanvasProps> = ({
   return (
     <div
       onClick={handleStageClick}
-      className={`group relative w-full aspect-video rounded-xl overflow-hidden bg-[#090b10] border border-white/10 select-none ${
+      className={`group relative w-full aspect-video rounded-2xl overflow-hidden bg-[#090b10] shadow-lg ring-1 ring-white/10 select-none ${
         pinMode ? 'cursor-crosshair ring-2 ring-sky-400/80' : 'cursor-pointer'
       }`}
     >
       <canvas ref={canvasRef} width={W} height={H} className="w-full h-full block" />
 
       {!isPlaying && !pinMode && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/15 opacity-90 group-hover:opacity-100 transition-opacity pointer-events-none">
-          <span className="size-14 rounded-full bg-black/70 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-2xl">
-            <Play className="w-5 h-5 fill-current ml-0.5" />
+        <div className="absolute bottom-3.5 right-3.5 pointer-events-none">
+          <span className="h-10 px-4 rounded-xl bg-black/75 backdrop-blur-md border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-xl group-hover:bg-black/90 transition-colors">
+            <Play className="w-3.5 h-3.5 fill-current" />
+            <span>Play Video</span>
           </span>
         </div>
       )}
 
       {pinMode && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-md bg-black/85 text-white text-[11px] font-medium border border-white/15 pointer-events-none whitespace-nowrap">
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-xl bg-black/85 text-white text-[11px] font-medium border border-white/15 pointer-events-none whitespace-nowrap shadow-lg">
           Tap anywhere on the frame to drop a review pin
         </div>
       )}

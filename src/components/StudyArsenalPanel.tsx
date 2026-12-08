@@ -137,25 +137,25 @@ export const StudyArsenalPanel: React.FC<StudyArsenalPanelProps> = ({
   const effectiveTitle = lectureTitle.trim() || 'Thermodynamics & Laws of Motion';
   const effectiveContent = lectureContent.trim();
 
-  // Shared clean theme tokens matching StudyWorkspace
+  // Shared elevated tonal theme tokens matching StudyWorkspace
   const bgCard = isDark
-    ? 'bg-[#121215] border-white/[0.08] text-white'
-    : 'bg-white border-black/[0.08] text-neutral-900';
-  const borderSubtle = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]';
-  const textPrimary = isDark ? 'text-white' : 'text-neutral-900';
+    ? 'bg-[#141418] border-white/[0.08] text-white shadow-[0_2px_10px_rgba(0,0,0,0.35)]'
+    : 'bg-white border-black/[0.06] text-[#111113] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_6px_18px_-6px_rgba(0,0,0,0.06)]';
+  const borderSubtle = isDark ? 'border-white/[0.08]' : 'border-black/[0.07]';
+  const textPrimary = isDark ? 'text-white' : 'text-[#111113]';
   const textMuted = isDark ? 'text-neutral-400' : 'text-neutral-500';
   const inputClass = isDark
-    ? 'bg-[#121215] border-white/[0.1] text-white placeholder:text-neutral-500 focus:border-white/30'
-    : 'bg-white border-black/[0.1] text-neutral-900 placeholder:text-neutral-400 focus:border-black/30';
+    ? 'bg-[#0c0c0f] border-white/[0.1] text-white placeholder:text-neutral-500 focus:border-white/30'
+    : 'bg-[#f4f4f6] border-black/[0.08] text-[#111113] placeholder:text-neutral-400 focus:bg-white focus:border-black/25';
   const primaryBtn = isDark
-    ? 'bg-white text-black hover:bg-neutral-200'
-    : 'bg-black text-white hover:bg-neutral-800';
+    ? 'bg-white text-[#09090b] hover:bg-neutral-200 shadow-[0_2px_10px_rgba(255,255,255,0.12)]'
+    : 'bg-[#111113] text-white hover:bg-[#27272a] shadow-[0_2px_8px_rgba(0,0,0,0.16)]';
   const ghostBtn = isDark
-    ? 'border-white/[0.12] text-neutral-200 hover:bg-white/[0.06]'
-    : 'border-black/[0.12] text-neutral-800 hover:bg-black/[0.04]';
+    ? 'bg-[#18181d] border-white/[0.08] text-neutral-100 hover:bg-[#222229] shadow-[0_1px_2px_rgba(0,0,0,0.28)]'
+    : 'bg-white border-black/[0.07] text-neutral-800 hover:bg-neutral-50 shadow-[0_1px_2px_rgba(0,0,0,0.04)]';
   const pillToggleWrap = isDark
-    ? 'bg-[#121215] border-white/[0.08]'
-    : 'bg-[#f4f4f5] border-black/[0.08]';
+    ? 'bg-[#141418] border-white/[0.07]'
+    : 'bg-black/[0.045] border-black/[0.05]';
 
   // ==========================================================================
   // 1. ANSWER WRITING + MARKS (5/10-Mark University Exam Evaluator)
@@ -1947,7 +1947,7 @@ export const StudyArsenalPanel: React.FC<StudyArsenalPanelProps> = ({
                     className={`p-3.5 rounded-2xl border font-mono text-xs space-y-1 ${bgCard}`}
                     data-testid="code-extractor-output"
                   >
-                    <div className={`text-[10px] uppercase tracking-wider ${textMuted}`}>
+                    <div className={`text-xs font-medium ${textMuted}`}>
                       Output
                     </div>
                     <pre className="whitespace-pre-wrap">{codeRunOutput}</pre>

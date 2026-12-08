@@ -2605,7 +2605,7 @@ STRICT RULES:
                           }`}
                         >
                           <div
-                            className={`text-[11px] font-semibold uppercase tracking-wider mb-2 ${
+                            className={`text-xs font-semibold mb-2 ${
                               isDark ? 'text-neutral-400' : 'text-neutral-500'
                             }`}
                           >
@@ -3159,7 +3159,7 @@ STRICT RULES:
             }`}
           >
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-current/10">
-              <span className="text-[10.5px] font-mono uppercase tracking-wider text-neutral-400">
+              <span className="text-xs font-medium text-neutral-400">
                 Sources ({activeChipPreview.ids.map((id) => `#${id}`).join(', ')})
               </span>
               <button
