@@ -222,6 +222,12 @@ export const StudyWorkspace: React.FC<StudyWorkspaceProps> = ({
   const [segments, setSegments] = useState<YouTubeTranscriptSegment[]>(
     initialVideo?.transcript ? consolidateTranscriptSegments(initialVideo.transcript) : []
   );
+  const [transcriptVideoId, setTranscriptVideoId] = useState<string>(
+    initialVideo?.transcript && initialId ? initialId : ''
+  );
+  const [transcriptLoading, setTranscriptLoading] = useState<boolean>(false);
+  const [transcriptError, setTranscriptError] = useState<string | null>(null);
+  const transcriptRequestIdRef = useRef<number>(0);
   const [studyBundle, setStudyBundle] = useState<YouTubeStudyBundle | null>(null);
   const [studyError, setStudyError] = useState<string | null>(null);
   const [transcriptProvider, setTranscriptProvider] = useState<string>('');
@@ -750,9 +756,15 @@ ${fullTranscriptText}`;
 
     UserAccountStore.recordDailyInteraction(true);
 
+    transcriptRequestIdRef.current += 1;
     setViewMode('workspace');
     setSourceType('topic');
     setActiveVideoId('');
+    setTranscriptVideoId('');
+    setTranscriptLoading(false);
+    setTranscriptError(null);
+    setTranscriptProvider('');
+    setTranslatedSegments({});
     setShowSourceViewer(false);
     setPdfUrl('');
     setRawSourceText('');
@@ -1103,15 +1115,118 @@ ${fullTranscriptText}`;
     studyPollTimerRef.current = setTimeout(pollOnce, 2800);
   };
 
+  const fetchVideoTranscript = async (
+    targetVidId: string,
+    opts?: { hintTitle?: string; hintAuthor?: string; force?: boolean }
+  ): Promise<YouTubeTranscriptSegment[]> => {
+    const normVidId = extractYouTubeIdFromInput(targetVidId) || targetVidId.trim();
+    if (!normVidId) return [];
+
+    if (!opts?.force && transcriptVideoId === normVidId && segments.length > 0 && !transcriptError) {
+      return segments;
+    }
+
+    const reqId = ++transcriptRequestIdRef.current;
+    setTranscriptLoading(true);
+    setTranscriptError(null);
+    setTranscriptProvider('');
+    setTranslatedSegments({});
+    setSegments([]);
+    setTranscriptVideoId('');
+
+    let rawLoadedSegments: YouTubeTranscriptSegment[] = [];
+    let serverTranscriptError = '';
+
+    try {
+      const res = await apiFetch('/api/youtube/transcript', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: `https://www.youtube.com/watch?v=${normVidId}`,
+          videoId: normVidId,
+          lang: selectedLang?.code || 'en',
+        }),
+        signal: AbortSignal.timeout(35000),
+      });
+      const data = await res.json().catch(() => null);
+      if (reqId !== transcriptRequestIdRef.current) return [];
+      if (res.ok && data?.success && Array.isArray(data.segments) && data.segments.length > 0) {
+        rawLoadedSegments = data.segments;
+        setTranscriptProvider(String(data.provider || 'youtube'));
+      } else if (data?.error && typeof data.error === 'string') {
+        serverTranscriptError = data.error;
+      }
+    } catch (err: any) {
+      if (reqId !== transcriptRequestIdRef.current) return [];
+      serverTranscriptError =
+        err?.name === 'TimeoutError'
+          ? 'Transcript request timed out. Please tap Retry or paste the transcript below.'
+          : '';
+    }
+
+    if (rawLoadedSegments.length === 0) {
+      const capSegs = await extractYouTubeTranscriptViaCapacitorClient(normVidId);
+      if (reqId !== transcriptRequestIdRef.current) return [];
+      if (capSegs.length > 0) {
+        rawLoadedSegments = capSegs;
+        setTranscriptProvider('capacitor-youtube-captions');
+      }
+    }
+
+    if (reqId !== transcriptRequestIdRef.current) return [];
+
+    if (rawLoadedSegments.length > 0) {
+      const consolidated = consolidateTranscriptSegments(rawLoadedSegments);
+      setSegments(consolidated);
+      setTranscriptVideoId(normVidId);
+      setTranscriptError(null);
+      setTranscriptLoading(false);
+      return consolidated;
+    }
+
+    setTranscriptError(
+      serverTranscriptError ||
+        "Couldn't fetch captions for this video right now. Please tap Retry or paste the transcript below."
+    );
+    setTranscriptLoading(false);
+    return [];
+  };
+
+  const watchTopicVideo = (targetVidId: string, hintTitle?: string, hintAuthor?: string) => {
+    const normVidId = extractYouTubeIdFromInput(targetVidId) || targetVidId.trim();
+    if (!normVidId) return;
+    setActiveVideoId(normVidId);
+    setShowSourceViewer(true);
+    setAutoPlayVideo(true);
+    void fetchVideoTranscript(normVidId, { hintTitle, hintAuthor });
+  };
+
+  // Auto-fetch transcript when user switches to Transcript tab on an active video without a loaded transcript
+  useEffect(() => {
+    if (
+      activeTabObj?.type === 'transcripts' &&
+      activeVideoId &&
+      transcriptVideoId !== activeVideoId &&
+      !transcriptLoading &&
+      !transcriptError &&
+      !loadingContent
+    ) {
+      void fetchVideoTranscript(activeVideoId);
+    }
+  }, [activeTabObj?.type, activeVideoId, transcriptVideoId, transcriptLoading, transcriptError, loadingContent]);
+
   // Load YouTube Video (Direct Link or Video ID: loads ONLY this exact video, autoplays, no related videos)
   const applyPastedTranscript = async (text: string) => {
     const t = text.trim();
     if (!t || !activeVideoId) return;
     setStudyError(null);
+    setTranscriptError(null);
     setLoadingContent(true);
     const consolidated = consolidateTranscriptSegments([{ start_s: 0, duration_s: 0, text: t }]);
     const effectiveSegs = consolidated.length > 0 ? consolidated : [{ start_s: 0, duration_s: 0, text: t }];
     setSegments(effectiveSegs);
+    setTranscriptVideoId(activeVideoId);
+    setTranscriptProvider('manual-paste');
     try {
       const authHeaders = await getAuthHeaders();
       const aiRes = await apiFetch('/api/youtube/study', {
@@ -1167,6 +1282,7 @@ ${fullTranscriptText}`;
       studyPollTimerRef.current = null;
     }
 
+    const ytReqId = ++transcriptRequestIdRef.current;
     setViewMode('workspace');
     setSourceType('youtube');
     setActiveVideoId(normVidId);
@@ -1176,6 +1292,14 @@ ${fullTranscriptText}`;
     setOpenTabs((prev) => prev.filter((t) => t.type !== 'videos'));
     setLoadingContent(true);
     setStudyError(null);
+    setTranscriptError(null);
+    setTranscriptLoading(false);
+    setTranslatedSegments({});
+    if (!cachedTranscript || cachedTranscript.length === 0) {
+      setSegments([]);
+      setTranscriptVideoId('');
+      setTranscriptProvider('');
+    }
     setAiExhaustiveSummary('');
     setFocusedModuleView(null);
     setCurrentQuizIdx(0);
@@ -1216,6 +1340,7 @@ ${fullTranscriptText}`;
           const reqBody = {
             url: `https://www.youtube.com/watch?v=${normVidId}`,
             videoId: normVidId,
+            lang: selectedLang?.code || 'en',
           };
           const res = await apiFetch('/api/youtube/transcript', {
             method: 'POST',
@@ -1223,6 +1348,7 @@ ${fullTranscriptText}`;
             body: JSON.stringify(reqBody),
             signal: AbortSignal.timeout(35000),
           });
+          if (ytReqId !== transcriptRequestIdRef.current) return;
           const data = await res.json().catch(() => null);
           if (res.ok && data) {
             if (data.title && (title === 'YouTube Video' || !cleanHint || cleanHint === targetVidId)) {
@@ -1245,6 +1371,7 @@ ${fullTranscriptText}`;
 
       if (rawLoadedSegments.length === 0) {
         const capSegs = await extractYouTubeTranscriptViaCapacitorClient(normVidId);
+        if (ytReqId !== transcriptRequestIdRef.current) return;
         if (capSegs.length > 0) {
           rawLoadedSegments = capSegs;
           setTranscriptProvider('capacitor-youtube-captions');
@@ -1252,14 +1379,17 @@ ${fullTranscriptText}`;
       }
 
       if (rawLoadedSegments.length === 0) {
-        throw new Error(
+        const msg =
           serverTranscriptError ||
-            "Couldn't fetch captions right now. The transcript server may be offline or YouTube blocked the request. Retry in a moment, or paste the transcript."
-        );
+          "Couldn't fetch captions right now. The transcript server may be offline or YouTube blocked the request. Retry in a moment, or paste the transcript.";
+        setTranscriptError(msg);
+        throw new Error(msg);
       }
 
       const consolidated = consolidateTranscriptSegments(rawLoadedSegments);
       setSegments(consolidated);
+      setTranscriptVideoId(normVidId);
+      setTranscriptError(null);
       setLoadingStageText('Transcript ready — synthesizing chapters, quiz & flashcards...');
 
       let finalStudy: YouTubeStudyBundle | null = null;
@@ -2246,10 +2376,12 @@ ${fullTranscriptText}`;
     </div>
   );
 
+  const activeBaseSegments =
+    activeVideoId && transcriptVideoId !== activeVideoId ? [] : segments;
   const activeTranscriptList =
     selectedLang.code !== 'en' && translatedSegments[selectedLang.code]
       ? translatedSegments[selectedLang.code]
-      : segments;
+      : activeBaseSegments;
 
   const filteredLanguages = LANGUAGES.filter((l) =>
     l.label.toLowerCase().includes(langSearch.trim().toLowerCase())
@@ -3919,9 +4051,7 @@ ${fullTranscriptText}`;
                         openOrFocusTab('map', 'Location Map');
                       }}
                       onWatchVideo={(videoId) => {
-                        setActiveVideoId(videoId);
-                        setShowSourceViewer(true);
-                        setAutoPlayVideo(true);
+                        watchTopicVideo(videoId);
                       }}
                       onStudyVideo={(videoId, title, author) =>
                         loadYouTubeSource(videoId, title, author)
@@ -4324,9 +4454,7 @@ ${fullTranscriptText}`;
                                         <div
                                           onClick={() => {
                                             if (vid.videoId) {
-                                              setActiveVideoId(vid.videoId);
-                                              setShowSourceViewer(true);
-                                              setAutoPlayVideo(true);
+                                              watchTopicVideo(vid.videoId, vid.title, vid.author);
                                             }
                                           }}
                                           className="relative w-28 h-16 rounded-xl overflow-hidden bg-black shrink-0 cursor-pointer group"
@@ -4359,9 +4487,7 @@ ${fullTranscriptText}`;
                                         type="button"
                                         onClick={() => {
                                           if (vid.videoId) {
-                                            setActiveVideoId(vid.videoId);
-                                            setShowSourceViewer(true);
-                                            setAutoPlayVideo(true);
+                                            watchTopicVideo(vid.videoId, vid.title, vid.author);
                                           }
                                         }}
                                         className={`flex-1 py-1.5 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${borderSubtle}`}
@@ -4612,9 +4738,7 @@ ${fullTranscriptText}`;
                               <div
                                 onClick={() => {
                                   if (vid.videoId) {
-                                    setActiveVideoId(vid.videoId);
-                                    setShowSourceViewer(true);
-                                    setAutoPlayVideo(true);
+                                    watchTopicVideo(vid.videoId, vid.title, vid.author);
                                   }
                                 }}
                                 className="relative aspect-video w-full rounded-xl overflow-hidden bg-black cursor-pointer group"
@@ -4647,9 +4771,7 @@ ${fullTranscriptText}`;
                               type="button"
                               onClick={() => {
                                 if (vid.videoId) {
-                                  setActiveVideoId(vid.videoId);
-                                  setShowSourceViewer(true);
-                                  setAutoPlayVideo(true);
+                                  watchTopicVideo(vid.videoId, vid.title, vid.author);
                                 }
                               }}
                               className={`flex-1 py-2 px-3 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${borderSubtle}`}
@@ -5654,8 +5776,16 @@ ${fullTranscriptText}`;
                       </div>
                     </div>
 
-                    {translatingLang ? (
+                    {translatingLang || transcriptLoading ? (
                       <div className="space-y-3">
+                        <div className={`text-xs flex items-center gap-2 ${textMuted}`}>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>
+                            {transcriptLoading
+                              ? 'Fetching transcript for this video...'
+                              : 'Translating transcript...'}
+                          </span>
+                        </div>
                         {[1, 2, 3].map((n) => (
                           <div
                             key={n}
@@ -5670,13 +5800,34 @@ ${fullTranscriptText}`;
                         </div>
                         <div className="space-y-1">
                           <h3 className="text-sm sm:text-base font-semibold">
-                            {studyError ? 'Transcript Unavailable Right Now' : 'No Public Captions Found'}
+                            {transcriptError || studyError
+                              ? 'Transcript Unavailable Right Now'
+                              : activeVideoId
+                              ? 'No Transcript Loaded'
+                              : 'No Public Captions Found'}
                           </h3>
                           <p className="text-xs text-neutral-400 max-w-md mx-auto leading-relaxed">
-                            {studyError ||
-                              'YouTube did not return accessible closed-caption tracks for this video. Paste the real transcript or lecture notes below to study with timestamps.'}
+                            {transcriptError ||
+                              studyError ||
+                              (activeVideoId
+                                ? 'Tap Retry to fetch captions for this video, or paste the transcript below.'
+                                : 'YouTube did not return accessible closed-caption tracks for this video. Paste the real transcript or lecture notes below to study with timestamps.')}
                           </p>
                         </div>
+                        {activeVideoId && (
+                          <button
+                            type="button"
+                            onClick={() => void fetchVideoTranscript(activeVideoId, { force: true })}
+                            className={`px-4 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                              isDark
+                                ? 'bg-white text-black hover:bg-neutral-200'
+                                : 'bg-black text-white hover:bg-neutral-800'
+                            }`}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Retry Transcript</span>
+                          </button>
+                        )}
                         <div className="max-w-lg mx-auto pt-2 space-y-2">
                           <textarea
                             rows={4}
@@ -5711,6 +5862,9 @@ ${fullTranscriptText}`;
                                 };
                               });
                               setSegments(parsed);
+                              if (activeVideoId) setTranscriptVideoId(activeVideoId);
+                              setTranscriptError(null);
+                              setTranscriptProvider('manual-paste');
                               setPastedTranscriptText('');
                             }}
                             disabled={!pastedTranscriptText.trim()}

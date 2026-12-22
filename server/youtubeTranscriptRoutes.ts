@@ -152,7 +152,7 @@ export function createYouTubeTranscriptRouter(deps: YouTubeTranscriptRouterDeps)
       const status = monidResult.reason === 'missing_key' ? 503 : monidResult.statusCode || 502;
       const errorMessage = deps.fallbackTranscriptExtractor
         ? monidResult.reason === 'missing_key'
-          ? 'Could not fetch captions automatically right now because YouTube blocked direct caption access and MONID_API_KEY is not configured. Add MONID_API_KEY in server secrets for reliable transcripts, or paste the transcript below.'
+          ? 'Could not fetch captions automatically because YouTube blocked direct server access and MONID_API_KEY is not set as a server environment variable. Set MONID_API_KEY on your deployment host, or paste the transcript below.'
           : monidResult.message
         : monidResult.message;
 

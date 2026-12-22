@@ -493,7 +493,7 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
           {/* TAB 1: SKILLS */}
           {activeTab === 'skills' && (
             <>
-              <div className={`p-4 rounded-2xl border ${subtleSurface}`}>
+              <div className={`pb-5 border-b ${dividerClass}`}>
                 <AgentSwarmControls isDark={isDark} compact />
               </div>
 

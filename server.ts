@@ -9931,9 +9931,8 @@ async function extractYouTubeTranscriptSubclip(
           'https://prod-main-subclip-api-2ad0c6-00bw97pjve4.compute.instacloud-edge.com/api/transcript',
       ];
 
-      for (const curUrl of candidateUrls) {
-        if (segments.length > 0) break;
-        try {
+      const hit = await Promise.any(
+        candidateUrls.map(async (curUrl) => {
           const cRes = await fetch(curUrl, {
             method: 'POST',
             headers: {
@@ -9945,33 +9944,39 @@ async function extractYouTubeTranscriptSubclip(
               videoId,
               lang: detectedLang,
             }),
-            signal: AbortSignal.timeout(4500),
+            signal: AbortSignal.timeout(2500),
           });
-          if (cRes.ok) {
-            const data: any = await cRes.json();
-            if (data?.title && !title) title = data.title;
-            if (data?.author && !author) author = data.author;
-            if (data?.thumbnail && !thumbnail) thumbnail = data.thumbnail;
-            if ((data?.lengthSeconds || data?.durationSec) && !durationSec) {
-              durationSec = Number(data.lengthSeconds || data.durationSec);
-            }
-            if (Array.isArray(data?.segments) && data.segments.length > 0) {
-              segments = data.segments
-                .map((s: any) => ({
-                  start_s: Number(s.start_s ?? s.start ?? 0),
-                  duration_s: Number(s.duration_s ?? s.duration ?? 2.5),
-                  text: String(s.text || '').trim(),
-                }))
-                .filter((s: any) => Boolean(s.text));
-              provider =
-                data.provider ||
-                (curUrl.includes('transcript-api')
-                  ? 'instacloud-transcript-api'
-                  : 'instacloud-subclip-api');
-              break;
-            }
+          if (!cRes.ok) throw new Error(`HTTP ${cRes.status}`);
+          const data: any = await cRes.json();
+          if (!Array.isArray(data?.segments) || data.segments.length === 0) {
+            throw new Error('empty segments');
           }
-        } catch {}
+          const parsedSegs = data.segments
+            .map((s: any) => ({
+              start_s: Number(s.start_s ?? s.start ?? 0),
+              duration_s: Number(s.duration_s ?? s.duration ?? 2.5),
+              text: String(s.text || '').trim(),
+            }))
+            .filter((s: any) => Boolean(s.text));
+          if (parsedSegs.length === 0) throw new Error('no valid segments');
+          return { data, parsedSegs, curUrl };
+        })
+      ).catch(() => null);
+
+      if (hit) {
+        const { data, parsedSegs, curUrl } = hit;
+        if (data?.title && !title) title = data.title;
+        if (data?.author && !author) author = data.author;
+        if (data?.thumbnail && !thumbnail) thumbnail = data.thumbnail;
+        if ((data?.lengthSeconds || data?.durationSec) && !durationSec) {
+          durationSec = Number(data.lengthSeconds || data.durationSec);
+        }
+        segments = parsedSegs;
+        provider =
+          data.provider ||
+          (curUrl.includes('transcript-api')
+            ? 'instacloud-transcript-api'
+            : 'instacloud-subclip-api');
       }
     } catch {}
   }

@@ -149,6 +149,33 @@ export function consolidateTranscriptSegments(
   return consolidated.length > 0 ? consolidated : cleanedRaw;
 }
 
+function extractJsonArrayAfterKey(source: string, key: string): string | null {
+  const marker = `"${key}":`;
+  const idx = source.indexOf(marker);
+  if (idx === -1) return null;
+  const start = source.indexOf('[', idx + marker.length);
+  if (start === -1) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '[') depth += 1;
+    else if (ch === ']') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
 export async function extractYouTubeTranscriptViaCapacitorClient(
   videoId: string
 ): Promise<YouTubeTranscriptSegment[]> {
@@ -166,15 +193,15 @@ export async function extractYouTubeTranscriptViaCapacitorClient(
       },
     });
     const html = typeof watchRes?.data === 'string' ? watchRes.data : '';
-    const capMatch = html.match(/"captionTracks":\s*(\[.*?\])/);
-    if (!capMatch?.[1]) return [];
+    const rawTracksJson = extractJsonArrayAfterKey(html, 'captionTracks');
+    if (!rawTracksJson) return [];
 
-    const tracks: any[] = JSON.parse(capMatch[1]);
+    const tracks: any[] = JSON.parse(rawTracksJson);
     if (!Array.isArray(tracks) || tracks.length === 0) return [];
 
-    const indianPriority = ['te', 'hi', 'ta', 'kn', 'ml', 'bn', 'mr', 'gu', 'en'];
+    const priority = ['en', 'te', 'hi', 'ta', 'kn', 'ml', 'bn', 'mr', 'gu'];
     let chosen = tracks[0];
-    for (const code of indianPriority) {
+    for (const code of priority) {
       const found =
         tracks.find((t) => t.languageCode === code && t.kind !== 'asr') ||
         tracks.find((t) => t.languageCode?.startsWith(code));
@@ -185,15 +212,34 @@ export async function extractYouTubeTranscriptViaCapacitorClient(
     }
 
     if (!chosen?.baseUrl) return [];
+    const baseUrl = String(chosen.baseUrl)
+      .replace(/\\u0026/g, '&')
+      .replace(/\\\//g, '/');
+    const sep = baseUrl.includes('?') ? '&' : '?';
     const trackRes = await capHttp.get({
-      url: `${chosen.baseUrl}&fmt=json3`,
+      url: `${baseUrl}${sep}fmt=json3`,
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
       },
     });
-    const trackData =
-      typeof trackRes?.data === 'string' ? JSON.parse(trackRes.data) : trackRes?.data;
+    const rawTrack = trackRes?.data;
+    if (typeof rawTrack === 'string' && rawTrack.trim().startsWith('<')) {
+      const xmlSegs: YouTubeTranscriptSegment[] = [];
+      const matches = rawTrack.matchAll(/<text\s+start="([\d.]+)"(?:\s+dur="([\d.]+)")?[^>]*>([\s\S]*?)<\/text>/g);
+      for (const m of matches) {
+        const text = cleanCaptionText(m[3] || '');
+        if (!text) continue;
+        xmlSegs.push({
+          start_s: Math.max(0, Number(parseFloat(m[1] || '0').toFixed(2))),
+          duration_s: Math.max(0.5, Number(parseFloat(m[2] || '2.5').toFixed(2))),
+          text,
+        });
+      }
+      return xmlSegs;
+    }
+
+    const trackData = typeof rawTrack === 'string' ? JSON.parse(rawTrack) : rawTrack;
     if (!Array.isArray(trackData?.events)) return [];
 
     const segs: YouTubeTranscriptSegment[] = [];

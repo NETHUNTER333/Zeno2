@@ -21,7 +21,6 @@ export const RangeSlider: React.FC<RangeSliderProps> = ({
   onChange,
   ariaLabel,
   isDark,
-  accent = 'neutral',
   ticks,
   className = '',
 }) => {
@@ -29,43 +28,27 @@ export const RangeSlider: React.FC<RangeSliderProps> = ({
   const clamped = Math.min(max, Math.max(min, value));
   const pct = ((clamped - min) / safeSpan) * 100;
 
-  const trackBg = isDark ? 'bg-white/[0.12]' : 'bg-neutral-200';
-  const fillBg =
-    accent === 'brand'
-      ? 'bg-[#FC4C01]'
-      : isDark
-      ? 'bg-white'
-      : 'bg-neutral-900';
-
-  const thumbClasses =
-    accent === 'brand'
-      ? 'bg-white border-2 border-[#FC4C01] shadow-[0_1px_4px_rgba(252,76,1,0.35)]'
-      : isDark
-      ? 'bg-white border border-neutral-950/20 shadow-[0_1px_4px_rgba(0,0,0,0.45)]'
-      : 'bg-white border-2 border-neutral-900 shadow-[0_1px_3px_rgba(0,0,0,0.18)]';
-
-  const focusRing =
-    accent === 'brand'
-      ? 'peer-focus-visible:ring-2 peer-focus-visible:ring-[#FC4C01]/45'
-      : isDark
-      ? 'peer-focus-visible:ring-2 peer-focus-visible:ring-white/40'
-      : 'peer-focus-visible:ring-2 peer-focus-visible:ring-neutral-900/25';
+  const trackBg = isDark ? 'bg-white/[0.12]' : 'bg-black/[0.10]';
+  const fillBg = isDark ? 'bg-white' : 'bg-neutral-950';
+  const thumbBg = isDark
+    ? 'bg-white shadow-[0_1px_4px_rgba(0,0,0,0.65)] ring-1 ring-black/20'
+    : 'bg-neutral-950 shadow-[0_1px_3px_rgba(0,0,0,0.25)] ring-1 ring-white/40';
+  const focusRing = isDark
+    ? 'peer-focus-visible:ring-2 peer-focus-visible:ring-white/45 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#0E0E10]'
+    : 'peer-focus-visible:ring-2 peer-focus-visible:ring-neutral-950/30 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-white';
 
   return (
     <div className={`w-full select-none ${className}`}>
-      <div className="relative flex h-6 w-full items-center group">
-        {/* Track base */}
-        <div
-          className={`pointer-events-none relative h-1.5 w-full overflow-hidden rounded-full ${trackBg}`}
-        >
-          {/* Progress fill */}
+      <div className="relative flex h-7 w-full items-center group">
+        {/* Precision track */}
+        <div className={`pointer-events-none relative h-[3px] w-full rounded-full ${trackBg}`}>
           <div
             className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-75 ${fillBg}`}
             style={{ width: `${pct}%` }}
           />
         </div>
 
-        {/* Native accessible range overlay */}
+        {/* Native accessible range input */}
         <input
           type="range"
           min={min}
@@ -77,18 +60,18 @@ export const RangeSlider: React.FC<RangeSliderProps> = ({
           className="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer opacity-0"
         />
 
-        {/* Custom thumb */}
+        {/* Precision thumb */}
         <span
           aria-hidden="true"
-          style={{ left: `calc(${pct}% - 8px)` }}
-          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 h-4 w-4 rounded-full transition-[transform,box-shadow] duration-100 group-hover:scale-110 peer-active:scale-115 ${thumbClasses} ${focusRing}`}
+          style={{ left: `${pct}%` }}
+          className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full transition-transform duration-150 ease-out group-hover:scale-115 peer-active:scale-125 ${thumbBg} ${focusRing}`}
         />
       </div>
 
       {ticks && ticks.length > 0 && (
         <div
-          className={`mt-0.5 flex items-center justify-between text-[10px] font-mono tabular-nums ${
-            isDark ? 'text-neutral-500' : 'text-neutral-500'
+          className={`flex items-center justify-between text-[10px] font-mono tabular-nums tracking-tight ${
+            isDark ? 'text-neutral-500' : 'text-neutral-400'
           }`}
         >
           {ticks.map((tick, idx) => (
