@@ -5,6 +5,7 @@ import { UserAccountStore } from '../lib/userAccountStore';
 export interface ModelOption {
   id: string;
   name: string;
+  provider: string;
   description: string;
   geminiModel: string;
   supportsVision: boolean;
@@ -13,33 +14,35 @@ export interface ModelOption {
   unlimited?: boolean;
 }
 
-// Ponytail compact model table: [id, name, description, geminiModel, vision(1|0), ctx, tier('free'|'spark'|'fire'), unlimited?]
-type ModelTuple = [string, string, string, string, 0 | 1, string, 'free' | 'spark' | 'fire', 1?];
+// Tuple: [id, displayName, provider, description, backendModelId, vision(1|0), ctx, tier('free'|'spark'|'fire'), unlimited?]
+type ModelTuple = [string, string, string, string, string, 0 | 1, string, 'free' | 'spark' | 'fire', 1?];
 
-// Verified active & live free model catalog (default model names, no provider/company names in UI labels)
-// Tuple: [id, displayName, description, backendModelId, vision(1|0), ctx, tier('free'|'spark'|'fire'), unlimited?]
 const MODEL_SPECS: ModelTuple[] = [
-  ['kinich-omni', 'Gemini 4 Hydrogen', 'Fast Multimodal · Unlimited', 'gemini-4-hydrogen', 1, '1M', 'free', 1],
-  ['kinich-swift', 'Gemini 3.1 Flash Lite', 'Low-Latency Everyday Chat', 'gemini-3.1-flash-lite', 1, '1M', 'free', 1],
-  ['kinich-vision-1m', 'Nemotron 3.5 Super VL', 'Multimodal Image & Video', 'nvidia/nemotron-3.5-super-vl:free', 1, '1M', 'free'],
-  ['kinich-core-1m', 'GLM 5.3', 'Long-Context Reasoning', 'z-ai/glm-5.3:free', 0, '1M', 'free'],
-  ['kinich-reasoner-550b', 'Nemotron 3 Ultra 550B', 'Deep Analytical Synthesis', 'nvidia/nemotron-3-ultra-550b-a55b:free', 0, '1M', 'free'],
-  ['kinich-intellect-1m', 'Intellect 4', 'Research & Logic Engine', 'prime-intellect/intellect-4:free', 0, '1M', 'free'],
-  ['kinich-lightning', 'Nemotron 3.5 Lightning', 'High-Throughput Reasoning', 'nvidia/nemotron-3.5-lightning:free', 0, '1M', 'free'],
-  ['kinich-omni-30b', 'Nemotron 3 Nano Omni 30B', 'Text, Image, Audio & Video', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 1, '256K', 'free'],
-  ['kinich-multimodal-31b', 'Gemma 4 31B', 'Vision & Video Understanding', 'google/gemma-4-31b-it:free', 1, '262K', 'free'],
-  ['kinich-compact-26b', 'Gemma 4 26B', 'Compact Multimodal MoE', 'google/gemma-4-26b-a4b-it:free', 1, '262K', 'free'],
-  ['kinich-logic-11', 'Flint v1.1', 'Structured Code & Math', 'recursive/flint-v1.1:free', 0, '262K', 'free'],
-  ['kinich-toolcall', 'Toolcall 1M', 'Agentic Tool Execution', 'scaledown/toolcall:free', 0, '1M', 'free'],
-  ['kinich-toolcall-fast', 'Toolcall Fast', 'Rapid Function Calling', 'scaledown/toolcall-fast:free', 0, '100K', 'free'],
-  ['kinich-edge', 'LFM 3 1.7B', 'Ultra-Light Fast Reply', 'liquid/lfm-3-1.7b:free', 0, '262K', 'free'],
-  ['kinich-auto-free', 'Auto Router', 'Adaptive Free Router', 'openrouter/free', 1, '200K', 'free'],
+  // Zero MoonMath (verified live HTTP 200 via allapikeys.json)
+  ['zro-deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', 'Zero MoonMath', 'Fastest Live Free Reasoning', 'zro/deepseek-v4.1-flash', 0, '128K', 'free', 1],
+  ['zro-auto', 'Adaptive Auto', 'Zero MoonMath', 'Adaptive Free Router', 'zro/auto', 0, '128K', 'free', 1],
+  ['zro-deepseek-v4-flash-0731', 'DeepSeek V4 Flash 0731', 'Zero MoonMath', 'Fast Technical Replies', 'zro/deepseek-v4-flash-0731', 0, '128K', 'free', 1],
+
+  // Token Harbor (all 4 verified live HTTP 200 via allapikeys.json)
+  ['thk-deepseek-v4.1-flash-free', 'DeepSeek V4.1 Flash', 'Token Harbor', '1M Fast Free Reasoning', 'thk/deepseek-v4.1-flash:free', 0, '1M', 'free', 1],
+  ['thk-mimo-v2.6-flash-free', 'MiMo V2.6 Flash', 'Token Harbor', '1M Fast Free Chat', 'thk/mimo-v2.6-flash:free', 0, '1M', 'free', 1],
+  ['thk-mimo-v2.5-free', 'MiMo V2.5', 'Token Harbor', '1M Balanced Free Model', 'thk/mimo-v2.5:free', 0, '1M', 'free', 1],
+  ['thk-deepseek-v4-flash-free', 'DeepSeek V4 Flash', 'Token Harbor', '1M Quick Free Route', 'thk/deepseek-v4-flash:free', 0, '1M', 'free', 1],
+
+  // BeatAPI (live catalog verified via allapikeys.json; free tier 1 req/min)
+  ['beat-glm-5.3-flash-free', 'GLM 5.3 Flash', 'BeatAPI', 'Free Flash (1 req/min)', 'glm-5.3-flash-free', 0, '128K', 'free', 1],
+  ['beat-deepseek-v4.1-flash-free', 'DeepSeek V4.1 Flash', 'BeatAPI', 'Free Reasoning (1 req/min)', 'deepseek-v4.1-flash-free', 0, '128K', 'free', 1],
+  ['beat-hy4-flash-free', 'HY4 Flash', 'BeatAPI', 'New Free Flash (1 req/min)', 'hy4-flash-free', 0, '128K', 'free', 1],
+
+  // FLM (keyless live verified HTTP 200)
+  ['flm-auto', 'FLM Auto', 'FLM', 'Keyless Live Free Router', 'flm/auto', 0, '128K', 'free', 1],
 ];
 
 export const GROK_MODELS: ModelOption[] = MODEL_SPECS.map(
-  ([id, name, description, geminiModel, vision, contextLength, requiredTier, unlimited]) => ({
+  ([id, name, provider, description, geminiModel, vision, contextLength, requiredTier, unlimited]) => ({
     id,
     name,
+    provider,
     description,
     geminiModel,
     supportsVision: Boolean(vision),
@@ -145,7 +148,7 @@ export const GrokModelPicker: React.FC<GrokModelPickerProps> = ({
         onClick={() => setIsOpen((v) => !v)}
         aria-expanded={isOpen}
         aria-haspopup="listbox"
-        className={`${triggerCls} max-w-[155px] sm:max-w-[205px]`}
+        className={`${triggerCls} max-w-[175px] sm:max-w-[230px]`}
         title={current.name}
       >
         <span className="tracking-[-0.01em] truncate">{current.name}</span>
@@ -157,13 +160,13 @@ export const GrokModelPicker: React.FC<GrokModelPickerProps> = ({
       {isOpen && (
         <div
           role="listbox"
-          className={`absolute ${posCls} w-[268px] sm:w-[304px] max-w-[calc(100vw-1.5rem)] rounded-[22px] border overflow-hidden z-50 backdrop-blur-2xl backdrop-saturate-150 animate-in fade-in zoom-in-95 duration-150 ${
+          className={`absolute ${posCls} w-[290px] sm:w-[336px] max-w-[calc(100vw-1.5rem)] rounded-[22px] border overflow-hidden z-50 backdrop-blur-2xl backdrop-saturate-150 animate-in fade-in zoom-in-95 duration-150 ${
             isDark
               ? 'bg-[#151517]/94 border-white/[0.1] text-white shadow-[0_20px_50px_rgba(0,0,0,0.78)]'
               : 'bg-white/95 border-black/[0.07] text-[#111111] shadow-[0_16px_42px_rgba(0,0,0,0.12)]'
           }`}
         >
-          <div className="max-h-[min(440px,66dvh)] overflow-y-auto ultra-slim-scrollbar p-1.5 pr-1 flex flex-col gap-0.5">
+          <div className="max-h-[min(420px,62dvh)] overflow-y-auto ultra-slim-scrollbar p-1.5 pr-1 flex flex-col gap-0.5">
             {GROK_MODELS.map((m) => {
               const isSelected = m.id === current.id;
               const reqTier = getModelRequiredTier(m);
@@ -186,46 +189,48 @@ export const GrokModelPicker: React.FC<GrokModelPickerProps> = ({
                     UserAccountStore.recordModelExplored(m.id);
                     onSelectModel(m);
                   }}
-                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[14px] text-left transition-colors cursor-pointer ${
-                    isSelected
-                      ? isDark
-                        ? 'bg-white/[0.08]'
-                        : 'bg-black/[0.045]'
-                      : isDark
-                      ? 'hover:bg-white/[0.05]'
-                      : 'hover:bg-black/[0.03]'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div
-                      className={`text-[12px] sm:text-[12.5px] font-light leading-tight tracking-[-0.01em] truncate ${
-                        isLocked
-                          ? isDark
-                            ? 'text-white/60'
-                            : 'text-[#111111]/60'
-                          : isDark
-                          ? 'text-white'
-                          : 'text-[#111111]'
-                      }`}
-                    >
-                      {m.name}
+                    className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[14px] text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? isDark
+                          ? 'bg-white/[0.08]'
+                          : 'bg-black/[0.045]'
+                        : isDark
+                        ? 'hover:bg-white/[0.05]'
+                        : 'hover:bg-black/[0.03]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`text-[12px] sm:text-[12.5px] font-light leading-tight tracking-[-0.01em] truncate ${
+                            isLocked
+                              ? isDark
+                                ? 'text-white/60'
+                                : 'text-[#111111]/60'
+                              : isDark
+                              ? 'text-white'
+                              : 'text-[#111111]'
+                          }`}
+                        >
+                          {m.name}
+                        </span>
+                      </div>
+                      <div
+                        className={`text-[10px] sm:text-[10.5px] leading-snug truncate mt-0.5 ${
+                          isDark ? 'text-white/50' : 'text-[#6e6e73]'
+                        }`}
+                      >
+                        {subtitle}
+                      </div>
                     </div>
-                    <div
-                      className={`text-[10px] sm:text-[10.5px] leading-snug truncate mt-0.5 ${
-                        isDark ? 'text-white/50' : 'text-[#6e6e73]'
-                      }`}
-                    >
-                      {subtitle}
-                    </div>
-                  </div>
-                  {isSelected ? (
-                    <Check className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white/85' : 'text-[#111111]'}`} />
-                  ) : isLocked ? (
-                    <Lock className={`w-3 h-3 shrink-0 ${isDark ? 'text-white/30' : 'text-black/30'}`} />
-                  ) : null}
-                </button>
-              );
-            })}
+                    {isSelected ? (
+                      <Check className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white/85' : 'text-[#111111]'}`} />
+                    ) : isLocked ? (
+                      <Lock className={`w-3 h-3 shrink-0 ${isDark ? 'text-white/30' : 'text-black/30'}`} />
+                    ) : null}
+              </button>
+            );
+          })}
           </div>
         </div>
       )}

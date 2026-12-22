@@ -1,3 +1,5 @@
+import { getMonidApiKey } from './config';
+
 export interface NormalizedTranscriptSegment {
   start_s: number;
   duration_s: number;
@@ -145,7 +147,7 @@ function extractSegmentsFromPayload(payload: any): {
   const rawFullText = String(
     payload.fullText ??
       payload.full_text ??
-      (typeof payload.transcript === 'string' ? payload.transcript : '') ??
+      (typeof payload.transcript === 'string' && payload.transcript.trim() ? payload.transcript : undefined) ??
       payload.text ??
       ''
   ).trim();
@@ -210,7 +212,7 @@ function isPendingStatus(status: string): boolean {
 }
 
 export function isMonidTranscriptConfigured(): boolean {
-  return Boolean((process.env.MONID_API_KEY || '').trim());
+  return Boolean(getMonidApiKey());
 }
 
 /**
@@ -234,14 +236,14 @@ export async function fetchMonidYouTubeTranscript(
     };
   }
 
-  const apiKey = (options.apiKey ?? process.env.MONID_API_KEY ?? '').trim();
+  const apiKey = (options.apiKey ?? getMonidApiKey()).trim();
   if (!apiKey) {
     return {
       ok: false,
       provider: 'monid',
       reason: 'missing_key',
       statusCode: 503,
-      message: 'MONID_API_KEY is not configured on the server. Add it in Settings -> Secrets to enable Monid YouTube transcripts.',
+      message: 'MONID_API_KEY is not configured on the server. Set it as a server environment variable on your deployment host to enable Monid YouTube transcripts.',
     };
   }
 
@@ -251,7 +253,6 @@ export async function fetchMonidYouTubeTranscript(
   const maxPollAttempts = Math.max(1, options.maxPollAttempts ?? 15);
   const fetchFn = options.fetchImpl ?? fetch;
 
-  const lang = String(preferredLang || 'en').trim().slice(0, 12) || 'en';
   const youtubeUrl = `https://www.youtube.com/watch?v=${cleanVideoId}`;
 
   try {
@@ -266,8 +267,7 @@ export async function fetchMonidYouTubeTranscript(
         provider: DEFAULT_PROVIDER,
         endpoint: DEFAULT_ENDPOINT,
         input: {
-          url: youtubeUrl,
-          lang,
+          video: youtubeUrl,
         },
       }),
       signal: AbortSignal.timeout(timeoutMs),

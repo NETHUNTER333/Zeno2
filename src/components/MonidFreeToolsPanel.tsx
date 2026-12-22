@@ -364,13 +364,13 @@ export const MonidFreeToolsPanel: React.FC<MonidFreeToolsPanelProps> = ({
       {/* Config notice when MONID_API_KEY is missing */}
       {!loading && !configured && (
         <div
-          className={`px-3.5 py-2.5 rounded-lg border text-xs ${
+          className={`px-3.5 py-2.5 rounded-lg border text-xs leading-relaxed ${
             isDark
               ? 'border-amber-400/25 bg-amber-400/[0.06] text-amber-200'
               : 'border-amber-300 bg-amber-50 text-amber-900'
           }`}
         >
-          Add <code className="font-mono text-[11px]">MONID_API_KEY</code> in Settings → Secrets to run live calls.
+          Live calls are not enabled on this server yet. Set <code className="font-mono text-[11px]">MONID_API_KEY</code> as a server environment variable on your host deployment (there is no in-app Secrets page) and redeploy.
         </div>
       )}
 

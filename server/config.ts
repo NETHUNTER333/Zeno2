@@ -71,6 +71,7 @@ function loadLocalRouterKeys(): Record<string, any> {
   }
   if (cachedRouterKeys) return cachedRouterKeys;
   const candidates = [
+    path.resolve(process.cwd(), 'allapikeys.json'),
     path.resolve(process.cwd(), 'keysAndRouters.json'),
     path.resolve(process.cwd(), 'keys/keysAndRouters.json'),
   ];
@@ -133,6 +134,23 @@ export function getTinyfishApiKey(): string {
 
 export function getTinyfishBaseUrl(): string {
   return (process.env.TINYFISH_BASE_URL || 'https://api.search.tinyfish.ai').replace(/\/+$/, '');
+}
+
+export function getMonidApiKey(): string {
+  if (isTestRuntime()) {
+    return (process.env.MONID_API_KEY || '').trim();
+  }
+  const envVal = (process.env.MONID_API_KEY || '').trim();
+  if (envVal) return envVal;
+  const localKeys = loadLocalRouterKeys();
+  return String(
+    localKeys?.tokens?.monid ||
+      localKeys?.tokens?.monidApi ||
+      localKeys?.monid?.apiKey ||
+      localKeys?.monid?.token ||
+      localKeys?.MONID_API_KEY ||
+      ''
+  ).trim();
 }
 
 export function isStrictAuthRequired(): boolean {

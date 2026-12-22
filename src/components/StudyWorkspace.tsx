@@ -1210,6 +1210,7 @@ ${fullTranscriptText}`;
       let rawLoadedSegments: YouTubeTranscriptSegment[] =
         cachedTranscript && cachedTranscript.length > 0 ? cachedTranscript : [];
 
+      let serverTranscriptError = '';
       if (rawLoadedSegments.length === 0) {
         try {
           const reqBody = {
@@ -1220,10 +1221,10 @@ ${fullTranscriptText}`;
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(reqBody),
-            signal: AbortSignal.timeout(30000),
+            signal: AbortSignal.timeout(35000),
           });
-          if (res.ok) {
-            const data = await res.json();
+          const data = await res.json().catch(() => null);
+          if (res.ok && data) {
             if (data.title && (title === 'YouTube Video' || !cleanHint || cleanHint === targetVidId)) {
               title = data.title;
               setResolvedTitle(title);
@@ -1236,6 +1237,8 @@ ${fullTranscriptText}`;
               rawLoadedSegments = data.segments;
               setTranscriptProvider(String(data.provider || 'youtube'));
             }
+          } else if (data?.error && typeof data.error === 'string') {
+            serverTranscriptError = data.error;
           }
         } catch {}
       }
@@ -1249,7 +1252,10 @@ ${fullTranscriptText}`;
       }
 
       if (rawLoadedSegments.length === 0) {
-        throw new Error("Couldn't fetch captions right now. The transcript server may be offline or YouTube blocked the request. Retry in a moment, or paste the transcript.");
+        throw new Error(
+          serverTranscriptError ||
+            "Couldn't fetch captions right now. The transcript server may be offline or YouTube blocked the request. Retry in a moment, or paste the transcript."
+        );
       }
 
       const consolidated = consolidateTranscriptSegments(rawLoadedSegments);
@@ -5663,9 +5669,12 @@ ${fullTranscriptText}`;
                           <FileText className="w-5 h-5" />
                         </div>
                         <div className="space-y-1">
-                          <h3 className="text-sm sm:text-base font-semibold">No Official Captions Available</h3>
-                          <p className="text-xs text-neutral-400 max-w-md mx-auto">
-                            YouTube has no public closed-caption tracks for this video. We do not invent synthetic timestamps or fake spoken words.
+                          <h3 className="text-sm sm:text-base font-semibold">
+                            {studyError ? 'Transcript Unavailable Right Now' : 'No Public Captions Found'}
+                          </h3>
+                          <p className="text-xs text-neutral-400 max-w-md mx-auto leading-relaxed">
+                            {studyError ||
+                              'YouTube did not return accessible closed-caption tracks for this video. Paste the real transcript or lecture notes below to study with timestamps.'}
                           </p>
                         </div>
                         <div className="max-w-lg mx-auto pt-2 space-y-2">

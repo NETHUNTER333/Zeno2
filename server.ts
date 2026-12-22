@@ -23,13 +23,23 @@ const allowLocalRouterFile =
   process.env.ALLOW_UNVERIFIED_PROXY_FALLBACKS === 'true' ||
   (process.env.ALLOW_UNVERIFIED_PROXY_FALLBACKS !== 'false' && process.env.NODE_ENV !== 'production');
 
+const allApiKeysFile = allowLocalRouterFile ? loadOptionalJsonFile('./allapikeys.json') : {};
 const rootKeysAndRouters = allowLocalRouterFile ? loadOptionalJsonFile('./keysAndRouters.json') : {};
 const folderKeysAndRouters = allowLocalRouterFile ? loadOptionalJsonFile('./keys/keysAndRouters.json') : {};
 
 const keysAndRouters: Record<string, any> = {
+  ...allApiKeysFile,
   ...rootKeysAndRouters,
-  tokens: { ...rootKeysAndRouters?.tokens, ...folderKeysAndRouters?.tokens },
-  baseUrls: { ...rootKeysAndRouters?.baseUrls, ...folderKeysAndRouters?.baseUrls },
+  tokens: {
+    ...allApiKeysFile?.tokens,
+    ...rootKeysAndRouters?.tokens,
+    ...folderKeysAndRouters?.tokens,
+  },
+  baseUrls: {
+    ...allApiKeysFile?.baseUrls,
+    ...rootKeysAndRouters?.baseUrls,
+    ...folderKeysAndRouters?.baseUrls,
+  },
 };
 import {
   SERVER_LIMITS,
@@ -940,14 +950,21 @@ const COMMUNITY_PROXIES_ALLOWED = isUnverifiedCommunityProxyAllowed();
 const communityKey = (val: string): string => (COMMUNITY_PROXIES_ALLOWED ? val : '');
 
 // Beat API & Apinex & FLM LLM Backend Credentials (strictly from environment variables)
-const BEAT_API_BASE_URL = process.env.BEAT_API_BASE_URL || 'https://api.beatapi.io/v1';
-const BEAT_API_KEY = communityKey(process.env.BEAT_API_KEY || '');
+const BEAT_API_BASE_URL = (
+  process.env.BEAT_API_BASE_URL ||
+  (keysAndRouters?.baseUrls as any)?.beatApi ||
+  'https://api.beatapi.io/v1'
+).replace(/\/+$/, '');
+const BEAT_API_KEY = communityKey(
+  process.env.BEAT_API_KEY || (keysAndRouters?.tokens as any)?.beatApi || ''
+);
 const BEAT_SUPPORTED_MODELS = [
   'gemini-3.8-flash-free',
   'glm-5.3-free',
   'glm-5.3-flash-free',
   'deepseek-v4.1-flash-free',
   'deepseek-v4-flash-0731-free',
+  'hy4-flash-free',
 ];
 
 const APINEX_BASE_URL = process.env.APINEX_BASE_URL || 'https://api.apinex.bond/v1';
@@ -1158,7 +1175,24 @@ const ANYROUTER_SUPPORTED_MODELS = [
   'z-ai/glm-flash-latest',
   'openrouter/pareto-code',
   'openrouter/bodybuilder',
+  'openrouter/fusion',
   'inception/mercury-decide',
+  'agents-a1/agents-a1-free',
+  'atria-asi/atria-dawn',
+  'intern/intern-s2-free',
+  'intern/sage-s2.1-flash',
+  'meituan/longcat-2.6-flash-preview',
+  'recursive/flint-v1.1',
+  'sarvam/sarvam-105b',
+  'sakana/fugu',
+  'nex-agi/nex-n2.6',
+  'ibm-granite/granite-4.2-30b',
+  'openai/gpt-5.3-codex-spark',
+  'openai/codex-mini-latest',
+  'stealth/crux-alpha',
+  'scira/amos-1-large',
+  'vllm-sr/d3-ultra',
+  'vllm-sr/d3-flash',
 ];
 
 // Zero MoonMath AI Gateway (https://zro.moonmath.ai/v1)
@@ -1179,6 +1213,8 @@ const ZRO_MOONMATH_API_KEY = communityKey(
     ''
 );
 const ZRO_MOONMATH_SUPPORTED_MODELS = [
+  'zro/auto',
+  'auto',
   'zro/deepseek-v4.1-flash',
   'zro/deepseek-v4-flash-0731',
   'zro/glm-5.3-flash',
@@ -1817,7 +1853,7 @@ async function generateChatCompletion(
       },
       signal: AbortSignal.timeout(isResearchPaper ? 35000 : 9500),
       body: JSON.stringify({
-        model: 'openai',
+        model: 'openai-fast',
         messages: toTextOnlyMessages(msgs),
         max_tokens: isResearchPaper ? 4096 : 2500,
         temperature: 0.6,
@@ -2516,6 +2552,19 @@ async function generateChatCompletion(
     return await runHedgedModel(
       (m) => callInternAi(cleanInternModel, m),
       `intern/${cleanInternModel}`
+    );
+  } else if (requestedModel === 'pollinations/openai-fast' || requestedModel === 'pollinations-fast') {
+    return await tryCallWithTextFallback((m) => callPollinations(m));
+  } else if (requestedModel === 'flm/auto' || requestedModel === 'flm-auto') {
+    try {
+      return await tryCallWithTextFallback((m) => callFlm(m));
+    } catch {
+      return await tryCallWithTextFallback((m) => raceFastestLiveModels(m, requestedModel));
+    }
+  } else if (isBeatModel && BEAT_API_KEY) {
+    return await runHedgedModel(
+      (m) => callBeatApi(requestedModel, m),
+      requestedModel
     );
   } else if (isBeatModel || isFlmSelected) {
     return await tryCallWithTextFallback((m) => raceFastestLiveModels(m, requestedModel));
@@ -9726,7 +9775,8 @@ Generate 2 to 3 detailed timestamped transcript segments per chapter (${Math.min
 
 async function extractYouTubeTranscriptSubclip(
   videoId: string,
-  preferredLang = 'en'
+  preferredLang = 'en',
+  options?: { skipMonid?: boolean; allowSyntheticFallback?: boolean }
 ): Promise<{
   title: string;
   author: string;
@@ -9736,6 +9786,8 @@ async function extractYouTubeTranscriptSubclip(
   provider: string;
   segments: Array<{ start_s: number; duration_s: number; text: string }>;
 }> {
+  const skipMonid = Boolean(options?.skipMonid);
+  const allowSyntheticFallback = options?.allowSyntheticFallback !== false;
   let title = '';
   let author = '';
   let thumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
@@ -9747,40 +9799,42 @@ async function extractYouTubeTranscriptSubclip(
   let pageCaptionTracks: any[] = [];
 
   // Step 0: Monid API is the REAL default primary YouTube transcript provider
-  try {
-    const monidRes = await fetchMonidYouTubeTranscript(videoId, preferredLang);
-    if (monidRes.ok && monidRes.segments.length > 0) {
-      let resolvedTitle = monidRes.title || '';
-      let resolvedAuthor = monidRes.author || '';
-      let resolvedThumb = monidRes.thumbnail || thumbnail;
-      if (!resolvedTitle || !resolvedAuthor) {
-        try {
-          const oRes = await fetch(
-            `https://www.youtube.com/oembed?url=${encodeURIComponent(
-              `https://www.youtube.com/watch?v=${videoId}`
-            )}&format=json`,
-            { signal: AbortSignal.timeout(2200) }
-          );
-          if (oRes.ok) {
-            const oData: any = await oRes.json();
-            if (oData?.title && !resolvedTitle) resolvedTitle = oData.title;
-            if (oData?.author_name && !resolvedAuthor) resolvedAuthor = oData.author_name;
-            if (oData?.thumbnail_url) resolvedThumb = oData.thumbnail_url;
-          }
-        } catch {}
+  if (!skipMonid) {
+    try {
+      const monidRes = await fetchMonidYouTubeTranscript(videoId, preferredLang);
+      if (monidRes.ok && monidRes.segments.length > 0) {
+        let resolvedTitle = monidRes.title || '';
+        let resolvedAuthor = monidRes.author || '';
+        let resolvedThumb = monidRes.thumbnail || thumbnail;
+        if (!resolvedTitle || !resolvedAuthor) {
+          try {
+            const oRes = await fetch(
+              `https://www.youtube.com/oembed?url=${encodeURIComponent(
+                `https://www.youtube.com/watch?v=${videoId}`
+              )}&format=json`,
+              { signal: AbortSignal.timeout(2200) }
+            );
+            if (oRes.ok) {
+              const oData: any = await oRes.json();
+              if (oData?.title && !resolvedTitle) resolvedTitle = oData.title;
+              if (oData?.author_name && !resolvedAuthor) resolvedAuthor = oData.author_name;
+              if (oData?.thumbnail_url) resolvedThumb = oData.thumbnail_url;
+            }
+          } catch {}
+        }
+        return {
+          title: resolvedTitle || `YouTube Video (${videoId})`,
+          author: resolvedAuthor || 'YouTube Creator',
+          thumbnail: resolvedThumb,
+          durationSec: monidRes.durationSec || 60,
+          description: '',
+          provider: 'monid',
+          segments: monidRes.segments,
+        };
       }
-      return {
-        title: resolvedTitle || `YouTube Video (${videoId})`,
-        author: resolvedAuthor || 'YouTube Creator',
-        thumbnail: resolvedThumb,
-        durationSec: monidRes.durationSec || 60,
-        description: '',
-        provider: 'monid',
-        segments: monidRes.segments,
-      };
+    } catch (err: any) {
+      console.warn('[extractYouTubeTranscriptSubclip] Monid primary lookup error:', err?.message || err);
     }
-  } catch (err: any) {
-    console.warn('[extractYouTubeTranscriptSubclip] Monid primary lookup error:', err?.message || err);
   }
 
   // Fallback only if Monid is unavailable for internal study/chat callers
@@ -10106,9 +10160,73 @@ async function extractYouTubeTranscriptSubclip(
     } catch {}
   }
 
-  // Tier 6: When YouTube datacenter bot-check blocks raw timedtext on a real verified video (e.g. Telugu/Indian live classes),
-  // reconstruct rich chapter-aligned timestamped transcript segments from ytInitialData chapters, description & metadata
-  if (segments.length === 0 && (title || pageChapters.length > 0 || description)) {
+  // Tier 5.5: Native Gemini YouTube URL transcription fallback (uses real audio/video stream when GEMINI_API_KEY is valid)
+  if (segments.length === 0 && (process.env.GEMINI_API_KEY || '').trim()) {
+    try {
+      const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+      const gRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    fileData: {
+                      fileUri: `https://www.youtube.com/watch?v=${videoId}`,
+                      mimeType: 'video/*',
+                    },
+                  },
+                  {
+                    text: `Transcribe the spoken dialogue in this YouTube video accurately into timestamped segments in the video's spoken language (preferred hint: ${detectedLang}). Return ONLY a JSON array of objects: [{"start_s": number, "duration_s": number, "text": "exact spoken phrase"}]. Do not invent dialogue that is not spoken.`,
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0,
+            },
+          }),
+          signal: AbortSignal.timeout(22000),
+        }
+      );
+      if (gRes.ok) {
+        const gJson: any = await gRes.json();
+        const rawText =
+          gJson?.candidates?.[0]?.content?.parts
+            ?.map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+            .join('') || '';
+        const parsed = extractJsonObjectOrArray(rawText);
+        const list = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed?.segments)
+          ? parsed.segments
+          : [];
+        const cleaned = list
+          .map((s: any, idx: number) => ({
+            start_s: Math.max(0, Number(s?.start_s ?? s?.start ?? idx * 5)),
+            duration_s: Math.max(0.5, Number(s?.duration_s ?? s?.duration ?? 4)),
+            text: decodeTranscriptEntities(String(s?.text || '').trim()),
+          }))
+          .filter((s: any) => Boolean(s.text));
+        if (cleaned.length > 0) {
+          segments = cleaned;
+          provider = 'gemini-video-transcript';
+        }
+      }
+    } catch {}
+  }
+
+  // Tier 6: When allowed by internal study callers and YouTube datacenter bot-check blocks raw timedtext,
+  // reconstruct chapter-aligned timestamped segments from ytInitialData chapters, description & metadata
+  if (
+    allowSyntheticFallback &&
+    segments.length === 0 &&
+    (title || pageChapters.length > 0 || description)
+  ) {
     try {
       const synthesized = await synthesizeChapterAlignedTranscriptSegments(
         videoId,
@@ -10995,8 +11113,29 @@ registerVideoExplainerRoutes(app, {
   searchWebReliable,
 });
 
-// Modular YouTube transcript router — Monid API is the default primary provider
-app.use(createYouTubeTranscriptRouter({ extractYouTubeId }));
+// Modular YouTube transcript router — Monid API is the default primary provider,
+// with real multi-tier caption / Gemini fallback when Monid is unavailable.
+app.use(
+  createYouTubeTranscriptRouter({
+    extractYouTubeId,
+    fallbackTranscriptExtractor: async (videoId, preferredLang) => {
+      const extracted = await extractYouTubeTranscriptSubclip(videoId, preferredLang, {
+        skipMonid: true,
+        allowSyntheticFallback: false,
+      });
+      if (!extracted.segments.length) return null;
+      return {
+        title: extracted.title,
+        author: extracted.author,
+        thumbnail: extracted.thumbnail,
+        durationSec: extracted.durationSec,
+        provider: extracted.provider,
+        captionLanguage: preferredLang,
+        segments: extracted.segments,
+      };
+    },
+  })
+);
 
 // POST /api/whisper/transcribe — Run Real Cloud Whisper ASR Pipeline with High-Precision Timestamps
 app.post('/api/whisper/transcribe', async (req, res) => {

@@ -43,6 +43,7 @@ android/local.properties
 # Local API keys and router secrets (never commit)
 keys/
 keysAndRouters.json
+allapikeys.json
 
 # Local agent / runtime state (never commit)
 .aistudio/

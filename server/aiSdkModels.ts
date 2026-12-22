@@ -14,7 +14,7 @@ let cachedKeysConfig: KeysAndRoutersConfig | null = null;
 function getKeysAndRoutersTokens(): Record<string, string> {
   if (cachedKeysConfig?.tokens) return cachedKeysConfig.tokens;
   const merged: Record<string, string> = {};
-  for (const configPath of ['./keysAndRouters.json', './keys/keysAndRouters.json']) {
+  for (const configPath of ['./allapikeys.json', './keysAndRouters.json', './keys/keysAndRouters.json']) {
     try {
       if (fs.existsSync(configPath)) {
         const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'));

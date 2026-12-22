@@ -60,8 +60,7 @@ describe('Monid YouTube transcript provider', () => {
       provider: 'sft',
       endpoint: '/free/youtube/transcript',
       input: {
-        url: 'https://www.youtube.com/watch?v=aircAruvnKk',
-        lang: 'en',
+        video: 'https://www.youtube.com/watch?v=aircAruvnKk',
       },
     });
 
@@ -193,4 +192,64 @@ describe('Monid YouTube transcript provider', () => {
     expect(res.body.segments).toHaveLength(1);
     expect(res.body.title).toBe('Neural Networks Intro');
   });
+
+  it('uses fallbackTranscriptExtractor when MONID_API_KEY is unset', async () => {
+    delete process.env.MONID_API_KEY;
+    const mockFallback = vi.fn().mockResolvedValueOnce({
+      title: 'Fallback Video',
+      author: 'Creator',
+      provider: 'youtube-official-captions (en)',
+      captionLanguage: 'en',
+      segments: [
+        { start_s: 0, duration_s: 2.5, text: 'Hello from fallback captions.' },
+        { start_s: 2.5, duration_s: 3.0, text: 'Working cleanly.' },
+      ],
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+      createYouTubeTranscriptRouter({
+        extractYouTubeId,
+        fallbackTranscriptExtractor: mockFallback,
+      })
+    );
+
+    const res = await request(app)
+      .post('/api/youtube/transcript')
+      .send({ url: 'https://www.youtube.com/watch?v=aircAruvnKk', lang: 'en' });
+
+    expect(mockFallback).toHaveBeenCalledWith('aircAruvnKk', 'en');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.provider).toBe('youtube-official-captions (en)');
+    expect(res.body.segmentCount).toBe(2);
+    expect(res.body.wordCount).toBe(6);
+    expect(res.body.transcript).toBe('Hello from fallback captions. Working cleanly.');
+  });
+
+  it('returns clear 503 error with fallbackAttempted when Monid is unset and fallback returns null', async () => {
+    delete process.env.MONID_API_KEY;
+    const mockFallback = vi.fn().mockResolvedValueOnce(null);
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+      createYouTubeTranscriptRouter({
+        extractYouTubeId,
+        fallbackTranscriptExtractor: mockFallback,
+      })
+    );
+
+    const res = await request(app)
+      .post('/api/youtube/transcript')
+      .send({ url: 'https://www.youtube.com/watch?v=aircAruvnKk' });
+
+    expect(mockFallback).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(503);
+    expect(res.body.success).toBe(false);
+    expect(res.body.fallbackAttempted).toBe(true);
+    expect(String(res.body.error || '')).toContain('MONID_API_KEY');
+  });
 });
+

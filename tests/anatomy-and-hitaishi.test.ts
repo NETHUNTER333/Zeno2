@@ -15,22 +15,7 @@ import {
 import { isServerUnlimitedModel } from '../server/rateLimiter';
 import { GROK_MODELS } from '../src/components/GrokModelPicker';
 
-const FORBIDDEN_COMPANY_PROVIDER_TERMS = [
-  'google',
-  'openai',
-  'anthropic',
-  'meta ',
-  'nvidia',
-  'openrouter',
-  'z-ai',
-  'prime-intellect',
-  'recursive',
-  'scaledown',
-  'liquid/',
-  'alibaba',
-  'bytedance',
-  'xai',
-];
+const EXPECTED_ACTIVE_PROVIDERS = ['Zero MoonMath', 'Token Harbor', 'BeatAPI', 'FLM'];
 
 describe('Anatomy skill integration', () => {
   it('registers wheresryan22/anatomy in CURATED_SKILL_CATALOG and installs SKILL.md', () => {
@@ -97,23 +82,21 @@ describe('Hitaishi upstream collab validation & metadata', () => {
 });
 
 describe('Model selector hygiene & free tier defaults', () => {
-  it('uses default model names without exposing provider/company names', () => {
-    expect(GROK_MODELS.length).toBeGreaterThanOrEqual(10);
-    for (const model of GROK_MODELS) {
-      const text = `${model.name} ${model.description}`.toLowerCase();
-      for (const term of FORBIDDEN_COMPANY_PROVIDER_TERMS) {
-        expect(text.includes(term), `Model "${model.id}" leaks provider term "${term}" in "${text}"`).toBe(false);
-      }
-      expect(model.name).not.toMatch(/^kinich\s/i);
-      expect(model.requiredTier).toBe('free');
+  it('keeps only live-verified non-Gemini providers in GROK_MODELS', () => {
+    expect(GROK_MODELS.length).toBe(11);
+    const providers = new Set(GROK_MODELS.map((m) => m.provider));
+    for (const expected of EXPECTED_ACTIVE_PROVIDERS) {
+      expect(providers.has(expected), `Missing provider "${expected}" in GROK_MODELS`).toBe(true);
     }
-    expect(GROK_MODELS.find((m) => m.id === 'kinich-omni')?.name).toBe('Gemini 4 Hydrogen');
+    expect(providers.has('Gemini')).toBe(false);
+    expect(GROK_MODELS[0]?.id).toBe('zro-deepseek-v4.1-flash');
   });
 
-  it('treats active Kinich defaults as unlimited on the server', () => {
+  it('treats active Kinich defaults and keyless FLM Auto as unlimited on the server', () => {
     expect(isServerUnlimitedModel('kinich-omni')).toBe(true);
     expect(isServerUnlimitedModel('kinich-swift')).toBe(true);
     expect(isServerUnlimitedModel('gemini-4-hydrogen')).toBe(true);
     expect(isServerUnlimitedModel('gemini-3.1-flash-lite')).toBe(true);
+    expect(isServerUnlimitedModel('flm/auto')).toBe(true);
   });
 });

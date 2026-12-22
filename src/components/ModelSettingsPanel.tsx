@@ -19,6 +19,7 @@ import {
   type ModelOption,
 } from './GrokModelPicker';
 import { AgentSwarmControls } from './AgentSwarmControls';
+import { RangeSlider } from './ui/RangeSlider';
 import { mapSwarmEffortToReasoning } from '../lib/agentSwarmConfig';
 import type { ResponseLength, ResponseStyle, UserPersonalization } from '../types';
 
@@ -171,17 +172,18 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
               {temperatureVal.toFixed(2)}
             </span>
           </div>
-          <input
-            type="range"
+          <RangeSlider
+            value={temperatureVal}
             min={0}
             max={1.2}
             step={0.05}
-            value={temperatureVal}
-            aria-label="Model Temperature"
-            onChange={(e) => persistUpdate({ temperature: parseFloat(e.target.value) })}
-            className="w-full accent-[#FC4C01] cursor-pointer"
+            ariaLabel="Model Temperature"
+            isDark={isDark}
+            accent="brand"
+            ticks={['0.0', '0.6', '1.2']}
+            onChange={(nextVal) => persistUpdate({ temperature: nextVal })}
           />
-          <div className="flex items-center justify-between gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {[
               { label: 'Exact · 0.2', value: 0.2 },
               { label: 'Balanced · 0.5', value: 0.5 },
@@ -489,7 +491,7 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
             </div>
           </div>
           <select
-            value={personalization.defaultVisionModelId || 'kinich-omni'}
+            value={personalization.defaultVisionModelId || 'zro-deepseek-v4.1-flash'}
             onChange={(e) => handleSelectDefaultVisionModel(e.target.value)}
             aria-label="Default Vision Model"
             className={`px-3 py-2 rounded-xl border text-xs font-medium outline-none cursor-pointer ${inputClass}`}

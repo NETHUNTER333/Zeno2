@@ -510,7 +510,7 @@ export function registerVideoExplainerRoutes(
       if (!apiKey) {
         return res.status(503).json({
           success: false,
-          error: 'GEMINI_API_KEY is not configured. Add it in Settings → Secrets to generate scene frames.',
+          error: 'GEMINI_API_KEY is not configured. Set it as a server environment variable on your deployment host to generate scene frames.',
         });
       }
 

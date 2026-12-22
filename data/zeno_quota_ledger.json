@@ -1,5 +1,5 @@
 {
-  "updatedAt": 1797924640471,
+  "updatedAt": 1797937897774,
   "records": {
     "ip:169.254.169.126": {
       "quotaDate": "2026-12-22",
@@ -7,13 +7,13 @@
       "uid": null,
       "plan": "spark",
       "billingCycle": "monthly",
-      "messagesUsed": 12,
+      "messagesUsed": 14,
       "filesUploaded": 0,
-      "searchesUsed": 5,
+      "searchesUsed": 8,
       "deepResearchUsed": 3,
-      "pdfStudyUsed": 5,
-      "tokensUsed": 36216,
-      "updatedAt": 1797923859143,
+      "pdfStudyUsed": 7,
+      "tokensUsed": 67222,
+      "updatedAt": 1797937846415,
       "windowStartAt": 1797923859143
     },
     "uid:P7EonrPnXhRxt6AYG2dUqvDp0c82": {
@@ -22,13 +22,13 @@
       "uid": "P7EonrPnXhRxt6AYG2dUqvDp0c82",
       "plan": "spark",
       "billingCycle": "monthly",
-      "messagesUsed": 12,
+      "messagesUsed": 14,
       "filesUploaded": 0,
-      "searchesUsed": 5,
+      "searchesUsed": 8,
       "deepResearchUsed": 3,
-      "pdfStudyUsed": 6,
-      "tokensUsed": 36216,
-      "updatedAt": 1797924640471,
+      "pdfStudyUsed": 9,
+      "tokensUsed": 67222,
+      "updatedAt": 1797937897773,
       "windowStartAt": 1797923886315
     }
   },

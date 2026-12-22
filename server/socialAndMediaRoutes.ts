@@ -337,7 +337,7 @@ export function createSocialAndMediaRouter(fetchImpl: typeof fetch = fetch): Rou
         }
         return res.status(502).json({
           ok: false,
-          error: 'Could not fetch this Reddit thread directly. Configure MONID_API_KEY in Settings → Secrets for fallback access.',
+          error: 'Could not fetch this Reddit thread directly. Set MONID_API_KEY as a server environment variable on your deployment host for fallback access.',
         });
       }
 
@@ -401,7 +401,7 @@ export function createSocialAndMediaRouter(fetchImpl: typeof fetch = fetch): Rou
           if (!isMonidConfigured()) {
             return res.status(503).json({
               ok: false,
-              error: 'Add MONID_API_KEY in Settings → Secrets to pull TikTok posts.',
+              error: 'TikTok pulling requires MONID_API_KEY set as a server environment variable on your deployment host.',
             });
           }
           const m = await runMonidFreeTool('tiktok_video', { url: safeUrl.toString() });
@@ -412,7 +412,7 @@ export function createSocialAndMediaRouter(fetchImpl: typeof fetch = fetch): Rou
           if (!isMonidConfigured()) {
             return res.status(503).json({
               ok: false,
-              error: 'Add MONID_API_KEY in Settings → Secrets to pull LinkedIn profiles/posts.',
+              error: 'LinkedIn pulling requires MONID_API_KEY set as a server environment variable on your deployment host.',
             });
           }
           const m = await runMonidFreeTool('linkedin_enrich', { url: safeUrl.toString() });

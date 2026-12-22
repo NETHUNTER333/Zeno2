@@ -486,7 +486,7 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
 
         {/* Scrollable Content */}
         <div
-          className={`px-5 pb-6 pt-3.5 border-t overflow-y-auto flex-1 space-y-5 ${
+          className={`px-4 sm:px-5 pb-6 pt-3.5 border-t overflow-y-auto ultra-slim-scrollbar flex-1 space-y-5 ${
             isDark ? 'border-white/[0.08]' : 'border-neutral-200/80'
           }`}
         >

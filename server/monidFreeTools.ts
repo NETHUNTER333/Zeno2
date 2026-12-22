@@ -1,3 +1,5 @@
+import { getMonidApiKey } from './config';
+
 export type MonidToolCategory = 'youtube' | 'reddit' | 'tiktok' | 'linkedin';
 
 export interface MonidToolInputField {
@@ -53,8 +55,7 @@ export const MONID_FREE_TOOLS: ReadonlyArray<MonidFreeToolDefinition> = [
     description: 'Timed captions and full transcript text for any YouTube video.',
     defaultEnabled: true,
     fields: [
-      { key: 'url', label: 'Video URL', type: 'url', required: true, placeholder: 'https://www.youtube.com/watch?v=aircAruvnKk' },
-      { key: 'lang', label: 'Language', type: 'text', required: false, placeholder: 'en', defaultValue: 'en' },
+      { key: 'video', label: 'Video URL', type: 'url', required: true, placeholder: 'https://www.youtube.com/watch?v=aircAruvnKk' },
     ],
   },
   {
@@ -339,7 +340,7 @@ export function getDefaultEnabledMonidToolIds(): string[] {
 }
 
 export function isMonidConfigured(): boolean {
-  return Boolean((process.env.MONID_API_KEY || '').trim());
+  return Boolean(getMonidApiKey());
 }
 
 function getMonidBaseUrl(override?: string): string {
@@ -437,7 +438,7 @@ export async function runMonidFreeTool(
     };
   }
 
-  const apiKey = (options.apiKey ?? process.env.MONID_API_KEY ?? '').trim();
+  const apiKey = (options.apiKey ?? getMonidApiKey()).trim();
   if (!apiKey) {
     return {
       ok: false,
@@ -447,7 +448,7 @@ export async function runMonidFreeTool(
       statusCode: 503,
       durationMs: Date.now() - startMs,
       reason: 'missing_key',
-      error: 'MONID_API_KEY is not configured. Add it in Settings → Secrets to run Monid free tools.',
+      error: 'MONID_API_KEY is not configured on the server. Set it as a server environment variable on your deployment host to run live Monid tools.',
     };
   }
 
@@ -630,7 +631,7 @@ export async function discoverMonidTools(
 ): Promise<{ ok: boolean; statusCode: number; data?: unknown; error?: string }> {
   const cleanQuery = String(query || '').trim().slice(0, 240);
   if (!cleanQuery) return { ok: false, statusCode: 400, error: 'Query is required.' };
-  const apiKey = (options.apiKey ?? process.env.MONID_API_KEY ?? '').trim();
+  const apiKey = (options.apiKey ?? getMonidApiKey()).trim();
   if (!apiKey) {
     return { ok: false, statusCode: 503, error: 'MONID_API_KEY is not configured.' };
   }
@@ -664,7 +665,7 @@ export async function inspectMonidTool(
   const cleanProvider = String(provider || 'sft').trim().slice(0, 80);
   const cleanEndpoint = String(endpoint || '').trim().slice(0, 160);
   if (!cleanEndpoint) return { ok: false, statusCode: 400, error: 'Endpoint is required.' };
-  const apiKey = (options.apiKey ?? process.env.MONID_API_KEY ?? '').trim();
+  const apiKey = (options.apiKey ?? getMonidApiKey()).trim();
   if (!apiKey) {
     return { ok: false, statusCode: 503, error: 'MONID_API_KEY is not configured.' };
   }

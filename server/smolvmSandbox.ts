@@ -237,7 +237,7 @@ export async function runInSmolvmSandbox(input: {
     runtime: 'unavailable',
     error: status.reason,
     setupHint:
-      'Run SmolVM on macOS Apple Silicon or Linux KVM (`curl -fsSL https://smolmachines.com/install.sh | sh && smolvm serve`), then set SMOLVM_SERVER_URL in Settings → Secrets.',
+      'Run SmolVM on macOS Apple Silicon or Linux KVM (`curl -fsSL https://smolmachines.com/install.sh | sh && smolvm serve`), then set SMOLVM_SERVER_URL as a server environment variable on your deployment host.',
   };
 }
 
