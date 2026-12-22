@@ -63,6 +63,9 @@ export const PROTECTED_API_ROUTES = [
   '/billing/change-plan',
   '/billing/update-payment-method',
   '/billing/cancel',
+  '/saved-items',
+  '/saved-items/sync',
+  '/sandbox/smolvm/exec',
 ] as const;
 
 export const OPTIONAL_AUTH_API_ROUTES = [
@@ -119,6 +122,26 @@ export const OPTIONAL_AUTH_API_ROUTES = [
   '/video/generate',
   '/video/explainer',
   '/video/explainer/revise',
+  '/video/generate-frame',
+  '/monid/tools',
+  '/monid/enabled',
+  '/monid/run',
+  '/monid/discover',
+  '/monid/inspect',
+  '/agent/swarm-config',
+  '/social/pull',
+  '/media/inspect',
+  '/media/pull',
+  '/hitaishi/collab/info',
+  '/hitaishi/collab/validate-signal',
+  '/posts/download',
+  '/agentmemory/status',
+  '/agentmemory/memories',
+  '/agentmemory/remember',
+  '/agentmemory/smart-search',
+  '/agentmemory/consolidate',
+  '/sandbox/runtime',
+  '/sandbox/smolvm/probe',
 ] as const;
 
 export const PUBLIC_API_ROUTES = [
@@ -158,6 +181,7 @@ export const PUBLIC_API_ROUTES = [
   '/growth/referrals/visit',
   '/growth/referrals/leaderboard',
   '/legal/audit',
+  '/agentmemory/livez',
 ] as const;
 
 let cachedAdminApp: FirebaseAdminApp | null = null;

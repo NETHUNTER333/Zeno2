@@ -62,7 +62,27 @@ import {
   PUBLIC_API_ROUTES,
   getOrInitFirebaseAdmin,
   getAdminFirestore,
+  verifyFirebaseIdToken,
 } from './server/auth';
+import { fetchMonidYouTubeTranscript } from './server/monidYouTubeTranscript';
+import { createYouTubeTranscriptRouter } from './server/youtubeTranscriptRoutes';
+import { createMonidFreeToolsRouter } from './server/monidFreeToolsRoutes';
+import { createAgentSwarmRouter } from './server/agentSwarmRoutes';
+import { createSocialAndMediaRouter } from './server/socialAndMediaRoutes';
+import { createHitaishiCollabRouter } from './server/hitaishiCollabRoutes';
+import { createSavedItemsRouter, searchSavedBookmarksForAgent } from './server/savedItemsRoutes';
+import {
+  autoCaptureMemoryFromUserTurn,
+  createAgentMemoryRouter,
+  formatAgentMemoryContext,
+  smartSearchMemories,
+} from './server/agentMemoryEngine';
+import { createSmolvmRouter } from './server/smolvmSandbox';
+import {
+  detectBrandXHandle,
+  pullSocialContextForChat,
+  type ChatRedditPost,
+} from './server/chatSocialPuller';
 import {
   attachRequestAbortController,
   rateLimitMiddleware,
@@ -75,6 +95,7 @@ import {
   isServerUnlimitedModel,
   verifyHitaishiRateLimitAndQuota,
   checkHitaishiWebSocketRateLimit,
+  getAuthoritativePlanForUid,
 } from './server/rateLimiter';
 import {
   buildDatedNewsSearchQuery,
@@ -4200,26 +4221,41 @@ app.post('/api/quota/sync', async (req, res) => {
 });
 
 app.post('/api/quota/upgrade', async (req, res) => {
-  const { plan, billingCycle } = req.body || {};
+  const { plan } = req.body || {};
   if (plan !== 'spark' && plan !== 'fire') {
     return sendNormalizedError(
       res,
       400,
       'quota/invalid-plan',
-      'Plan must be one of: spark ($3/mo), fire ($7/mo)'
+      'Plan must be one of: spark ($3/mo), fire ($9/mo)'
     );
   }
-  if (req.auth?.uid) {
-    await Promise.all([
-      ensureBillingUserHydrated(req.auth.uid),
-      hydrateServerQuotaFromFirestore(req),
-    ]);
+  if (!req.auth?.uid) {
+    return sendNormalizedError(
+      res,
+      401,
+      'auth/missing-token',
+      'Sign in and complete checkout to upgrade your plan.'
+    );
   }
-  const snapshot = upgradeServerSubscriptionPlan(req, plan, billingCycle);
+  await Promise.all([
+    ensureBillingUserHydrated(req.auth.uid),
+    hydrateServerQuotaFromFirestore(req),
+  ]);
+  const authoritativePlan = getAuthoritativePlanForUid(req.auth.uid);
+  if (authoritativePlan !== plan && authoritativePlan !== 'fire') {
+    return sendNormalizedError(
+      res,
+      403,
+      'billing/verification_required',
+      'Plan changes require a verified active subscription from checkout.'
+    );
+  }
+  const snapshot = getServerQuotaSnapshot(req);
   res.json({
     success: true,
-    authenticated: Boolean(req.auth?.uid),
-    uid: req.auth?.uid || null,
+    authenticated: true,
+    uid: req.auth.uid,
     quota: snapshot,
   });
 });
@@ -4236,6 +4272,13 @@ setAgentImageSearchBridge((query, limit = 4) => searchImagesViaTreg(query, false
 registerAgentFrameworkRoutes(app);
 registerAiSdkAgentRoutes(app);
 registerStudyMediaRoutes(app);
+app.use(createMonidFreeToolsRouter());
+app.use(createAgentSwarmRouter());
+app.use(createSocialAndMediaRouter());
+app.use(createHitaishiCollabRouter());
+app.use(createSavedItemsRouter());
+app.use(createAgentMemoryRouter());
+app.use(createSmolvmRouter());
 
 // Fetch 100% real X / Twitter status post details via fxtwitter API
 async function fetchRealXPostByStatusId(handle: string, tweetId: string): Promise<any | null> {
@@ -4928,6 +4971,13 @@ app.post('/api/hitaishi/create-character', async (req, res) => {
     res.setHeader('X-Hitaishi-RateLimit-Reset', String(Math.ceil(rlStatus.resetAtMs / 1000)));
 
     if (!rlStatus.allowed) {
+      if (rlStatus.code === 'hitaishi/not_in_spark_plan' || rlStatus.plan === 'spark') {
+        return res.status(403).json({
+          error: rlStatus.message || 'Hitaishi is not included in the Spark plan.',
+          code: 'hitaishi/not_in_spark_plan',
+          rateLimit: rlStatus,
+        });
+      }
       res.setHeader('Retry-After', String(rlStatus.retryAfterSec || 10));
       return res.status(429).json({
         error: rlStatus.message || 'Rate limit exceeded. Please wait a moment.',
@@ -5199,6 +5249,16 @@ app.post('/api/hitaishi/companion', async (req, res) => {
     res.setHeader('X-Hitaishi-RateLimit-Reset', String(Math.ceil(rlStatus.resetAtMs / 1000)));
 
     if (!rlStatus.allowed) {
+      if (rlStatus.code === 'hitaishi/not_in_spark_plan' || rlStatus.plan === 'spark') {
+        return res.status(403).json({
+          error: rlStatus.message || 'Hitaishi is not included in the Spark plan.',
+          code: 'hitaishi/not_in_spark_plan',
+          rateLimit: rlStatus,
+          reply: rlStatus.message || 'Hitaishi Live 3D Voice Companion is not included in the Spark plan. Upgrade to Fire Unlimited to unlock unlimited Hitaishi!',
+          expression: 'shy',
+          action: 'shy',
+        });
+      }
       res.setHeader('Retry-After', String(rlStatus.retryAfterSec || 10));
       return res.status(429).json({
         error: rlStatus.message || 'Hitaishi rate limit exceeded. Please wait a moment.',
@@ -9681,10 +9741,50 @@ async function extractYouTubeTranscriptSubclip(
   let thumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   let durationSec = 0;
   let description = '';
-  let provider = 'instacloud-subclip';
+  let provider = 'monid';
   let segments: Array<{ start_s: number; duration_s: number; text: string }> = [];
   let pageChapters: Array<{ start_s: number; duration_s: number; title: string }> = [];
   let pageCaptionTracks: any[] = [];
+
+  // Step 0: Monid API is the REAL default primary YouTube transcript provider
+  try {
+    const monidRes = await fetchMonidYouTubeTranscript(videoId, preferredLang);
+    if (monidRes.ok && monidRes.segments.length > 0) {
+      let resolvedTitle = monidRes.title || '';
+      let resolvedAuthor = monidRes.author || '';
+      let resolvedThumb = monidRes.thumbnail || thumbnail;
+      if (!resolvedTitle || !resolvedAuthor) {
+        try {
+          const oRes = await fetch(
+            `https://www.youtube.com/oembed?url=${encodeURIComponent(
+              `https://www.youtube.com/watch?v=${videoId}`
+            )}&format=json`,
+            { signal: AbortSignal.timeout(2200) }
+          );
+          if (oRes.ok) {
+            const oData: any = await oRes.json();
+            if (oData?.title && !resolvedTitle) resolvedTitle = oData.title;
+            if (oData?.author_name && !resolvedAuthor) resolvedAuthor = oData.author_name;
+            if (oData?.thumbnail_url) resolvedThumb = oData.thumbnail_url;
+          }
+        } catch {}
+      }
+      return {
+        title: resolvedTitle || `YouTube Video (${videoId})`,
+        author: resolvedAuthor || 'YouTube Creator',
+        thumbnail: resolvedThumb,
+        durationSec: monidRes.durationSec || 60,
+        description: '',
+        provider: 'monid',
+        segments: monidRes.segments,
+      };
+    }
+  } catch (err: any) {
+    console.warn('[extractYouTubeTranscriptSubclip] Monid primary lookup error:', err?.message || err);
+  }
+
+  // Fallback only if Monid is unavailable for internal study/chat callers
+  provider = 'instacloud-subclip';
 
   // Step 1: Fast parallel fetch of oEmbed + YouTube Watch Page (for ytInitialData, chapters, description, and Indian language detection)
   await Promise.allSettled([
@@ -10895,97 +10995,8 @@ registerVideoExplainerRoutes(app, {
   searchWebReliable,
 });
 
-// POST /api/youtube/transcript — Extract timed transcript & video metadata via InstaCloud Subclip + Innertube
-app.post('/api/youtube/transcript', async (req, res) => {
-  try {
-    const rawUrl = String(req.body?.url || '').trim();
-    const rawVideoId = String(req.body?.videoId || '').trim();
-    const preferredLang = String(req.body?.lang || 'en').trim();
-
-    // Normalise from videoId first, then from url
-    const videoId =
-      extractYouTubeId(rawVideoId) ||
-      extractYouTubeId(rawUrl) ||
-      (/^[a-zA-Z0-9_-]{11}$/.test(rawVideoId) ? rawVideoId : '') ||
-      (/^[a-zA-Z0-9_-]{11}$/.test(rawUrl) ? rawUrl : '');
-
-    if (!videoId) {
-      const errResponse = {
-        success: false,
-        error: 'Invalid YouTube URL or video ID. Please check the URL and try again.',
-      };
-      console.warn(
-        '[API /api/youtube/transcript] 422 Invalid YouTube URL/ID:',
-        JSON.stringify(errResponse),
-        'Reason: unable to parse valid 11-char videoId from input:',
-        JSON.stringify(req.body)
-      );
-      return res.status(422).json(errResponse);
-    }
-
-    let extracted = await extractYouTubeTranscriptSubclip(videoId, preferredLang);
-
-    if (!extracted.segments || extracted.segments.length === 0) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      extracted = await extractYouTubeTranscriptSubclip(videoId, preferredLang);
-    }
-
-    // Secondary provider fallback: try direct Whisper API service on InstaCloud if still empty
-    if (!extracted.segments || extracted.segments.length === 0) {
-      try {
-        const wRes = await fetch(`${INSTACLOUD_WHISPER_URL}/transcribe`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-InstaCloud-Project': INSTACLOUD_PROJECT_ID,
-          },
-          body: JSON.stringify({
-            url: `https://www.youtube.com/watch?v=${videoId}`,
-            videoId,
-            language: preferredLang,
-          }),
-          signal: AbortSignal.timeout(8000),
-        });
-        if (wRes.ok) {
-          const wData: any = await wRes.json();
-          if (Array.isArray(wData?.segments) && wData.segments.length > 0) {
-            extracted.segments = wData.segments;
-            extracted.provider = 'instacloud-whisper-api';
-            if (wData.durationSec) extracted.durationSec = Number(wData.durationSec);
-          }
-        }
-      } catch {}
-    }
-
-    // Return 422 ONLY for truly invalid URL; upstream failures return 502 with a clear message
-    if (!extracted.segments || extracted.segments.length === 0) {
-      const upstreamErr = {
-        success: false,
-        error: "Couldn't fetch captions from YouTube upstream provider right now. The transcript server may be offline or YouTube blocked the request. Please retry in a moment, or paste the transcript.",
-      };
-      console.warn('[API /api/youtube/transcript] 502 Upstream failure for videoId:', videoId);
-      return res.status(502).json(upstreamErr);
-    }
-
-    return res.json({
-      success: true,
-      videoId,
-      title: extracted.title,
-      author: extracted.author,
-      thumbnail: extracted.thumbnail,
-      durationSec: extracted.durationSec,
-      provider: extracted.provider,
-      instaCloudProjectId: INSTACLOUD_PROJECT_ID,
-      segments: extracted.segments,
-    });
-  } catch (err: any) {
-    console.error('YouTube transcript error:', err);
-    return res.status(502).json({
-      success: false,
-      error: err.message || 'Failed to extract YouTube transcript from upstream provider',
-    });
-  }
-});
+// Modular YouTube transcript router — Monid API is the default primary provider
+app.use(createYouTubeTranscriptRouter({ extractYouTubeId }));
 
 // POST /api/whisper/transcribe — Run Real Cloud Whisper ASR Pipeline with High-Precision Timestamps
 app.post('/api/whisper/transcribe', async (req, res) => {
@@ -12964,6 +12975,7 @@ app.post('/api/chat', async (req, res) => {
       modelSettings,
       memories,
       pinnedInsights,
+      userContextSnapshot,
       clientClock,
       location,
     } = req.body || {};
@@ -13284,6 +13296,9 @@ ${transcriptSnippet
     let arxivPapers: any[] = [];
     let githubRepos: any[] = [];
     let xPosts: any[] = [];
+    let redditPosts: ChatRedditPost[] = [];
+    let socialPosts: any[] = [];
+    let socialPullGrounding = '';
     let personaWiki: any = null;
     let rawWikiPersonProfile: any = null;
 
@@ -13747,15 +13762,16 @@ ${transcriptSnippet
         );
       }
 
-      // 6. Real X / Twitter Posts & Handle Lookup via Treg
+      // 6. Real X / Twitter Posts & Handle Lookup via Treg (+ known brand handles like "OpenAI")
       const hasSocialKeywords =
-        /\b(tweets?|x\s+posts?|posts?\s+on\s+x|twitter|x\.com|handle|trending\s+on\s+x|what\s+did\s+.*\s+tweet|what\s+is\s+.*\s+posting|latest\s+post)\b/i.test(
+        /\b(tweets?|x\s+posts?|posts?\s+on\s+x|twitter|x\.com|handle|trending\s+on\s+x|what\s+did\s+.*\s+tweet|what\s+is\s+.*\s+posting|latest\s+post|latest\s+update)\b/i.test(
           `${userQuery} ${coreTopic}`
         );
 
       const explicitHandle =
         detectXHandleFromText(userQuery, hasSocialKeywords) ||
-        detectXHandleFromText(coreTopic, hasSocialKeywords);
+        detectXHandleFromText(coreTopic, hasSocialKeywords) ||
+        (hasSocialKeywords ? detectBrandXHandle(userQuery) : null);
 
       const wantsSocialOrX = Boolean(explicitHandle) || hasSocialKeywords;
 
@@ -13798,6 +13814,62 @@ ${transcriptSnippet
           })()
         );
       }
+
+      // 6a. Normal-chat pull for direct X/Reddit/YouTube/TikTok/LinkedIn URLs + Reddit posts & top comments + TikTok search
+      tasks.push(
+        (async () => {
+          try {
+            const pulled = await pullSocialContextForChat(userQuery, { includeComments: true });
+            if (pulled.xPosts.length > 0) {
+              for (const xp of pulled.xPosts) {
+                if (!xPosts.some((existing) => String(existing.id) === String(xp.id))) {
+                  xPosts.push({
+                    id: xp.id,
+                    url: xp.url,
+                    authorName: xp.authorName,
+                    authorUsername: xp.authorHandle,
+                    authorImage: xp.authorAvatar,
+                    text: xp.text,
+                    createdAt: xp.createdAt,
+                    likeCount: xp.likes,
+                    retweetCount: xp.reposts,
+                    replyCount: xp.replies,
+                    viewCount: xp.views,
+                    bookmarkCount: xp.bookmarks,
+                    media: (xp.media || []).map((m) => ({
+                      type: m.type,
+                      url: m.thumbnailUrl || m.url,
+                      videoUrl: m.type === 'video' || m.type === 'gif' ? m.url : undefined,
+                    })),
+                  });
+                }
+              }
+            }
+            if (pulled.redditPosts.length > 0) {
+              redditPosts = pulled.redditPosts;
+            }
+            if (pulled.socialPosts.length > 0) {
+              socialPosts = pulled.socialPosts;
+            }
+            if (pulled.groundingBlock) {
+              socialPullGrounding = pulled.groundingBlock;
+            }
+            for (const tu of pulled.toolsUsed) {
+              toolsUsed.push({
+                tool: tu.tool,
+                query: tu.query,
+                url: tu.url,
+                durationMs: tu.durationMs,
+                resultsCount: tu.resultsCount,
+                endpoint: tu.endpoint,
+                org: TREG_ORG,
+              });
+            }
+          } catch (err: any) {
+            console.warn('Normal-chat social pull failed:', err?.message);
+          }
+        })()
+      );
 
       // 6b. Wikipedia / Wikidata Persona Wiki Lookup in parallel
       if (shouldCheckPersonaWiki) {
@@ -14389,6 +14461,10 @@ ${transcriptSnippet
       });
     }
 
+    if (socialPullGrounding) {
+      groundingContext += socialPullGrounding;
+    }
+
     // Live Financial Spot Rates Context (USD, INR, EUR, GBP, etc.)
     const currencyContext = await getCurrencyPromptContext(userQuery);
     if (currencyContext) {
@@ -14402,7 +14478,16 @@ ${transcriptSnippet
     let personalizationDirective = '';
     if (personalization) {
       if (personalization.preferredName) {
-        personalizationDirective += `\n- The user's name is "${personalization.preferredName}".`;
+        personalizationDirective += `\n- The user's name is "${String(personalization.preferredName).slice(0, 80)}".`;
+      }
+      if (personalization.occupation) {
+        personalizationDirective += `\n- Occupation / role: "${String(personalization.occupation).slice(0, 100)}".`;
+      }
+      if (personalization.customInstructionsAbout) {
+        personalizationDirective += `\n- About the user: ${String(personalization.customInstructionsAbout).slice(0, 500)}`;
+      }
+      if (personalization.customInstructionsResponse) {
+        personalizationDirective += `\n- Response preferences: ${String(personalization.customInstructionsResponse).slice(0, 500)}`;
       }
       if (requestedLanguage) {
         personalizationDirective += `\n- Respond in "${requestedLanguage}".`;
@@ -14415,8 +14500,75 @@ ${transcriptSnippet
         `\n\n[USER PINNED INSIGHTS & BOOKMARKED CONTEXT (Retained across model switches)]:\n` +
         pinnedInsights
           .slice(0, 10)
-          .map((p: any, idx: number) => `- [Pin ${idx + 1} from "${p.threadTitle || 'Chat'}"]: ${p.snippet}`)
+          .map((p: any, idx: number) => `- [Pin ${idx + 1} from "${p.threadTitle || 'Chat'}"]: ${String(p.snippet || '').slice(0, 400)}`)
           .join('\n');
+    }
+
+    // Intelligent User Library Awareness: combine server-persisted saved items + client ranked snapshot
+    const reqUserUid = req.auth?.uid || req.firebaseUid || '';
+    const serverMatchedBookmarks = reqUserUid
+      ? searchSavedBookmarksForAgent(reqUserUid, userQuery, { limit: 6 })
+      : [];
+    const serverFavorites = reqUserUid
+      ? searchSavedBookmarksForAgent(reqUserUid, '', { favoritesOnly: true, limit: 6 })
+      : [];
+    const clientSavedItems = Array.isArray(userContextSnapshot?.savedItems)
+      ? userContextSnapshot.savedItems.slice(0, 10)
+      : [];
+    const clientVaultHighlights = Array.isArray(userContextSnapshot?.vaultHighlights)
+      ? userContextSnapshot.vaultHighlights.slice(0, 6)
+      : [];
+
+    const dedupedSaved = new Map<string, any>();
+    for (const item of [...serverFavorites, ...serverMatchedBookmarks, ...clientSavedItems]) {
+      if (item && (item.id || item.url)) {
+        const key = String(item.id || item.url);
+        if (!dedupedSaved.has(key)) dedupedSaved.set(key, item);
+      }
+    }
+
+    if (dedupedSaved.size > 0) {
+      const savedLines = Array.from(dedupedSaved.values())
+        .slice(0, 12)
+        .map((it: any, i: number) => {
+          const fav = it.isFavorite ? ' [FAVORITE]' : '';
+          const author = it.authorHandle ? ` @${it.authorHandle}` : it.authorName ? ` (${it.authorName})` : '';
+          const body = String(it.notes || it.text || '').replace(/\s+/g, ' ').trim().slice(0, 220);
+          return `- [Saved ${i + 1} · ${String(it.kind || 'web').toUpperCase()}${fav}] ${String(it.title || 'Untitled').slice(0, 120)}${author}${it.url && !String(it.url).startsWith('note://') ? ` (${it.url})` : ''}${body ? ` — ${body}` : ''}`;
+        })
+        .join('\n');
+      pinnedDirective +=
+        `\n\n[USER SAVED LIBRARY, FAVORITES & BOOKMARKED POSTS/MEDIA]:\n` +
+        `Use this saved context intelligently whenever relevant (or when the user refers to their saved tweets, posts, videos, audio, MP3/MP4, links, or favorites):\n` +
+        savedLines;
+    }
+
+    if (clientVaultHighlights.length > 0) {
+      pinnedDirective +=
+        `\n\n[USER KNOWLEDGE VAULT HIGHLIGHTS]:\n` +
+        clientVaultHighlights
+          .map((v: any, i: number) => `- [Vault ${i + 1}] ${String(v.title || 'Note').slice(0, 120)}${v.subject ? ` (${v.subject})` : ''}: ${String(v.summary || v.snippet || '').slice(0, 180)}`)
+          .join('\n');
+    }
+
+    if (userContextSnapshot?.profileSummary && typeof userContextSnapshot.profileSummary === 'string') {
+      personalizationDirective += `\n- User profile summary: ${userContextSnapshot.profileSummary.slice(0, 400)}`;
+    }
+
+    // AgentMemory (rohitg00/agentmemory-compatible) cross-session recall & auto-capture
+    const agentMemUserId =
+      reqUserUid ||
+      (typeof req.headers['x-zeno-client-id'] === 'string' && req.headers['x-zeno-client-id'].trim()
+        ? `guest_${req.headers['x-zeno-client-id'].trim().slice(0, 64)}`
+        : '');
+    if (agentMemUserId) {
+      try {
+        const recalledMemories = smartSearchMemories(agentMemUserId, userQuery, 6);
+        if (recalledMemories.length > 0) {
+          pinnedDirective += formatAgentMemoryContext(recalledMemories);
+        }
+        autoCaptureMemoryFromUserTurn(agentMemUserId, userQuery, String(req.body?.threadId || 'chat'));
+      } catch {}
     }
 
     const hasYouTubeContext = Boolean(directYoutubeVideo || youtubeVideos.length > 0);
@@ -15427,6 +15579,8 @@ ${transcriptSnippet
       arxivPapers,
       githubRepos,
       xPosts,
+      redditPosts,
+      socialPosts,
       searchQueries: searchQueriesExecuted,
       toolsUsed,
       webSearchSteps,
@@ -15846,15 +16000,63 @@ if (!isTest) {
     activeServer = srv;
 
     const wss = new WebSocketServer({ noServer: true });
-    srv.on('upgrade', (request, socket, head) => {
-      const pathname = request.url ? new URL(request.url, `http://${request.headers.host}`).pathname : '';
-      if (pathname === '/ws/live') {
-        wss.handleUpgrade(request, socket, head, (ws) => {
-          wss.emit('connection', ws, request);
-        });
-      } else {
+    srv.on('upgrade', async (request, socket, head) => {
+      let reqUrl: URL;
+      try {
+        reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+      } catch {
+        socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
         socket.destroy();
+        return;
       }
+
+      if (reqUrl.pathname !== '/ws/live') {
+        socket.destroy();
+        return;
+      }
+
+      // Extract Firebase ID token from Authorization header, Sec-WebSocket-Protocol, or ?token=
+      const authHeader = String(request.headers['authorization'] || '');
+      const headerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const protoHeader = String(request.headers['sec-websocket-protocol'] || '');
+      const protoToken = protoHeader
+        .split(',')
+        .map((p) => p.trim())
+        .find((p) => p.startsWith('bearer.'))
+        ?.slice('bearer.'.length) || '';
+      const queryToken = (reqUrl.searchParams.get('token') || '').trim();
+      const rawToken = headerToken || protoToken || queryToken;
+
+      if (!rawToken) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nAuthentication required for /ws/live');
+        socket.destroy();
+        return;
+      }
+
+      let verifiedUid = '';
+      try {
+        const verified = await verifyFirebaseIdToken(rawToken);
+        verifiedUid = verified.uid;
+      } catch {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nInvalid or expired authentication token');
+        socket.destroy();
+        return;
+      }
+
+      try {
+        await ensureBillingUserHydrated(verifiedUid);
+      } catch {}
+      const effectivePlan = getAuthoritativePlanForUid(verifiedUid);
+      if (effectivePlan === 'spark') {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nHitaishi Live Voice is not included in the Spark plan');
+        socket.destroy();
+        return;
+      }
+
+      (request as any).auth = { uid: verifiedUid, plan: effectivePlan };
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
     });
 
     wss.on('connection', async (clientWs, request) => {

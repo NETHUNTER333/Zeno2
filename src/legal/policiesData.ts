@@ -440,7 +440,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocId, PolicyDocument> = {
     `Everything you need to know about ${L.TRADE_NAME} plans, daily quotas, supported payment methods, cancellations, refunds, and study tools.`,
     [
       'Free Tier ($0 / ₹0) includes 5 daily prompts, 3 file uploads, 5 web searches, 3 Deep Research runs, 5 Study sessions, and Hitaishi Live Voice Companion every day.',
-      'Spark (₹99/mo + GST or $3/mo) unlocks 10x daily quotas (1,500 prompts/day, 250 uploads/day, 750 searches/day), Hitaishi Live 3D Voice Companion (300 turns/day), and Spark reasoning & vision models.',
+      'Spark (₹99/mo + GST or $3/mo) unlocks 10x daily quotas (1,500 prompts/day, 250 uploads/day, 750 searches/day) and Spark reasoning & vision models.',
       'Fire Unlimited (₹249/mo + GST or $9/mo) unlocks Unlimited prompts, Unlimited uploads, Unlimited Deep Research, Unlimited Hitaishi Live 3D Voice Companion, all Frontier & Vision models, and Personal Study Agents.',
       'Subscriptions in India support UPI AutoPay, RuPay, Visa, and Mastercard with RBI-compliant e-mandates through Dodo Payments.',
       'Cancelling a plan stops future charges; clicking Request Refund returns your payment within the 7-day guarantee window.',
@@ -454,7 +454,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocId, PolicyDocument> = {
           ['Live Web Searches', '5 / day', '750 / day', 'Unlimited'],
           ['Deep Research Runs', '3 / day', '100 / day', 'Unlimited'],
           ['YouTube & PDF Study Sessions', '5 / day', '200 / day', 'Unlimited'],
-          ['Hitaishi Live 3D Voice Companion', '15 turns / day', '300 turns / day', 'Unlimited'],
+          ['Hitaishi Live 3D Voice Companion', '15 turns / day', '—', 'Unlimited'],
           ['Vault Storage', '100 MB', '10 GB', '100 GB'],
           ['Personal Study Agents', 'View-only', 'View-only', 'Included (Recall, Planner, Tutor, Morning Brief)'],
           ['Fast Reasoning & Vision Models', 'Default models', 'Spark Reasoning & Vision', 'All Spark + Frontier Models'],

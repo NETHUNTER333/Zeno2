@@ -320,7 +320,7 @@ describe('Infrastructure, Shared Firestore Persistence, Env Defaults & Strict CO
         'utf8'
       );
       expect(pickerSource).not.toMatch(/uncensored|limitless/i);
-      expect(pickerSource).toMatch(/['"]fgw-qwen-3\.8-vl-72b-vision['"][\s\S]*?['"]spark['"]/);
+      expect(pickerSource).toMatch(/['"]kinich-omni['"][\s\S]*?['"]free['"]/);
     });
 
     it('keeps firebase-applet-config.json aligned with the sustained-chiller-36tp2 web app and named Firestore DB', () => {

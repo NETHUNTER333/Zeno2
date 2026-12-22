@@ -215,7 +215,7 @@ export function resolveSpaClientRouteMeta(pathname: string): SpaRouteMeta | null
     return {
       title: 'Plans & Pricing · Kinich',
       description:
-        'Compare Kinich Free, Spark ($3/mo or $29/yr), and Fire Unlimited ($9/mo or $86/yr) plans with Hitaishi Live Companion and a 7-day refund guarantee.',
+        'Compare Kinich Free, Spark ($3/mo or $29/yr), and Fire Unlimited ($9/mo or $86/yr with Hitaishi Live Companion) plans and a 7-day refund guarantee.',
       canonicalPath: '/pricing',
     };
   }

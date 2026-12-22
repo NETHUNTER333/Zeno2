@@ -143,6 +143,7 @@ export interface ExplainerScene {
   deviceLines?: string[];
   mapMeta?: MapStoryMeta;
   celMeta?: CelShotMeta;
+  generatedImageUrl?: string;
 }
 
 export interface ExplainerSource {

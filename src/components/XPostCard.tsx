@@ -10,9 +10,12 @@ import {
   ChevronUp,
   Share2,
   Check,
+  Download,
   Loader2,
 } from 'lucide-react';
 import { XPost, SocialThreadItem } from '../types';
+import { downloadPostArchive } from '../lib/postDownloader';
+import { SavedItemsStore } from '../lib/savedItemsStore';
 
 interface XPostCardProps {
   post: XPost;
@@ -27,6 +30,7 @@ export const XPostCard: React.FC<XPostCardProps> = ({ post, isDark = true }) => 
   const [loadingReplies, setLoadingReplies] = useState(false);
   const [copied, setCopied] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [savedToLibrary, setSavedToLibrary] = useState(() => SavedItemsStore.hasUrl(post.url));
 
   const formatNumber = (num?: number | null) => {
     if (num === undefined || num === null || Number.isNaN(num)) return '—';
@@ -299,6 +303,60 @@ export const XPostCard: React.FC<XPostCardProps> = ({ post, isDark = true }) => 
                 <Bookmark className="w-3 h-3 text-amber-400/80" />
                 <span>{formatNumber(post.bookmarkCount)}</span>
               </a>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void SavedItemsStore.saveItem({
+                    kind: 'x',
+                    title: `@${post.authorUsername}: ${String(post.text || '').slice(0, 72)}`,
+                    url: post.url,
+                    authorName: post.authorName,
+                    authorHandle: post.authorUsername,
+                    thumbnail: post.media?.[0]?.url || post.authorImage,
+                    text: post.text,
+                    mediaUrls: (post.media || []).map((m) => m.videoUrl || m.url).filter(Boolean),
+                    sourceId: post.id,
+                  }).then(() => setSavedToLibrary(true));
+                }}
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                  savedToLibrary
+                    ? 'text-emerald-400'
+                    : isDark
+                    ? 'hover:text-white'
+                    : 'hover:text-black'
+                }`}
+                title={savedToLibrary ? 'Saved to library' : 'Bookmark post to library'}
+              >
+                <Bookmark className={`w-3 h-3 ${savedToLibrary ? 'fill-current' : ''}`} />
+                <span>{savedToLibrary ? 'Saved' : 'Save'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  downloadPostArchive(
+                    {
+                      kind: 'x',
+                      title: `@${post.authorUsername}: ${String(post.text || '').slice(0, 64)}`,
+                      url: post.url,
+                      authorName: post.authorName,
+                      authorHandle: post.authorUsername,
+                      text: post.text,
+                      mediaUrls: (post.media || []).map((m) => m.videoUrl || m.url).filter(Boolean),
+                      savedAt: Date.now(),
+                    },
+                    'md'
+                  );
+                }}
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                  isDark ? 'hover:text-white' : 'hover:text-black'
+                }`}
+                title="Download post as Markdown"
+              >
+                <Download className="w-3 h-3" />
+                <span>Download</span>
+              </button>
             </div>
 
             {/* Thread / Replies toggle if available */}

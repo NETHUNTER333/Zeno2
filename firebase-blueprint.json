@@ -411,6 +411,31 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "userId", "locationEnabled", "mode", "persistPreciseLocation", "updatedAt"]
+    },
+    "SavedLibraryItem": {
+      "title": "Saved Library Item",
+      "description": "A bookmarked X post, Reddit thread, YouTube video, TikTok/LinkedIn post, MP4/MP3 media item, web link, or note saved by the user for cross-device access and AI agent recall",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["x", "reddit", "youtube", "tiktok", "linkedin", "mp4", "mp3", "web", "note"] },
+        "title": { "type": "string", "maxLength": 300 },
+        "url": { "type": "string", "maxLength": 2048 },
+        "authorName": { "type": "string", "maxLength": 160 },
+        "authorHandle": { "type": "string", "maxLength": 120 },
+        "thumbnail": { "type": "string", "maxLength": 1000 },
+        "text": { "type": "string", "maxLength": 8000 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "tags": { "type": "array" },
+        "mediaUrls": { "type": "array" },
+        "durationSec": { "type": "number" },
+        "isFavorite": { "type": "boolean" },
+        "sourceId": { "type": "string", "maxLength": 160 },
+        "savedAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "userId", "kind", "title", "url", "savedAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -437,6 +462,10 @@
     "/users/{userId}/bookmarks/{bookmarkId}": {
       "schema": { "$ref": "#/entities/SavedBookmark" },
       "description": "Stores pinned messages and bookmarked insights for a specific user"
+    },
+    "/users/{userId}/saved_items/{itemId}": {
+      "schema": { "$ref": "#/entities/SavedLibraryItem" },
+      "description": "Stores bookmarked social posts, tweets, YouTube videos, MP3/MP4 media, links, and notes for cross-device sync and AI agent recall"
     },
     "/users/{userId}/study_sessions/{sessionId}": {
       "schema": { "$ref": "#/entities/UserStudySession" },

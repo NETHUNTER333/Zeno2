@@ -4,8 +4,6 @@ import {
   Copy,
   Check,
   RotateCcw,
-  ThumbsUp,
-  ThumbsDown,
   ExternalLink,
   Square,
   Plus,
@@ -643,10 +641,16 @@ function bindVerifyAndRenumberCitations(
     }
   );
 
-  // Step 3: Move uncited sources to "Also read"
+  // Step 3: Move uncited sources to "Also read" (deduplicated by URL so duplicate links never repeat)
   const alsoReadSources: AnswerSource[] = [];
+  const seenAlsoReadUrls = new Set<string>(
+    citedSources.map((s) => String(s.url || '').trim().toLowerCase().replace(/\/+$/, ''))
+  );
   for (const src of keptSources) {
     if (!sidToFinalNum.has(src.sid)) {
+      const normUrl = String(src.url || '').trim().toLowerCase().replace(/\/+$/, '');
+      if (normUrl && seenAlsoReadUrls.has(normUrl)) continue;
+      if (normUrl) seenAlsoReadUrls.add(normUrl);
       alsoReadSources.push({
         id: citedSources.length + alsoReadSources.length + 1,
         name: src.name,
@@ -902,8 +906,6 @@ export const DeepResearchModal: React.FC<DeepResearchModalProps> = ({
 
   // Feedback & Copy state
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
-  const [feedbackMap, setFeedbackMap] = useState<Record<string, 'up' | 'down' | null>>({});
-  const [selectedReasonMap, setSelectedReasonMap] = useState<Record<string, string | null>>({});
   const [liveStatusAnnouncement, setLiveStatusAnnouncement] = useState<string>('');
 
   // History State
@@ -958,8 +960,6 @@ export const DeepResearchModal: React.FC<DeepResearchModalProps> = ({
     setIsStreaming(false);
     setActiveDurationSec(0);
     setActiveChipPreview(null);
-    setFeedbackMap({});
-    setSelectedReasonMap({});
   };
 
   const [researchElapsedSec, setResearchElapsedSec] = useState(0);
@@ -2160,7 +2160,7 @@ STRICT RULES:
 
                             return (
                               <a
-                                key={src.id}
+                                key={`${src.id}-${src.url}-${idx}`}
                                 id={`dr-source-card-${src.id}`}
                                 href={src.url}
                                 target="_blank"
@@ -2612,9 +2612,9 @@ STRICT RULES:
                             Also read
                           </div>
                           <div className="flex flex-wrap gap-2">
-                            {turn.alsoReadSources.map((src) => (
+                            {turn.alsoReadSources.map((src, srcIdx) => (
                               <a
-                                key={src.url}
+                                key={`${src.url}-${srcIdx}`}
                                 href={src.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
@@ -2734,54 +2734,6 @@ STRICT RULES:
                         <div className="flex items-center gap-1 ml-0.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              setFeedbackMap((prev) => ({
-                                ...prev,
-                                [turn.id]: prev[turn.id] === 'up' ? null : 'up',
-                              }));
-                              setLiveStatusAnnouncement('Feedback recorded: helpful');
-                            }}
-                            title="Helpful"
-                            aria-label="Thumbs up"
-                            className={`size-6 rounded-full border flex items-center justify-center transition-all cursor-pointer ${
-                              feedbackMap[turn.id] === 'up'
-                                ? isDark
-                                  ? 'bg-white text-black border-white'
-                                  : 'bg-neutral-900 text-white border-neutral-900'
-                                : isDark
-                                ? 'border-white/[0.1] text-neutral-400 hover:text-white hover:bg-white/[0.08]'
-                                : 'border-black/[0.08] text-neutral-600 hover:text-black hover:bg-black/[0.05]'
-                            }`}
-                          >
-                            <ThumbsUp className="w-2.5 h-2.5" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFeedbackMap((prev) => ({
-                                ...prev,
-                                [turn.id]: prev[turn.id] === 'down' ? null : 'down',
-                              }));
-                              setLiveStatusAnnouncement('Feedback recorded: not helpful');
-                            }}
-                            title="Not helpful"
-                            aria-label="Thumbs down"
-                            className={`size-6 rounded-full border flex items-center justify-center transition-all cursor-pointer ${
-                              feedbackMap[turn.id] === 'down'
-                                ? isDark
-                                  ? 'bg-white text-black border-white'
-                                  : 'bg-neutral-900 text-white border-neutral-900'
-                                : isDark
-                                ? 'border-white/[0.1] text-neutral-400 hover:text-white hover:bg-white/[0.08]'
-                                : 'border-black/[0.08] text-neutral-600 hover:text-black hover:bg-black/[0.05]'
-                            }`}
-                          >
-                            <ThumbsDown className="w-2.5 h-2.5" />
-                          </button>
-
-                          <button
-                            type="button"
                             onClick={() =>
                               openKinichReportModal({
                                 targetType: 'ai_answer',
@@ -2852,35 +2804,6 @@ STRICT RULES:
                     </div>
                   )}
 
-                  {/* Feedback options for thumbs down */}
-                  {feedbackMap[turn.id] === 'down' && (
-                    <div className="mt-2.5 pt-2 border-t border-current/10 flex flex-wrap items-center gap-1.5 animate-in fade-in duration-150">
-                      {FEEDBACK_REASONS.map((reason) => {
-                        const active = selectedReasonMap[turn.id] === reason;
-                        return (
-                          <button
-                            key={reason}
-                            type="button"
-                            onClick={() => {
-                              setSelectedReasonMap((prev) => ({ ...prev, [turn.id]: reason }));
-                              setLiveStatusAnnouncement(`Feedback reason selected: ${reason}`);
-                            }}
-                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-normal border transition-colors cursor-pointer ${
-                              active
-                                ? isDark
-                                  ? 'bg-white text-black border-white'
-                                  : 'bg-neutral-900 text-white border-neutral-900'
-                                : isDark
-                                ? 'bg-white/[0.04] border-white/10 text-neutral-300 hover:bg-white/[0.08]'
-                                : 'bg-black/[0.04] border-black/10 text-neutral-700 hover:bg-black/[0.08]'
-                            }`}
-                          >
-                            {reason}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
               );
             })}

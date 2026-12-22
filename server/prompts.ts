@@ -2,6 +2,10 @@ import {
   DEFAULT_REGULAR_MODEL_PROMPT,
   type ReasoningEffortLevel,
 } from '../src/lib/modelPromptDefaults';
+import {
+  buildSwarmResearchDirective,
+  type AgentSwarmConfig,
+} from '../src/lib/agentSwarmConfig';
 
 export { DEFAULT_REGULAR_MODEL_PROMPT };
 
@@ -13,6 +17,7 @@ export interface ModelTuningOptions {
   regularSystemPrompt?: string;
   uncensoredSystemPrompt?: string;
   maskProviderIdentity?: boolean;
+  agentSwarm?: AgentSwarmConfig;
 }
 
 export interface RegularPromptBuildInput {
@@ -72,7 +77,9 @@ export function buildReasoningAndStyleDirective(settings?: ModelTuningOptions): 
     parts.push('- Tone: Expressive, imaginative, and engaging.');
   }
 
-  return parts.length > 0 ? `\n[MODEL PREFERENCES]:\n${parts.join('\n')}` : '';
+  const baseBlock = parts.length > 0 ? `\n[MODEL PREFERENCES]:\n${parts.join('\n')}` : '';
+  const swarmBlock = settings.agentSwarm ? `\n${buildSwarmResearchDirective(settings.agentSwarm)}` : '';
+  return `${baseBlock}${swarmBlock}`;
 }
 
 const STRICT_KINICH_IDENTITY_RULE =

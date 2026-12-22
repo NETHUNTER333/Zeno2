@@ -122,6 +122,27 @@ export default defineConfig(() => {
             if (/[\\/]node_modules[\\/](@sentry|@vercel)[\\/]/.test(id)) {
               return 'telemetry';
             }
+            if (/[\\/]node_modules[\\/](three|@pixiv[\\/]three-vrm|@livliv-dev[\\/]player)[\\/]/.test(id)) {
+              return 'three-3d';
+            }
+            if (/[\\/]node_modules[\\/](pdfjs-dist|jspdf|fflate)[\\/]/.test(id)) {
+              return 'pdf-export';
+            }
+            if (/[\\/]node_modules[\\/](recharts|d3-|victory-vendor|internmap|decimal\.js-light)[\\/]/.test(id)) {
+              return 'charts';
+            }
+            if (/[\\/]node_modules[\\/](shiki|@shikijs|prismjs|oniguruma)[\\/]/.test(id)) {
+              return 'syntax-highlight';
+            }
+            if (/[\\/]node_modules[\\/](katex|react-markdown|remark-|rehype-|unified|micromark|mdast-|hast-|unist-|vfile|decode-named-character-reference|character-entities|property-information|html-url-attributes|space-separated-tokens|comma-separated-tokens|bail|trough|is-plain-obj)[\\/]/.test(id)) {
+              return 'markdown-math';
+            }
+            if (/[\\/]node_modules[\\/](lucide-react|react-icons)[\\/]/.test(id)) {
+              return 'icons';
+            }
+            if (/[\\/]node_modules[\\/](ai|@ai-sdk|@google[\\/]genai|zod)[\\/]/.test(id)) {
+              return 'ai-sdk';
+            }
             return undefined;
           },
         },
@@ -133,6 +154,15 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+    },
+    test: {
+      exclude: [
+        '**/node_modules/**',
+        '**/dist/**',
+        '**/.agents/**',
+        '**/tests/e2e/**',
+        ...(process.env.FIRESTORE_EMULATOR_HOST ? [] : ['**/tests/firestore.emulator.test.ts']),
+      ],
     },
   };
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
 import type {
   ExplainerProject,
@@ -26,6 +26,25 @@ interface ExplainerCanvasProps {
 
 const W = 1280;
 const H = 720;
+
+const generatedImageCache = new Map<string, HTMLImageElement>();
+const generatedImageListeners = new Set<() => void>();
+
+function getOrLoadGeneratedImage(url: string): HTMLImageElement | null {
+  if (!url) return null;
+  const cached = generatedImageCache.get(url);
+  if (cached) {
+    return cached.complete && cached.naturalWidth > 0 ? cached : null;
+  }
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    generatedImageListeners.forEach((cb) => cb());
+  };
+  img.src = url;
+  generatedImageCache.set(url, img);
+  return null;
+}
 
 // Map Story Collage exact palette from SKILL.md
 const COLLAGE_BOARD = '#EFEBE3';
@@ -2178,6 +2197,83 @@ function renderStickmanExplainerFrame(
   }
 }
 
+function renderGeneratedImageFrame(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  scene: ExplainerScene,
+  index: number,
+  localTime: number,
+  progress: number,
+  showCaptions: boolean,
+  activeWordIndex?: number
+) {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#09090b';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle Ken Burns zoom & alternating drift based on shot index
+  const zoomIn = index % 2 === 0;
+  const scale = zoomIn ? 1.0 + progress * 0.075 : 1.075 - progress * 0.065;
+  const panDir = index % 3 === 0 ? 1 : index % 3 === 1 ? -1 : 0;
+  const driftX = panDir * (progress - 0.5) * 28;
+  const driftY = (index % 2 === 0 ? -1 : 1) * (progress - 0.5) * 14;
+
+  const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const canvasRatio = W / H;
+  let drawW = W;
+  let drawH = H;
+  if (imgRatio > canvasRatio) {
+    drawH = H * scale;
+    drawW = drawH * imgRatio;
+  } else {
+    drawW = W * scale;
+    drawH = drawW / imgRatio;
+  }
+  const dx = (W - drawW) / 2 + driftX;
+  const dy = (H - drawH) / 2 + driftY;
+
+  ctx.save();
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+
+  // Subtle top & bottom gradient scrims for caption legibility
+  const bottomScrim = ctx.createLinearGradient(0, H * 0.55, 0, H);
+  bottomScrim.addColorStop(0, 'rgba(0,0,0,0)');
+  bottomScrim.addColorStop(1, 'rgba(0,0,0,0.72)');
+  ctx.fillStyle = bottomScrim;
+  ctx.fillRect(0, H * 0.55, W, H * 0.45);
+
+  // Minimal shot index label in top-left corner
+  ctx.font = '600 13px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = 'rgba(0,0,0,0.52)';
+  ctx.fillRect(24, 22, 86, 28);
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.fillText(`SHOT ${String(index + 1).padStart(2, '0')}`, 36, 29);
+
+  // Year overlay on shot 3 if specified
+  if (scene.celMeta?.onScreenYear) {
+    ctx.font = '900 96px "Fraunces", Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = '#111111';
+    ctx.strokeText(scene.celMeta.onScreenYear, 40, 128);
+    ctx.fillStyle = '#FFD60A';
+    ctx.fillText(scene.celMeta.onScreenYear, 40, 128);
+  }
+  ctx.restore();
+
+  if (showCaptions && scene.narration) {
+    renderBurnedInPopCaptions(ctx, scene.narration, progress, localTime, activeWordIndex);
+  }
+
+  // Bottom progress hairline
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.fillRect(0, H - 4, W, 4);
+  ctx.fillStyle = scene.accentColor || '#FFD60A';
+  ctx.fillRect(0, H - 4, W * progress, 4);
+}
+
 function renderExplainerFrame(
   ctx: CanvasRenderingContext2D,
   project: ExplainerProject,
@@ -2186,6 +2282,24 @@ function renderExplainerFrame(
   showCaptions: boolean,
   activeWordIndex?: number
 ) {
+  const activeCheck = getActiveSceneAt(project, currentTime);
+  if (activeCheck.scene.generatedImageUrl) {
+    const loadedImg = getOrLoadGeneratedImage(activeCheck.scene.generatedImageUrl);
+    if (loadedImg) {
+      renderGeneratedImageFrame(
+        ctx,
+        loadedImg,
+        activeCheck.scene,
+        activeCheck.index,
+        activeCheck.localTime,
+        activeCheck.progress,
+        showCaptions,
+        activeWordIndex
+      );
+      return;
+    }
+  }
+
   const style: ExplainerStyle = project.style;
   if (style === 'cel-story' || project.scenes[0]?.visualType === 'cel-shot') {
     renderCelStoryFrame(ctx, project, currentTime, isPlaying, showCaptions, activeWordIndex);
@@ -2668,8 +2782,17 @@ export const ExplainerCanvas: React.FC<ExplainerCanvasProps> = ({
 }) => {
   const internalRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = externalRef || internalRef;
+  const [imageTick, setImageTick] = useState(0);
 
   const active = getActiveSceneAt(project, currentTime);
+
+  useEffect(() => {
+    const onLoad = () => setImageTick((v) => v + 1);
+    generatedImageListeners.add(onLoad);
+    return () => {
+      generatedImageListeners.delete(onLoad);
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -2677,7 +2800,7 @@ export const ExplainerCanvas: React.FC<ExplainerCanvasProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     renderExplainerFrame(ctx, project, currentTime, isPlaying, showCaptions, activeWordIndex);
-  }, [project, currentTime, isPlaying, showCaptions, activeWordIndex, canvasRef]);
+  }, [project, currentTime, isPlaying, showCaptions, activeWordIndex, canvasRef, imageTick]);
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!pinMode) {

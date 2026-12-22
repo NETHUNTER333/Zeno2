@@ -121,4 +121,11 @@ export function runCitationChipUnitTests(): void {
   assert(bulletChips === 2, `Expected 2 citation chips in bullet markdown, got ${bulletChips}`);
 }
 
-runCitationChipUnitTests();
+import { describe, it, expect } from 'vitest';
+
+describe('Citation chip rendering and first-appearance renumbering', () => {
+  it('renders interactive button citation chips and renumbers citations by first appearance', () => {
+    runCitationChipUnitTests();
+    expect(true).toBe(true);
+  });
+});

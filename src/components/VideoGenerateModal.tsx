@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Loader2, Download, ChevronDown, Film, Music, Layers } from 'lucide-react';
+import { ArrowLeft, Loader2, Download, ChevronDown } from 'lucide-react';
 import { VideoExplainerStudio, type ExportFormat } from './video-explainer/VideoExplainerStudio';
 
 export interface VideoGenerateModalProps {
@@ -38,10 +38,10 @@ export const VideoGenerateModal: React.FC<VideoGenerateModalProps> = ({
 
   if (!isOpen) return null;
 
-  const bdr = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]';
-  const surfaceBtn = isDark
-    ? 'border-white/[0.12] bg-[#151519] text-neutral-100 hover:bg-[#1d1d23]'
-    : 'border-black/[0.1] bg-white text-neutral-900 hover:bg-neutral-100 shadow-xs';
+  const bdr = isDark ? 'border-white/[0.08]' : 'border-zinc-200';
+  const btn = isDark
+    ? 'border-white/[0.1] bg-transparent text-zinc-200 hover:bg-white/[0.06] hover:text-white'
+    : 'border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-100';
 
   const triggerExport = (format: ExportFormat) => {
     setExportMenuOpen(false);
@@ -51,134 +51,70 @@ export const VideoGenerateModal: React.FC<VideoGenerateModalProps> = ({
   return (
     <div
       className={`fixed inset-0 z-[120] w-screen h-[100dvh] flex flex-col overflow-hidden ${
-        isDark ? 'bg-[#09090b] text-white' : 'bg-[#f4f4f6] text-neutral-950'
+        isDark ? 'bg-[#09090b] text-zinc-100' : 'bg-[#f8f8f9] text-zinc-950'
       }`}
       role="dialog"
       aria-modal="true"
       aria-label="Video Studio"
     >
       <header
-        className={`h-14 px-4 sm:px-6 border-b flex items-center justify-between gap-4 shrink-0 ${bdr} ${
-          isDark ? 'bg-[#0d0d11]/95' : 'bg-white/95'
-        } backdrop-blur-md`}
+        className={`h-13 px-4 sm:px-6 border-b flex items-center justify-between gap-4 shrink-0 ${bdr} ${
+          isDark ? 'bg-[#09090b]' : 'bg-white'
+        }`}
       >
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onClose}
-            aria-label="Back to Study Workspace"
-            className={`size-9 rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${surfaceBtn}`}
+            aria-label="Back"
+            className={`size-8 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${btn}`}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              className={`size-8 rounded-xl inline-flex items-center justify-center shrink-0 ${
-                isDark
-                  ? 'bg-white/[0.08] text-white border border-white/15'
-                  : 'bg-black/[0.06] text-black border border-black/15'
-              }`}
-            >
-              <Film className="w-4 h-4" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold tracking-tight leading-tight truncate">
-                Video Studio
-              </div>
-              <div
-                className={`text-[11px] leading-tight hidden sm:block truncate ${
-                  isDark ? 'text-neutral-400' : 'text-neutral-500'
-                }`}
-              >
-                Full-length chaptered study lessons up to 10 min
-              </div>
-            </div>
-          </div>
+          <span className="text-sm font-semibold tracking-[-0.02em] whitespace-nowrap truncate">
+            Video Studio
+          </span>
         </div>
 
-        <div className="relative">
+        <div className="relative shrink-0">
           <button
             type="button"
             disabled={isExporting}
             onClick={() => setExportMenuOpen((v) => !v)}
-            className={`h-9 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 transition-colors ${surfaceBtn}`}
+            className={`h-8 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 transition-colors ${btn}`}
           >
             {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-            <span>{isExporting ? 'Exporting…' : 'Export'}</span>
-            {!isExporting && <ChevronDown className="w-3.5 h-3.5 opacity-70" />}
+            <span>{isExporting ? 'Exporting...' : 'Export'}</span>
+            {!isExporting && <ChevronDown className="w-3.5 h-3.5 opacity-60" />}
           </button>
 
           {exportMenuOpen && !isExporting && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setExportMenuOpen(false)} />
               <div
-                className={`absolute right-0 top-11 z-50 w-64 p-1.5 rounded-2xl border shadow-2xl ${
-                  isDark ? 'bg-[#141418] border-white/12 text-white' : 'bg-white border-black/10 text-neutral-950'
+                className={`absolute right-0 top-10 z-50 w-56 p-1 rounded-xl border shadow-xl ${
+                  isDark ? 'bg-[#121215] border-white/[0.1] text-zinc-100' : 'bg-white border-zinc-200 text-zinc-950'
                 }`}
               >
-                <button
-                  type="button"
-                  onClick={() => triggerExport('both')}
-                  className={`w-full px-3 py-2.5 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                    isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
-                  }`}
-                >
-                  <span
-                    className={`size-8 rounded-lg inline-flex items-center justify-center shrink-0 ${
-                      isDark ? 'bg-white text-black' : 'bg-neutral-950 text-white'
+                {[
+                  { format: 'both' as ExportFormat, title: 'MP4 + MP3', desc: 'Video and standalone audio' },
+                  { format: 'mp4' as ExportFormat, title: 'MP4 Video', desc: 'HD video with captions' },
+                  { format: 'mp3' as ExportFormat, title: 'MP3 Audio', desc: 'Voiceover audio track' },
+                ].map((opt) => (
+                  <button
+                    key={opt.format}
+                    type="button"
+                    onClick={() => triggerExport(opt.format)}
+                    className={`w-full px-3 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                      isDark ? 'hover:bg-white/[0.06]' : 'hover:bg-zinc-100'
                     }`}
                   >
-                    <Layers className="w-3.5 h-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold">MP4 + MP3 Bundle</div>
-                    <div className={`text-[10.5px] ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
-                      HD video plus standalone audio
+                    <div className="text-xs font-medium">{opt.title}</div>
+                    <div className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-zinc-500'}`}>
+                      {opt.desc}
                     </div>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => triggerExport('mp4')}
-                  className={`w-full px-3 py-2.5 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                    isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
-                  }`}
-                >
-                  <span
-                    className={`size-8 rounded-lg inline-flex items-center justify-center shrink-0 ${
-                      isDark ? 'bg-white/10 text-white' : 'bg-black/[0.06] text-neutral-900'
-                    }`}
-                  >
-                    <Film className="w-3.5 h-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold">MP4 Video + Voiceover</div>
-                    <div className={`text-[10.5px] ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
-                      16:9 HD video with synced captions
-                    </div>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => triggerExport('mp3')}
-                  className={`w-full px-3 py-2.5 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                    isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
-                  }`}
-                >
-                  <span
-                    className={`size-8 rounded-lg inline-flex items-center justify-center shrink-0 ${
-                      isDark ? 'bg-white/10 text-white' : 'bg-black/[0.06] text-neutral-900'
-                    }`}
-                  >
-                    <Music className="w-3.5 h-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold">MP3 Audio Lesson</div>
-                    <div className={`text-[10.5px] ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
-                      Narrated study audio track
-                    </div>
-                  </div>
-                </button>
+                  </button>
+                ))}
               </div>
             </>
           )}

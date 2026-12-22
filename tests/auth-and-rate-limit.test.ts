@@ -13,6 +13,11 @@ import {
   DEFAULT_TIER_POLICIES,
   type RateLimitStore,
 } from '../server/rateLimiter';
+import {
+  getOrCreateBillingUser,
+  processVerifiedDodoWebhookEvent,
+  resetBillingDbForTests,
+} from '../server/billingEngine';
 
 const PROJECT_ID = getFirebaseProjectId();
 const KID = 'test-firebase-kid-2026';
@@ -278,4 +283,111 @@ describe('Phase 2 & 3 — Cryptographic Firebase Token Verification & Rate Limit
     expect(closedRes.status).toBe(503);
     expect(closedRes.body.code).toBe('rate_limit/store_unavailable');
   });
+
+  it('excludes Spark plan subscribers from Hitaishi endpoints (403) while allowing Free and Fire plans', async () => {
+    resetBillingDbForTests();
+    const sparkUid = 'spark_hitaishi_test_uid';
+    getOrCreateBillingUser(sparkUid, { email: 'spark@example.com', country: 'IN' });
+    processVerifiedDodoWebhookEvent('wh_spark_hitaishi_1', {
+      type: 'subscription.active',
+      timestamp: new Date().toISOString(),
+      data: {
+        payload_type: 'Subscription',
+        subscription_id: 'sub_spark_hitaishi_1',
+        product_id: 'pdt_kinich_spark_monthly',
+        status: 'active',
+        currency: 'INR',
+        recurring_pre_tax_amount: 9900,
+        payment_frequency_interval: 'Month',
+        next_billing_date: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
+        previous_billing_date: new Date().toISOString(),
+        cancel_at_next_billing_date: false,
+        customer: { customer_id: 'cus_spark_1', email: 'spark@example.com', name: 'Spark User' },
+        metadata: { firebase_uid: sparkUid, plan: 'spark', interval: 'monthly' },
+      },
+    });
+
+    const sparkToken = signJwt(
+      { alg: 'RS256', typ: 'JWT', kid: KID },
+      buildValidClaims({ sub: sparkUid, user_id: sparkUid, email: 'spark@example.com' }),
+      trustedPrivateKeyPem
+    );
+
+    const statusRes = await request(app)
+      .get('/api/hitaishi/status')
+      .set('Authorization', `Bearer ${sparkToken}`);
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.rateLimit.plan).toBe('spark');
+    expect(statusRes.body.rateLimit.hitaishiAllowed).toBe(false);
+    expect(statusRes.body.rateLimit.code).toBe('hitaishi/not_in_spark_plan');
+
+    const companionRes = await request(app)
+      .post('/api/hitaishi/companion')
+      .set('Authorization', `Bearer ${sparkToken}`)
+      .send({ userMessage: 'Hello Hitaishi' });
+    expect(companionRes.status).toBe(403);
+    expect(companionRes.body.code).toBe('hitaishi/not_in_spark_plan');
+
+    const createCharRes = await request(app)
+      .post('/api/hitaishi/create-character')
+      .set('Authorization', `Bearer ${sparkToken}`)
+      .send({ mode: 'prompt', prompt: 'Friendly tutor' });
+    expect(createCharRes.status).toBe(403);
+    expect(createCharRes.body.code).toBe('hitaishi/not_in_spark_plan');
+
+    // Free tier user retains trial access
+    const freeStatusRes = await request(app).get('/api/hitaishi/status');
+    expect(freeStatusRes.status).toBe(200);
+    expect(freeStatusRes.body.rateLimit.plan).toBe('free');
+    expect(freeStatusRes.body.rateLimit.hitaishiAllowed).toBe(true);
+  });
+
+  it('rejects client-supplied plan spoofing via subscriptionPlan, clientUsage.plan, and /api/quota/upgrade', async () => {
+    const spoofUid = `user_spoof_${Date.now()}`;
+    const spoofToken = signJwt(
+      { alg: 'RS256', typ: 'JWT', kid: KID },
+      buildValidClaims({ sub: spoofUid, user_id: spoofUid, email: 'spoof@example.com' }),
+      trustedPrivateKeyPem
+    );
+
+    // 1. /api/quota/upgrade must reject unauthenticated callers (401)
+    const unauthUpgrade = await request(app)
+      .post('/api/quota/upgrade')
+      .send({ plan: 'fire', billingCycle: 'monthly' });
+    expect(unauthUpgrade.status).toBe(401);
+
+    // 2. /api/quota/upgrade must reject authenticated callers without verified billing entitlement (403)
+    const unverifiedUpgrade = await request(app)
+      .post('/api/quota/upgrade')
+      .set('Authorization', `Bearer ${spoofToken}`)
+      .send({ plan: 'fire', billingCycle: 'monthly' });
+    expect(unverifiedUpgrade.status).toBe(403);
+    expect(unverifiedUpgrade.body.code).toBe('billing/verification_required');
+
+    // 3. /api/quota/sync must ignore client-supplied plan:'fire'
+    const syncRes = await request(app)
+      .post('/api/quota/sync')
+      .set('Authorization', `Bearer ${spoofToken}`)
+      .send({ plan: 'fire', messagesUsed: 2 });
+    expect(syncRes.status).toBe(200);
+    expect(syncRes.body.quota.plan).toBe('free');
+    expect(syncRes.body.quota.messagesUsed).toBeGreaterThanOrEqual(2);
+
+    // 4. /api/chat with spoofed subscriptionPlan:'fire' must remain 'free' on the server
+    await request(app)
+      .post('/api/chat')
+      .set('Authorization', `Bearer ${spoofToken}`)
+      .send({
+        subscriptionPlan: 'fire',
+        clientUsage: { plan: 'fire', messagesUsed: 3 },
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+
+    const quotaAfter = await request(app)
+      .get('/api/quota/status')
+      .set('Authorization', `Bearer ${spoofToken}`);
+    expect(quotaAfter.status).toBe(200);
+    expect(quotaAfter.body.quota.plan).toBe('free');
+  });
 });
+

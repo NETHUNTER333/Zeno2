@@ -1,12 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Check,
-  Cpu,
   Eye,
-  Lock,
   RotateCcw,
   Save,
-  Search,
   ShieldCheck,
   Sliders,
 } from 'lucide-react';
@@ -22,6 +18,8 @@ import {
   getModelRequiredTier,
   type ModelOption,
 } from './GrokModelPicker';
+import { AgentSwarmControls } from './AgentSwarmControls';
+import { mapSwarmEffortToReasoning } from '../lib/agentSwarmConfig';
 import type { ResponseLength, ResponseStyle, UserPersonalization } from '../types';
 
 interface ModelSettingsPanelProps {
@@ -37,7 +35,6 @@ interface ModelSettingsPanelProps {
 export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
   isDark,
   selectedModel,
-  onSelectModel,
   webSearchDefault,
   onToggleWebSearchDefault,
   onOpenPricing,
@@ -46,32 +43,12 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
   const [personalization, setPersonalization] = useState<UserPersonalization>(() =>
     UserAccountStore.getPersonalization()
   );
-  const [modelSearch, setModelSearch] = useState('');
-  const [tierFilter, setTierFilter] = useState<'all' | 'free' | 'spark' | 'fire'>('all');
   const [regularPromptDraft, setRegularPromptDraft] = useState<string>(
     () => UserAccountStore.getPersonalization().regularSystemPrompt?.trim() || DEFAULT_REGULAR_MODEL_PROMPT
   );
 
   const currentPlan = UserAccountStore.getNormalizedPlan();
   const visionModels = useMemo(() => GROK_MODELS.filter((m) => m.supportsVision), []);
-
-  const filteredModels = useMemo(() => {
-    const q = modelSearch.trim().toLowerCase();
-    return GROK_MODELS.filter((m) => {
-      const tier = getModelRequiredTier(m);
-      if (m.unlimited) {
-        if (tierFilter === 'spark' || tierFilter === 'fire') return false;
-      } else if ((tierFilter === 'free' || tierFilter === 'spark' || tierFilter === 'fire') && tier !== tierFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        m.name.toLowerCase().includes(q) ||
-        m.description.toLowerCase().includes(q) ||
-        m.id.toLowerCase().includes(q)
-      );
-    });
-  }, [modelSearch, tierFilter]);
 
   const cardClass = isDark
     ? 'bg-[#121215] border-white/10 text-[#f4f4f5]'
@@ -111,22 +88,6 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
     personalization.reasoningEffort || DEFAULT_REASONING_EFFORT;
   const maskIdentityVal = personalization.maskProviderIdentity !== false;
 
-  const handleSelectDefaultChatModel = (model: ModelOption) => {
-    const reqTier = getModelRequiredTier(model);
-    if (!model.unlimited && !UserAccountStore.canUseModel(reqTier)) {
-      if (onOpenPricing) {
-        onOpenPricing(reqTier === 'fire' ? 'fire' : 'spark', `${model.name} requires the ${reqTier === 'fire' ? 'Fire' : 'Spark'} plan.`);
-      } else {
-        window.dispatchEvent(
-          new CustomEvent('kinich-navigate-route', { detail: { path: '/pricing' } })
-        );
-      }
-      return;
-    }
-    onSelectModel(model);
-    persistUpdate({ defaultModelId: model.id }, `Default chat model set to ${model.name}`);
-  };
-
   const handleSelectDefaultVisionModel = (modelId: string) => {
     const found = visionModels.find((m) => m.id === modelId);
     if (!found) return;
@@ -145,15 +106,28 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Model Settings</h2>
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Model &amp; Swarm Settings</h2>
           <p className={`text-xs sm:text-sm mt-1 ${mutedText}`}>
-            Configure default models, reasoning depth, temperature, and your default system prompt.
+            Tune reasoning depth, research swarm budgets, temperature, and your system prompt.
           </p>
         </div>
         <div className={`text-xs font-mono tabular-nums ${mutedText}`}>
           Plan: {currentPlan.toUpperCase()} · Active: {selectedModel.name}
         </div>
       </div>
+
+      {/* Section 0: Agent Effort & Research Swarm Controls */}
+      <AgentSwarmControls
+        isDark={isDark}
+        value={personalization.agentSwarm}
+        onChange={(nextSwarm) =>
+          persistUpdate({
+            agentSwarm: nextSwarm,
+            reasoningEffort: mapSwarmEffortToReasoning(nextSwarm.effort),
+          })
+        }
+        onSaved={onSaved}
+      />
 
       {/* Section 1: Inference Parameters */}
       <div className={`p-5 rounded-2xl border space-y-5 ${cardClass}`}>
@@ -515,7 +489,7 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
             </div>
           </div>
           <select
-            value={personalization.defaultVisionModelId || 'zro-glm-5.3-flash'}
+            value={personalization.defaultVisionModelId || 'kinich-omni'}
             onChange={(e) => handleSelectDefaultVisionModel(e.target.value)}
             aria-label="Default Vision Model"
             className={`px-3 py-2 rounded-xl border text-xs font-medium outline-none cursor-pointer ${inputClass}`}
@@ -531,118 +505,6 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
               );
             })}
           </select>
-        </div>
-      </div>
-
-      {/* Section 4: Default Chat Model Selector */}
-      <div className={`p-5 rounded-2xl border space-y-4 ${cardClass}`}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-[#FC4C01]" />
-            <div>
-              <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
-                Model Catalog &amp; Active Default
-              </div>
-              <div className={`text-[11px] ${mutedText}`}>
-                Pick the active model for new chats. Locked models show their required plan tier.
-              </div>
-            </div>
-          </div>
-          <div className="relative w-full sm:w-56">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-            <input
-              type="text"
-              value={modelSearch}
-              onChange={(e) => setModelSearch(e.target.value)}
-              placeholder="Filter models..."
-              className={`w-full pl-8 pr-3 py-1.5 rounded-xl border text-xs outline-none ${inputClass}`}
-            />
-          </div>
-        </div>
-
-        {/* Clean single-line filter row */}
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1">
-          {[
-            { id: 'all', label: 'All Models' },
-            { id: 'free', label: 'Free Tier' },
-            { id: 'spark', label: 'Spark ($3)' },
-            { id: 'fire', label: 'Fire ($9)' },
-          ].map((tab) => {
-            const active = tierFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setTierFilter(tab.id as any)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? isDark
-                      ? 'bg-white text-black font-semibold'
-                      : 'bg-black text-white font-semibold'
-                    : isDark
-                    ? 'bg-white/5 text-neutral-400 hover:text-white'
-                    : 'bg-black/5 text-neutral-600 hover:text-black'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Clean single-elevation scrollable model table */}
-        <div
-          className={`rounded-xl border divide-y max-h-[340px] overflow-y-auto slim-scrollbar ${
-            isDark
-              ? 'border-white/10 divide-white/[0.06]'
-              : 'border-black/10 divide-black/[0.06]'
-          }`}
-        >
-          {filteredModels.length === 0 ? (
-            <div className={`p-6 text-center text-xs ${mutedText}`}>
-              No models match "{modelSearch}".
-            </div>
-          ) : (
-            filteredModels.slice(0, 40).map((m) => {
-              const tier = getModelRequiredTier(m);
-              const unlocked = m.unlimited ? true : UserAccountStore.canUseModel(tier);
-              const isSelected = selectedModel.id === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => handleSelectDefaultChatModel(m)}
-                  className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                    isSelected
-                      ? isDark
-                        ? 'bg-white/[0.08]'
-                        : 'bg-black/[0.05]'
-                      : isDark
-                      ? 'hover:bg-white/[0.04]'
-                      : 'hover:bg-black/[0.03]'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-normal truncate">{m.name}</div>
-                    <div className={`text-[11px] truncate ${mutedText}`}>
-                      {m.description}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className={`text-[11px] font-mono tabular-nums ${m.unlimited ? 'text-emerald-500 font-semibold' : mutedText}`}>
-                      {m.contextLength || '128K'} · {m.supportsVision ? 'Vision · ' : ''}
-                      {m.unlimited ? 'Unlimited' : tier === 'free' ? 'Free' : tier === 'spark' ? 'Spark' : 'Fire'}
-                    </span>
-                    {isSelected ? (
-                      <Check className="w-4 h-4 text-[#FC4C01]" />
-                    ) : !unlocked ? (
-                      <Lock className="w-3.5 h-3.5 text-neutral-500" />
-                    ) : null}
-                  </div>
-                </button>
-              );
-            })
-          )}
         </div>
       </div>
     </div>

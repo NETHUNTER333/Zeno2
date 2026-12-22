@@ -57,6 +57,32 @@ service cloud.firestore {
         data.savedAt is number;
     }
 
+    function isValidSavedLibraryItem(data, userId, itemId) {
+      return data.keys().hasAll(['id', 'userId', 'kind', 'title', 'url', 'savedAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'kind', 'title', 'url', 'authorName', 'authorHandle',
+          'thumbnail', 'text', 'notes', 'tags', 'mediaUrls', 'durationSec',
+          'isFavorite', 'sourceId', 'savedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == itemId &&
+        isValidId(data.userId) && data.userId == userId &&
+        data.kind in ['x', 'reddit', 'youtube', 'tiktok', 'linkedin', 'mp4', 'mp3', 'web', 'note'] &&
+        data.title is string && data.title.size() <= 300 &&
+        data.url is string && data.url.size() <= 2048 &&
+        (!('authorName' in data) || (data.authorName is string && data.authorName.size() <= 160)) &&
+        (!('authorHandle' in data) || (data.authorHandle is string && data.authorHandle.size() <= 120)) &&
+        (!('thumbnail' in data) || (data.thumbnail is string && data.thumbnail.size() <= 1000)) &&
+        (!('text' in data) || (data.text is string && data.text.size() <= 8000)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000)) &&
+        (!('tags' in data) || (data.tags is list && data.tags.size() <= 12 && (data.tags.size() == 0 || data.tags[0] is string))) &&
+        (!('mediaUrls' in data) || (data.mediaUrls is list && data.mediaUrls.size() <= 8 && (data.mediaUrls.size() == 0 || data.mediaUrls[0] is string))) &&
+        (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0)) &&
+        (!('isFavorite' in data) || data.isFavorite is bool) &&
+        (!('sourceId' in data) || (data.sourceId is string && data.sourceId.size() <= 160)) &&
+        data.savedAt is number &&
+        data.updatedAt is number;
+    }
+
     function isValidSharedThread(data, shareId) {
       return data.keys().hasAll(['id', 'ownerId', 'title', 'createdAt', 'messages']) &&
         data.keys().hasOnly(['id', 'ownerId', 'title', 'createdAt', 'messages']) &&
@@ -303,6 +329,22 @@ service cloud.firestore {
           incoming().savedAt == existing().savedAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['snippet', 'threadTitle']);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(bookmarkId);
+      }
+
+      match /saved_items/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(itemId) && isValidSavedLibraryItem(incoming(), userId, itemId);
+        allow update: if resource != null && isOwner(userId) && isValidId(userId) && isValidId(itemId) && isValidSavedLibraryItem(incoming(), userId, itemId) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().savedAt == existing().savedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'kind', 'title', 'url', 'authorName', 'authorHandle',
+            'thumbnail', 'text', 'notes', 'tags', 'mediaUrls',
+            'durationSec', 'isFavorite', 'sourceId', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
       }
 
       match /study_sessions/{sessionId} {

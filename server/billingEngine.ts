@@ -363,7 +363,7 @@ export const PLAN_CATALOG: Record<
     plan: 'spark',
     interval: 'monthly',
     name: 'Kinich Spark (Monthly)',
-    description: 'Kinich Spark AI subscription — 1,500 daily messages, 250 daily uploads, Hitaishi Live 3D Voice Companion, and Spark reasoning & vision models.',
+    description: 'Kinich Spark AI subscription — 1,500 daily messages, 250 daily uploads, and Spark reasoning & vision models.',
     usdPriceCents: 300, // $3.00
     usdDisplay: '$3/month',
     inrPriceCents: 9900, // ₹99.00
@@ -378,7 +378,7 @@ export const PLAN_CATALOG: Record<
     plan: 'spark',
     interval: 'yearly',
     name: 'Kinich Spark (Yearly)',
-    description: 'Kinich Spark AI annual subscription with Hitaishi Live 3D Voice Companion — save 19% ($29/year).',
+    description: 'Kinich Spark AI annual subscription — save 19% ($29/year).',
     usdPriceCents: 2900, // $29.00
     usdDisplay: '$29/year',
     inrPriceCents: 94900, // ₹949.00

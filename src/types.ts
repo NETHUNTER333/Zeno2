@@ -317,6 +317,8 @@ export interface ChatMessage {
   arxivPapers?: ArxivPaper[];
   githubRepos?: GithubRepo[];
   xPosts?: XPost[];
+  redditPosts?: any[];
+  socialPosts?: any[];
   financeQuotes?: FinanceQuote[];
   webSearchSteps?: {
     label: string;
@@ -481,6 +483,7 @@ export interface UserPersonalization {
   regularSystemPrompt?: string;
   uncensoredSystemPrompt?: string;
   maskProviderIdentity?: boolean;
+  agentSwarm?: import('./lib/agentSwarmConfig').AgentSwarmConfig;
 }
 
 export interface ProjectFolder {

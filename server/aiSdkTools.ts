@@ -31,6 +31,19 @@ import {
   searchGoogleDriveFiles,
   searchMindcaseApis,
 } from './agentSkillsAndMcp';
+import {
+  getSavedItemForUser,
+  searchSavedBookmarksForAgent,
+} from './savedItemsRoutes';
+import {
+  forgetMemory,
+  rememberMemory,
+  smartSearchMemories,
+} from './agentMemoryEngine';
+import {
+  getUserSandboxRuntime,
+  runInSmolvmSandbox,
+} from './smolvmSandbox';
 
 // ============================================================================
 // DETERMINISTIC SAFE MATH EXPRESSION EVALUATOR (NO eval / NO Function)
@@ -1129,6 +1142,129 @@ export function createKinichCoreTools(ctx: ToolRuntimeContext) {
           addSourcesToContext(ctx, res.floviaResults);
         }
         return res;
+      },
+    }),
+
+    searchSavedBookmarks: tool({
+      description:
+        'Search the user\'s saved library of bookmarked X posts/tweets, Reddit threads, YouTube videos, TikTok/LinkedIn posts, MP3/MP4 media, web links, and favorites stored for this user. Call this whenever the user asks about something they saved, bookmarked, or favorited.',
+      inputSchema: z.object({
+        query: z.string().max(240).optional().default('').describe('Keywords, author handle, tag, or topic to match (empty returns favorites and recent saves)'),
+        kind: z
+          .enum(['all', 'x', 'reddit', 'youtube', 'tiktok', 'linkedin', 'mp4', 'mp3', 'media', 'web', 'note'])
+          .optional()
+          .default('all'),
+        favoritesOnly: z.boolean().optional().default(false),
+        limit: z.number().int().min(1).max(20).optional().default(10),
+      }),
+      execute: async ({ query, kind, favoritesOnly, limit }) => {
+        const items = searchSavedBookmarksForAgent(ctx.userId, query || '', {
+          kind,
+          favoritesOnly,
+          limit,
+        });
+        return {
+          ok: true,
+          count: items.length,
+          items: items.map((item) => ({
+            id: item.id,
+            kind: item.kind,
+            title: item.title,
+            url: item.url,
+            authorName: item.authorName,
+            authorHandle: item.authorHandle,
+            isFavorite: item.isFavorite,
+            tags: item.tags,
+            snippet: (item.text || item.notes || '').slice(0, 420),
+            mediaUrls: item.mediaUrls.slice(0, 4),
+            savedAt: item.savedAt,
+          })),
+        };
+      },
+    }),
+
+    pullSavedBookmark: tool({
+      description:
+        'Pull the full saved details (content, notes, tags, media URLs, author, source link) for a specific bookmarked item ID returned by searchSavedBookmarks.',
+      inputSchema: z.object({
+        itemId: z.string().min(1).max(128).describe('Exact ID of the saved bookmark item'),
+      }),
+      execute: async ({ itemId }) => {
+        const item = getSavedItemForUser(ctx.userId, itemId);
+        if (!item) {
+          return { ok: false, error: 'Saved bookmark not found for this user.' };
+        }
+        return { ok: true, item };
+      },
+    }),
+
+    agentMemoryRemember: tool({
+      description:
+        'Persist a compressed cross-session fact, preference, decision, bugfix, or observation into AgentMemory (hybrid BM25 + concept graph).',
+      inputSchema: z.object({
+        content: z.string().min(4).max(4000).describe('Fact, preference, or decision to remember across sessions'),
+        concepts: z.array(z.string().max(48)).max(10).optional().describe('Optional concept tags for graph linking'),
+        kind: z.enum(['fact', 'decision', 'preference', 'observation', 'bugfix', 'session']).optional().default('fact'),
+        importance: z.number().min(0.1).max(1).optional().default(0.75),
+      }),
+      execute: async ({ content, concepts, kind, importance }) => {
+        const memory = rememberMemory(ctx.userId, { content, concepts, kind, importance });
+        return { ok: true, memory };
+      },
+    }),
+
+    agentMemorySmartSearch: tool({
+      description:
+        'Recall past decisions, preferences, facts, and linked concepts from AgentMemory using hybrid BM25 + 1-hop knowledge graph expansion.',
+      inputSchema: z.object({
+        query: z.string().max(240).optional().default(''),
+        limit: z.number().int().min(1).max(15).optional().default(6),
+      }),
+      execute: async ({ query, limit }) => {
+        const results = smartSearchMemories(ctx.userId, query || '', limit);
+        return {
+          ok: true,
+          count: results.length,
+          memories: results.map((m) => ({
+            id: m.id,
+            kind: m.kind,
+            summary: m.summary,
+            concepts: m.concepts,
+            matchType: m.matchType,
+            score: m.score,
+          })),
+        };
+      },
+    }),
+
+    agentMemoryForget: tool({
+      description: 'Delete an obsolete memory entry from AgentMemory by its ID.',
+      inputSchema: z.object({
+        memoryId: z.string().min(1).max(128),
+      }),
+      execute: async ({ memoryId }) => {
+        const deleted = forgetMemory(ctx.userId, memoryId);
+        return { ok: deleted, deleted };
+      },
+    }),
+
+    runInSmolvmSandbox: tool({
+      description:
+        'Execute a command inside a hardware-isolated SmolVM microVM (smol-machines/smolvm) when configured and selected by the user. Fails cleanly if SmolVM is unavailable.',
+      inputSchema: z.object({
+        command: z.array(z.string().min(1).max(1000)).min(1).max(24),
+        image: z.string().optional().default('alpine:3.20'),
+      }),
+      execute: async ({ command, image }) => {
+        const runtimePref = getUserSandboxRuntime(ctx.userId);
+        if (runtimePref === 'standard') {
+          return {
+            ok: false,
+            runtime: 'unavailable',
+            error: 'User selected Standard Cloud Sandbox. Switch to Auto or SmolVM in Skills & Connectors → Runtime.',
+          };
+        }
+        return await runInSmolvmSandbox({ command, image });
       },
     }),
   };

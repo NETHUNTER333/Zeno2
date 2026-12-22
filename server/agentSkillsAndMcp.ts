@@ -39,6 +39,35 @@ export interface AgentSkillCatalogItem {
 
 export const CURATED_SKILL_CATALOG: AgentSkillCatalogItem[] = [
   {
+    id: 'anatomy',
+    name: 'anatomy',
+    description:
+      'Create detailed, interactive four-tone isometric SVG, WebGL shader, and 3D illustrations of real-world machines, algorithms, and complex systems (wheresryan22/anatomy).',
+    repository: 'wheresryan22/anatomy',
+    version: '1.0.0',
+    triggers: [
+      'anatomy',
+      'isometric',
+      'cutaway',
+      'diagram',
+      'illustration',
+      'technical drawing',
+      'svg diagram',
+      'machine diagram',
+      'token bucket',
+      'interactive diagram',
+      'a4 poster',
+      'exploded view',
+    ],
+    recommendedTools: ['analyzeCodeComplexity', 'searchKnowledgeBase'],
+    installCommand: 'npx skills add wheresryan22/anatomy -g',
+    instructions: `## Anatomy Isometric Technical Illustration Skill (wheresryan22/anatomy)
+1. Installed locally at \`.agents/skills/anatomy/SKILL.md\` with full kit (\`iso-kit.mjs\`, \`iso-kit.ts\`, \`lathe.mjs\`, \`tube.mjs\`, \`gl.mjs\`, \`turn.mjs\`, \`audit.mjs\`, \`iso.css\`) and all 10 reference manuals.
+2. Output formats: core 4-tone isometric SVG (painter's order, light theme first, dark supported), SVG + WebGL shader sandwich (fire, caustics, glow, steam, water), optional 3D turning mode (beta), and A4/Letter printable PDF sheets (\`scripts/print.mjs\`).
+3. Truth-first modeling: bind every moving needle, fluid level, valve, or part directly to a live mechanical state model with eased motion, keyboard focus, reduced-motion support, and clean numeric readouts.
+4. Always verify geometry contacts and line endings with zero loose vectors or hard shader cut-offs.`,
+  },
+  {
     id: 'frontend-design',
     name: 'frontend-design',
     description:

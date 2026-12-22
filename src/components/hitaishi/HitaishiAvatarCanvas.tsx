@@ -250,6 +250,10 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
       safeCall(() => {
         if ('watermark' in player) (player as any).watermark = null;
         (player as any).mark?.set?.('none', null, false);
+        if ('blinkHandover' in player) (player as any).blinkHandover = true;
+        if (character.tuning && typeof (player as any).setTuning === 'function') {
+          (player as any).setTuning({ ...(player as any).tuning, ...character.tuning });
+        }
       });
       setLoadState('ready');
     }).catch((err: any) => {
@@ -338,6 +342,15 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
       }
     });
   }, [loadState, character.zoom, character.offsetX, character.offsetY, character.fit, character.headFraming, character.idleMotion, character.movementRange, character.movementInput, character.gazeMode, character.isAway, character.mouthOpen]);
+
+  useEffect(() => {
+    const player = playerRef.current as any;
+    if (!player || loadState !== 'ready' || typeof player.setTuning !== 'function' || !character.tuning) return;
+    safeCall(() => {
+      const safePatch = { ...(player.tuning || {}), ...character.tuning };
+      player.setTuning(safePatch);
+    });
+  }, [loadState, character.tuning]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -454,7 +467,17 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
 
       <canvas
         ref={canvasRef}
-        className="relative z-10 w-full h-full block pointer-events-none transition-[filter] duration-300"
+        onPointerDown={(e) => {
+          const p = playerRef.current as any;
+          const c = canvasRef.current;
+          if (!p || !c || typeof p.canvasToModel !== 'function' || typeof p.poke !== 'function') return;
+          const rect = c.getBoundingClientRect();
+          safeCall(() => {
+            const [mx, my] = p.canvasToModel(e.clientX - rect.left, e.clientY - rect.top);
+            p.poke(mx, my, 1.0);
+          });
+        }}
+        className="relative z-10 w-full h-full block transition-[filter] duration-300"
         style={{ filter: combinedFilter }}
       />
 

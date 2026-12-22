@@ -650,15 +650,45 @@ const TIER_RANK: Record<SubscriptionPlanTier, number> = {
 };
 
 const SERVER_FREE_MODELS = new Set<string>([
-  // Default Chat Model (Free for all users — zro provider)
+  // Active unlimited Kinich defaults
+  'kinich-omni',
+  'kinich-swift',
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
+  // Verified live $0.00 free models (provider-anonymous Kinich IDs + backend IDs)
+  'kinich-vision-1m',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'kinich-core-1m',
+  'z-ai/glm-5.3:free',
+  'kinich-reasoner-550b',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'kinich-intellect-1m',
+  'prime-intellect/intellect-4:free',
+  'kinich-lightning',
+  'nvidia/nemotron-3.5-lightning:free',
+  'kinich-omni-30b',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'kinich-multimodal-31b',
+  'google/gemma-4-31b-it:free',
+  'kinich-compact-26b',
+  'google/gemma-4-26b-a4b-it:free',
+  'kinich-logic-11',
+  'recursive/flint-v1.1:free',
+  'kinich-toolcall',
+  'scaledown/toolcall:free',
+  'kinich-toolcall-fast',
+  'scaledown/toolcall-fast:free',
+  'kinich-edge',
+  'liquid/lfm-3-1.7b:free',
+  'kinich-auto-free',
+  'openrouter/free',
+  // Legacy saved-profile aliases
   'zro/deepseek-v4.1-flash',
   'zro-deepseek-v4.1-flash',
   'deepseek-v4.1-flash',
-  // Default Multimodal Vision Model (Free for all users — zro provider)
   'zro/glm-5.3-flash',
   'zro-glm-5.3-flash',
   'glm-5.3-flash',
-  // CrowLLM Qwen 3.8 Omni Flash (Unlimited, outside all paid plans)
   'fgw-qwen3-8-omni-flash-free',
   'fgw/qwen3-8-omni-flash:free',
   'qwen3-8-omni-flash:free',
@@ -666,6 +696,10 @@ const SERVER_FREE_MODELS = new Set<string>([
 
 // Models that are completely unlimited and outside all subscription plans (never gated or message-capped)
 const SERVER_UNLIMITED_MODELS = new Set<string>([
+  'kinich-omni',
+  'kinich-swift',
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
   'fgw-qwen3-8-omni-flash-free',
   'fgw/qwen3-8-omni-flash:free',
   'qwen3-8-omni-flash:free',
@@ -1022,11 +1056,10 @@ function getOrInitDailyQuotaRecord(req: Request): ServerDailyQuotaRecord {
   const today = getUtcDateKey();
   const nowMs = Date.now();
 
-  let savedPlan = planByPrincipal.get(principalKey) ||
-    (uid && clientIp ? planByPrincipal.get(`ip:${clientIp}`) : undefined) || {
-      plan: 'spark' as SubscriptionPlanTier,
-      billingCycle: 'monthly' as const,
-    };
+  let savedPlan = planByPrincipal.get(principalKey) || {
+    plan: 'free' as SubscriptionPlanTier,
+    billingCycle: 'monthly' as const,
+  };
 
   if (uid && billingEntitlementResolver) {
     try {
@@ -1037,9 +1070,6 @@ function getOrInitDailyQuotaRecord(req: Request): ServerDailyQuotaRecord {
           billingCycle: billingEff.interval,
         };
         planByPrincipal.set(principalKey, savedPlan);
-        if (clientIp && clientIp !== 'unknown') {
-          planByPrincipal.set(`ip:${clientIp}`, savedPlan);
-        }
       }
     } catch {}
   }
@@ -1148,30 +1178,8 @@ export function syncServerQuotaFromClient(
   const clientIp = resolveTrustedClientIp(req);
   const principalKey = uid ? `uid:${uid}` : `ip:${clientIp}`;
 
-  const hasAuthoritativeBillingStatus = Boolean(
-    uid &&
-      billingEntitlementResolver &&
-      (() => {
-        try {
-          const eff = billingEntitlementResolver(uid);
-          return eff.hasBillingRecord && eff.status !== 'none';
-        } catch {
-          return false;
-        }
-      })()
-  );
-
-  if (
-    !hasAuthoritativeBillingStatus &&
-    (payload.plan === 'free' || payload.plan === 'spark' || payload.plan === 'fire')
-  ) {
-    const incomingPlan = normalizePlanTier(payload.plan);
-    rec.plan = incomingPlan;
-    planByPrincipal.set(principalKey, {
-      plan: rec.plan,
-      billingCycle: payload.billingCycle === 'yearly' ? 'yearly' : rec.billingCycle,
-    });
-  }
+  // Never trust client-supplied plan tiers — plan is strictly derived from verified server
+  // billing/Firestore entitlements (defaults to 'free'). Usage counters still merge monotonically.
 
   const safeNonNegInt = (val: unknown, cap = 100_000_000): number => {
     const num = Number(val);
@@ -1216,9 +1224,6 @@ export function upgradeServerSubscriptionPlan(
   rec.updatedAt = Date.now();
 
   planByPrincipal.set(principalKey, { plan: targetPlan, billingCycle });
-  if (uid && clientIp && clientIp !== 'unknown') {
-    planByPrincipal.set(`ip:${clientIp}`, { plan: targetPlan, billingCycle });
-  }
   quotaRecordsByPrincipal.set(principalKey, rec);
   persistQuotaLedgerToDisk();
   void syncQuotaRecordToFirestore(rec);
@@ -1254,28 +1259,7 @@ export function verifyChatQuotaBeforeExecution(
   if (req.body?.clientUsage && typeof req.body.clientUsage === 'object') {
     syncServerQuotaFromClient(req, req.body.clientUsage);
   }
-  const uid = req.auth?.uid || null;
-  const hasBillingRecord = Boolean(
-    uid &&
-      billingEntitlementResolver &&
-      (() => {
-        try {
-          const eff = billingEntitlementResolver(uid);
-          return eff.hasBillingRecord && eff.status !== 'none';
-        } catch {
-          return false;
-        }
-      })()
-  );
-
-  if (req.body?.subscriptionPlan && !hasBillingRecord) {
-    const incomingPlan = normalizePlanTier(req.body.subscriptionPlan);
-    const current = getOrInitDailyQuotaRecord(req);
-    if (incomingPlan !== current.plan) {
-      upgradeServerSubscriptionPlan(req, incomingPlan);
-    }
-  }
-
+  // Never trust req.body.subscriptionPlan — plan tier comes exclusively from verified server entitlements.
   const snapshot = getServerQuotaSnapshot(req);
   const { limits, plan } = snapshot;
   const enforceInTest = req.headers['x-zeno-enforce-quota'] === 'true';
@@ -1423,6 +1407,8 @@ export function recordServerQuotaConsumption(
 
 export interface HitaishiRateLimitStatus {
   allowed: boolean;
+  hitaishiAllowed?: boolean;
+  code?: string;
   limitPerMinute: number;
   remainingPerMinute: number;
   resetAtMs: number;
@@ -1458,9 +1444,28 @@ export async function verifyHitaishiRateLimitAndQuota(
   const dailyLimit = snapshot.limits.messageLimit;
   const dailyRemaining = Math.max(0, dailyLimit - dailyUsed);
 
+  if (snapshot.plan === 'spark') {
+    return {
+      allowed: false,
+      hitaishiAllowed: false,
+      code: 'hitaishi/not_in_spark_plan',
+      limitPerMinute: 0,
+      remainingPerMinute: 0,
+      resetAtMs: Date.now() + HITAISHI_WINDOW_MS,
+      retryAfterSec: 0,
+      dailyUsed,
+      dailyLimit: 0,
+      dailyRemaining: 0,
+      plan: 'spark',
+      message:
+        'Hitaishi Live 3D Voice Companion is not included in the Spark plan. Upgrade to Fire Unlimited ($9/mo) for unlimited Hitaishi access.',
+    };
+  }
+
   if (!consume) {
     return {
       allowed: dailyRemaining > 0,
+      hitaishiAllowed: true,
       limitPerMinute: maxPerMin,
       remainingPerMinute: maxPerMin,
       resetAtMs: Date.now() + HITAISHI_WINDOW_MS,
@@ -1490,6 +1495,7 @@ export async function verifyHitaishiRateLimitAndQuota(
   if (!burstCheck.allowed) {
     return {
       allowed: false,
+      hitaishiAllowed: true,
       limitPerMinute: burstCheck.limit,
       remainingPerMinute: 0,
       resetAtMs: burstCheck.resetAtMs,
@@ -1507,6 +1513,7 @@ export async function verifyHitaishiRateLimitAndQuota(
     if (dailyUsed >= dailyLimit) {
       return {
         allowed: false,
+        hitaishiAllowed: true,
         limitPerMinute: burstCheck.limit,
         remainingPerMinute: burstCheck.remaining,
         resetAtMs: burstCheck.resetAtMs,
@@ -1515,7 +1522,7 @@ export async function verifyHitaishiRateLimitAndQuota(
         dailyLimit,
         dailyRemaining: 0,
         plan: snapshot.plan,
-        message: `Daily Hitaishi & AI message quota reached (${dailyUsed}/${dailyLimit} on ${snapshot.limits.name}). Upgrade your plan for higher daily limits.`,
+        message: `Daily Hitaishi & AI message quota reached (${dailyUsed}/${dailyLimit} on ${snapshot.limits.name}). Upgrade to Fire Unlimited for unlimited access.`,
       };
     }
   }
@@ -1523,6 +1530,7 @@ export async function verifyHitaishiRateLimitAndQuota(
   const updatedSnapshot = recordServerQuotaConsumption(req, { messages: 1 });
   return {
     allowed: true,
+    hitaishiAllowed: true,
     limitPerMinute: burstCheck.limit,
     remainingPerMinute: burstCheck.remaining,
     resetAtMs: burstCheck.resetAtMs,
@@ -1535,6 +1543,20 @@ export async function verifyHitaishiRateLimitAndQuota(
     ),
     plan: updatedSnapshot.plan,
   };
+}
+
+export function getAuthoritativePlanForUid(uid: string | null): SubscriptionPlanTier {
+  if (!uid) return 'free';
+  if (billingEntitlementResolver) {
+    try {
+      const eff = billingEntitlementResolver(uid);
+      if (eff.hasBillingRecord && eff.status !== 'none') {
+        return normalizePlanTier(eff.plan);
+      }
+    } catch {}
+  }
+  const saved = planByPrincipal.get(`uid:${uid}`);
+  return saved ? normalizePlanTier(saved.plan) : 'free';
 }
 
 export async function checkHitaishiWebSocketRateLimit(

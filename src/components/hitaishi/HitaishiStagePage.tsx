@@ -30,7 +30,7 @@ import {
   buildHitaishiWorkspaceContextPayload, getSavedHitaishiHistory, getSavedHitaishiScope,
   saveHitaishiHistory, setSavedHitaishiScope, syncHitaishiTurnAcrossWorkspaces, type HitaishiWorkspaceScope,
 } from '../../lib/hitaishiWorkspaceBridge';
-import { getAuthHeaders } from '../../lib/firebase';
+import { auth, getAuthHeaders } from '../../lib/firebase';
 
 interface HitaishiStagePageProps {
   onBack: () => void;
@@ -43,7 +43,7 @@ interface HitaishiRateLimitClientState {
   dailyUsed: number; dailyLimit: number; dailyRemaining: number; plan: string;
 }
 
-const MALE_CHARACTER_IDS = new Set(['x402', 'k02', 'char07', 'd02', 'v04']);
+const MALE_CHARACTER_IDS = new Set(['x402', 'k02', 'char07', 'd02', 'v04', 'w01']);
 const LIGHT_BG_IDS = new Set(['warm-ivory', 'crisp-white', 'pastel-sakura', 'sky-breeze', 'lavender-dream']);
 const LANGUAGE_TO_BCP47: Record<string, string> = {
   english: 'en-US', hinglish: 'en-IN', telugu: 'te-IN', hindi: 'hi-IN', tamil: 'ta-IN', kannada: 'kn-IN',
@@ -124,8 +124,9 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
   const [workspaceSnapshot, setWorkspaceSnapshot] = useState(() => buildHitaishiWorkspaceContextPayload(getSavedHitaishiScope()));
   const [rateLimitInfo, setRateLimitInfo] = useState<HitaishiRateLimitClientState>({
     limitPerMinute: 15, remainingPerMinute: 15, resetAtMs: Date.now() + 60_000, retryAfterSec: 0,
-    dailyUsed: 0, dailyLimit: 1500, dailyRemaining: 1500, plan: 'spark',
+    dailyUsed: 0, dailyLimit: 10, dailyRemaining: 10, plan: 'free',
   });
+  const [sparkPlanBlocked, setSparkPlanBlocked] = useState(false);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [speechClip, setSpeechClip] = useState<HitaishiSpeechClipRequest | null>(null);
   const updateCharacter = useCallback((patch: Partial<HitaishiStageCharacter>) => {
@@ -273,7 +274,13 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     (async () => {
       try {
         const res = await fetch('/api/hitaishi/status', { headers: await getAuthHeaders() });
-        if (res.ok && !cancelled) { const d = await res.json(); if (d?.rateLimit) setRateLimitInfo(d.rateLimit); }
+        if (res.ok && !cancelled) {
+          const d = await res.json();
+          if (d?.rateLimit) {
+            setRateLimitInfo(d.rateLimit);
+            setSparkPlanBlocked(d.rateLimit.plan === 'spark' || d.rateLimit.code === 'hitaishi/not_in_spark_plan');
+          }
+        }
       } catch {}
     })();
     return () => { cancelled = true; };
@@ -372,6 +379,13 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       });
       const data = await res.json().catch(() => ({}));
       if (data?.rateLimit) setRateLimitInfo(data.rateLimit);
+      if (res.status === 403 && (data?.code === 'hitaishi/not_in_spark_plan' || data?.rateLimit?.plan === 'spark')) {
+        setSparkPlanBlocked(true);
+        const msg = data?.error || 'Hitaishi Live 3D Voice Companion is not included in the Spark plan. Upgrade to Fire Unlimited ($9/mo) to unlock unlimited Hitaishi.';
+        setMicStatusError(msg);
+        setCharacter((p) => ({ ...p, currentSubtitle: msg, isSpeaking: false, activeExpression: 'shy' }));
+        return;
+      }
       if (res.status === 429) {
         const waitSec = Number(data?.retryAfterSeconds || data?.rateLimit?.retryAfterSec || 10);
         setCooldownSeconds(waitSec);
@@ -445,6 +459,12 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
   }, [stopDuplexListening]);
 
   const startDuplexListening = useCallback(async () => {
+    if (rateLimitInfo.plan === 'spark' || sparkPlanBlocked) {
+      setSparkPlanBlocked(true);
+      setLiveDuplexActive(false); liveDuplexActiveRef.current = false; setIsListeningMic(false);
+      setMicStatusError('Hitaishi Live Voice Companion is not included in the Spark plan. Upgrade to Fire Unlimited.');
+      return;
+    }
     setMicStatusError(null); setMicAutoEndCountdown(null); stopCurrentSpeech();
     geminiLiveAudioReceivedRef.current = false;
     const startedAt = Date.now();
@@ -586,6 +606,8 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       try {
         const wsSummary = [workspaceSnapshot.activeStudySpace?.title ? `Study Space: ${workspaceSnapshot.activeStudySpace.title}` : '', workspaceSnapshot.activeChatThread?.title ? `Chat: ${workspaceSnapshot.activeChatThread.title}` : ''].filter(Boolean).join(' | ');
         const params = new URLSearchParams({ charName: character.name, persona: character.persona.slice(0, 240), language: character.voiceLanguage || 'english', gender: MALE_CHARACTER_IDS.has(character.catalogId) ? 'male' : 'female', workspaceSummary: wsSummary });
+        const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : '';
+        if (idToken) params.set('token', idToken);
         const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/live?${params}`);
         liveWsRef.current = ws;
         const proc = inputCtx.createScriptProcessor(4096, 1, 1); processorRef.current = proc;
@@ -637,7 +659,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       setMicStatusError(err?.message || 'Microphone access blocked. Please allow microphone permission in your browser.');
       setLiveDuplexActive(false); liveDuplexActiveRef.current = false; setIsListeningMic(false);
     }
-  }, [character.catalogId, character.name, character.persona, character.voiceLanguage, stopCurrentSpeech, stopDuplexListening, triggerAiResponse, workspaceSnapshot.activeChatThread?.title, workspaceSnapshot.activeStudySpace?.title]);
+  }, [character.catalogId, character.name, character.persona, character.voiceLanguage, rateLimitInfo.plan, sparkPlanBlocked, stopCurrentSpeech, stopDuplexListening, triggerAiResponse, workspaceSnapshot.activeChatThread?.title, workspaceSnapshot.activeStudySpace?.title]);
 
   const handleToggleLiveDuplex = useCallback(() => {
     if (liveDuplexActive) {
@@ -715,6 +737,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       if (KEY_MAP[k]) updateCharacter(KEY_MAP[k]);
       else if (ACT_KEY_MAP[k]) updateCharacter({ activeAction: { id: ACT_KEY_MAP[k], seq: Date.now() } });
       else if (k === 't') updateCharacter({ activeExpression: 'shy', activeAction: { id: 'shy', seq: Date.now() } });
+      else if (k === 'b') setCharacter((p) => ({ ...p, isAway: !p.isAway }));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -877,13 +900,34 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
           </div>
         </header>
 
-        <div className="absolute inset-0 z-10 pointer-events-none" onClick={() => setCharDropdownOpen(false)}>
+        <div className="absolute inset-0 z-10 pointer-events-auto" onClick={() => setCharDropdownOpen(false)}>
           <HitaishiAvatarCanvas character={character} speechClip={speechClip} />
         </div>
 
         <div className="absolute inset-x-0 bottom-0 h-60 bg-gradient-to-t from-black/90 via-black/45 to-transparent pointer-events-none z-20" />
 
         <div className="mt-auto relative z-30 px-5 pb-[max(18px,env(safe-area-inset-bottom))] pt-2 flex flex-col gap-3.5">
+          {(sparkPlanBlocked || rateLimitInfo.plan === 'spark') && (
+            <div className="mx-auto px-3.5 py-2 rounded-2xl bg-black/80 backdrop-blur-xl border border-[#FC4C01]/40 text-xs text-white flex flex-wrap items-center justify-center gap-2.5 shadow-lg">
+              <ShieldAlert className="w-3.5 h-3.5 text-[#FC4C01] shrink-0" />
+              <span>Hitaishi is not included in Spark.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent('kinich-open-pricing', {
+                    detail: {
+                      highlightPlan: 'fire',
+                      reason: 'Hitaishi Live 3D Voice Companion is excluded from Spark. Upgrade to Fire Unlimited ($9/mo) to unlock unlimited Hitaishi.',
+                    },
+                  }));
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#FC4C01] hover:bg-[#e04300] text-white text-[11px] font-semibold cursor-pointer transition-colors"
+              >
+                Upgrade to Fire 🔥
+              </button>
+            </div>
+          )}
+
           {(cooldownSeconds > 0 || micStatusError) && (
             <div className="mx-auto px-3.5 py-1.5 rounded-full bg-black/70 backdrop-blur-xl border border-white/15 text-xs text-amber-200 flex items-center gap-2 shadow-lg">
               <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -1089,7 +1133,13 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
                       <div className="pt-4 border-t border-white/[0.08]"><SwitchRow title="Sync to Study & Chat" subtitle="Mirror companion replies across workspaces" checked={syncToWorkspaces} onToggle={() => setSyncToWorkspaces((v) => !v)} /></div>
                       <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
                         <span className="capitalize font-medium text-zinc-300">{rateLimitInfo.plan} plan</span>
-                        <span>{rateLimitInfo.plan === 'fire' || rateLimitInfo.dailyLimit >= 999999 ? 'Unlimited daily · ' : `${rateLimitInfo.dailyRemaining} / ${rateLimitInfo.dailyLimit} today · `}{rateLimitInfo.remainingPerMinute}/{rateLimitInfo.limitPerMinute} rpm</span>
+                        <span>
+                          {rateLimitInfo.plan === 'spark'
+                            ? 'Not included (Fire Unlimited required)'
+                            : rateLimitInfo.plan === 'fire' || rateLimitInfo.dailyLimit >= 999999
+                            ? `Unlimited daily · ${rateLimitInfo.remainingPerMinute}/${rateLimitInfo.limitPerMinute} rpm`
+                            : `${rateLimitInfo.dailyRemaining} / ${rateLimitInfo.dailyLimit} today · ${rateLimitInfo.remainingPerMinute}/${rateLimitInfo.limitPerMinute} rpm`}
+                        </span>
                       </div>
                     </div>
                   )}
@@ -1147,6 +1197,47 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
                             <button key={act} type="button" onClick={() => updateCharacter({ activeExpression: act === 'shy' ? 'shy' : character.activeExpression, activeAction: { id: act, seq: Date.now() } })} className="min-h-[36px] rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] font-medium text-zinc-200 capitalize cursor-pointer transition-colors">{act}</button>
                           ))}
                         </div>
+                        <SwitchRow title="Away / Dozing (B)" checked={character.isAway} onToggle={() => updateCharacter({ isAway: !character.isAway })} />
+                      </div>
+
+                      <div className="space-y-3 pt-4 border-t border-white/[0.08]">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-medium text-zinc-400">Live Physics &amp; Feel</span>
+                          <button
+                            type="button"
+                            onClick={() => updateCharacter({ tuning: { turn: 1, hairSway: 1, blink: 1, mouth: 1, breath: 1 } })}
+                            className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        </div>
+                        {([
+                          ['turn', 'Head Turn', 0, 2, 0.05],
+                          ['hairSway', 'Hair Sway', 0, 2, 0.05],
+                          ['blink', 'Blink Rate', 0, 2, 0.05],
+                          ['mouth', 'Lip Sync Depth', 0.2, 2, 0.05],
+                          ['breath', 'Breathing', 0, 2, 0.05],
+                        ] as const).map(([key, label, min, max, step]) => {
+                          const val = character.tuning?.[key] ?? 1;
+                          return (
+                            <div key={key} className="space-y-1.5">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="text-zinc-300 font-medium">{label}</span>
+                                <span className="font-mono text-[11px] text-zinc-400 tabular-nums">{val.toFixed(2)}x</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={min}
+                                max={max}
+                                step={step}
+                                aria-label={label}
+                                value={val}
+                                onChange={(e) => updateCharacter({ tuning: { ...(character.tuning || {}), [key]: parseFloat(e.target.value) } })}
+                                className="w-full h-1.5 rounded-full accent-white bg-white/12 cursor-pointer"
+                              />
+                            </div>
+                          );
+                        })}
                       </div>
 
                       <div className="space-y-2.5 pt-4 border-t border-white/[0.08]">

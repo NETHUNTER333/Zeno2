@@ -34,8 +34,10 @@ import {
   Search,
   Cpu,
   Upload,
+  Wrench,
 } from 'lucide-react';
 import { ModelSettingsPanel } from './ModelSettingsPanel';
+import { MonidFreeToolsPanel } from './MonidFreeToolsPanel';
 import {
   getStoredLocationPref,
   clearStoredLocationPref,
@@ -90,7 +92,7 @@ import {
   setStoredBackgroundGradientMode,
 } from '../lib/modelGradients';
 
-export type AccountTab = 'profile' | 'models' | 'billing' | 'pricing' | 'chats_projects' | 'preferences' | 'database';
+export type AccountTab = 'profile' | 'models' | 'tools' | 'billing' | 'pricing' | 'chats_projects' | 'preferences' | 'database';
 
 const CANCELLATION_SURVEY_REASONS = [
   {
@@ -1330,9 +1332,10 @@ export const AccountWorkspacePage: React.FC<AccountWorkspacePageProps> = ({
 
   const navItems: { id: AccountTab; label: string; icon: React.ReactNode }[] = [
     { id: 'profile', label: 'Profile & Account', icon: <User className="w-4 h-4" /> },
-    { id: 'models', label: 'Model Settings', icon: <Cpu className="w-4 h-4 text-[#FC4C01]" /> },
-    { id: 'billing', label: 'Billing & Refunds', icon: <Receipt className="w-4 h-4 text-[#FC4C01]" /> },
-    { id: 'pricing', label: 'Plans & Pricing ($3 / $9)', icon: <Zap className="w-4 h-4 text-[#FC4C01]" /> },
+    { id: 'models', label: 'Model Settings', icon: <Cpu className="w-4 h-4" /> },
+    { id: 'tools', label: 'Free Tools', icon: <Wrench className="w-4 h-4" /> },
+    { id: 'billing', label: 'Billing & Refunds', icon: <Receipt className="w-4 h-4" /> },
+    { id: 'pricing', label: 'Plans & Pricing ($3 / $9)', icon: <Zap className="w-4 h-4" /> },
     { id: 'preferences', label: 'App Preferences', icon: <SlidersHorizontal className="w-4 h-4" /> },
     { id: 'chats_projects', label: 'Chat History & Export', icon: <FolderOpen className="w-4 h-4" /> },
   ];
@@ -2675,6 +2678,9 @@ export const AccountWorkspacePage: React.FC<AccountWorkspacePageProps> = ({
                 )}
               </div>
             )}
+
+            {/* Tab: Free Tools (Monid AI) */}
+            {activeTab === 'tools' && <MonidFreeToolsPanel isDark={isDark} />}
 
             {/* Tab: Chats & Projects */}
             {activeTab === 'chats_projects' && (

@@ -1058,6 +1058,13 @@ export async function fallbackPublicWebSearchWithStatus(
           cleanTitle = cleanTitle.slice(0, -(` - ${publisherName}`).length).trim();
         }
         let cleanBody = decodeXmlEntities(contentEncodedRaw || descRaw)
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;|&#160;|\u00a0/gi, ' ')
+          .replace(/&amp;/gi, '&')
+          .replace(/&quot;/gi, '"')
+          .replace(/&#39;|&apos;/gi, "'")
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+          .replace(/^#+\s*/gm, '')
           .replace(/\s+/g, ' ')
           .trim();
         if (publisherName) {
@@ -1895,11 +1902,20 @@ export async function searchWebReliable(
                     domain = new URL(rawUrl).hostname.replace(/^www\./, '');
                   } catch {}
                 }
+                const cleanSnippet = String(item.snippet || '')
+                  .replace(/<[^>]+>/g, ' ')
+                  .replace(/&nbsp;|&#160;|\u00a0/gi, ' ')
+                  .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+                  .replace(/^#+\s*/gm, '')
+                  .replace(/[*_`]+/g, '')
+                  .replace(/\s+/g, ' ')
+                  .trim()
+                  .slice(0, 420);
                 return {
                   position: idx + 1,
                   title: item.title || domain || 'Web Result',
                   url: rawUrl,
-                  snippet: item.snippet || '',
+                  snippet: cleanSnippet,
                   displayed_url: rawUrl,
                   domain,
                   source: domain || 'Keenable',
@@ -1973,7 +1989,14 @@ export async function searchWebReliable(
       const key = normalizeUrlKey(item.url);
       if (!seenUrls.has(key)) {
         seenUrls.add(key);
-        merged.push({ ...item, position: merged.length + 1 });
+        const normalizedSnippet = String(item.snippet || '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;|&#160;|\u00a0/gi, ' ')
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 420);
+        merged.push({ ...item, snippet: normalizedSnippet, position: merged.length + 1 });
       }
     };
 

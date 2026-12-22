@@ -198,7 +198,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose, ini
       amount: isIN ? (billingCycle === 'annual' ? 79 : 99) : (billingCycle === 'annual' ? 2 : 3),
       billingText: billingCycle === 'annual' ? (isIN ? 'Billed ₹949 yearly + GST' : 'Billed $29 yearly ($2.42/mo)') : 'Billed monthly, cancel anytime',
       idleLabel: currentPlan === 'fire' ? 'Switch to Spark' : 'Upgrade to Spark', doneLabel: "You're on Spark",
-      feats: ['1,500 prompts / day', '250 file uploads / day', '750 web searches / day', '100 Deep Research runs / day', '200 Study sessions / day', 'Hitaishi Live 3D Voice Companion (300 turns/day)', 'Spark Reasoning & Vision Models'],
+      feats: ['1,500 prompts / day', '250 file uploads / day', '750 web searches / day', '100 Deep Research runs / day', '200 Study sessions / day', 'Spark Reasoning & Vision Models'],
       featCls: isDark ? 'text-zinc-200' : 'text-zinc-800',
     },
     {
@@ -268,7 +268,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose, ini
               {currentPlan === 'free' ? 'Current Plan' : 'Switch to Free'}
             </button>
             <ul className="space-y-2.5 text-xs">
-              {['5 prompts / day', '3 file uploads / day', '5 web searches / day', '3 Deep Research runs / day', '5 Study sessions / day', 'Hitaishi Live Voice & 3D Companion (Standard)'].map((feat) => (
+              {['5 prompts / day', '3 file uploads / day', '5 web searches / day', '3 Deep Research runs / day', '5 Study sessions / day', 'Hitaishi Live Voice & 3D Companion (15 turns/day)'].map((feat) => (
                 <li key={feat} className="flex items-center gap-2"><Check className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-zinc-400' : 'text-zinc-600'}`} /><span className={isDark ? 'text-zinc-300' : 'text-zinc-700'}>{feat}</span></li>
               ))}
             </ul>

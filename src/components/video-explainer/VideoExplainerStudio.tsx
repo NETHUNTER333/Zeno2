@@ -22,6 +22,7 @@ import {
   Copy,
   Film,
   Terminal,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   VideoPlayer,
@@ -171,6 +172,8 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
   const [genPhaseIdx, setGenPhaseIdx] = useState(0);
   const [isRevising, setIsRevising] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [generatingFrameIds, setGeneratingFrameIds] = useState<string[]>([]);
+  const [isGeneratingAllFrames, setIsGeneratingAllFrames] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
@@ -278,9 +281,76 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(project));
+      // Strip heavy base64 data URLs before persisting to localStorage to avoid quota overflow
+      const lightweight: ExplainerProject = {
+        ...project,
+        scenes: project.scenes.map((s) =>
+          s.generatedImageUrl?.startsWith('data:')
+            ? { ...s, generatedImageUrl: undefined }
+            : s
+        ),
+      };
+      localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(lightweight));
     } catch {}
   }, [project]);
+
+  const handleGenerateFrame = useCallback(
+    async (scene: ExplainerScene): Promise<boolean> => {
+      const prompt =
+        scene.celMeta?.actionPrompt ||
+        `${scene.title}: ${scene.narration}`;
+      setGeneratingFrameIds((prev) => (prev.includes(scene.id) ? prev : [...prev, scene.id]));
+      setError(null);
+      try {
+        const headers = await getAuthHeaders();
+        const res = await apiFetch('/api/video/generate-frame', {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt,
+            styleLock: productionPkg.styleLockPrompt,
+            aspectRatio: '16:9',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.imageUrl) {
+          throw new Error(data?.error || `Frame generation failed (${res.status})`);
+        }
+        setProject((prev) => ({
+          ...prev,
+          scenes: prev.scenes.map((s) =>
+            s.id === scene.id ? { ...s, generatedImageUrl: data.imageUrl } : s
+          ),
+        }));
+        return true;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to generate frame.');
+        return false;
+      } finally {
+        setGeneratingFrameIds((prev) => prev.filter((id) => id !== scene.id));
+      }
+    },
+    [productionPkg.styleLockPrompt]
+  );
+
+  const handleGenerateAllFrames = useCallback(async () => {
+    if (isGeneratingAllFrames || project.scenes.length === 0) return;
+    setIsGeneratingAllFrames(true);
+    setError(null);
+    let generated = 0;
+    try {
+      for (const scene of project.scenes) {
+        const ok = await handleGenerateFrame(scene);
+        if (ok) generated += 1;
+        else break;
+      }
+      if (generated > 0) {
+        setStatusNotice(`Generated ${generated} of ${project.scenes.length} AI keyframes.`);
+      }
+    } finally {
+      setIsGeneratingAllFrames(false);
+    }
+  }, [isGeneratingAllFrames, project.scenes, handleGenerateFrame]);
 
   const copyTextToClipboard = useCallback((key: string, value: string) => {
     try {
@@ -1333,9 +1403,9 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
                 </span>
                 {uniqueSources.length > 0 && (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    {uniqueSources.map((src) => (
+                    {uniqueSources.map((src, idx) => (
                       <a
-                        key={src.domain}
+                        key={`${src.url || src.domain}-${idx}`}
                         href={src.url}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -1441,8 +1511,27 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
 
           {railTab === 'scenes' ? (
             <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <span className={`text-[11px] font-mono tabular-nums ${muted}`}>
+                  {project.scenes.filter((s) => Boolean(s.generatedImageUrl)).length}/{project.scenes.length} AI frames
+                </span>
+                <button
+                  type="button"
+                  disabled={isGeneratingAllFrames || generatingFrameIds.length > 0}
+                  onClick={() => void handleGenerateAllFrames()}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${ctrlIdle}`}
+                >
+                  {isGeneratingAllFrames ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <ImageIcon className="w-3 h-3" />
+                  )}
+                  <span>{isGeneratingAllFrames ? 'Generating…' : 'Generate all frames'}</span>
+                </button>
+              </div>
               {sceneOffsets.map((o, idx) => {
                 const isCurrent = activeSceneEntry?.scene.id === o.scene.id;
+                const isFrameBusy = generatingFrameIds.includes(o.scene.id);
                 const cel = o.scene.celMeta;
                 const figLabel =
                   project.style === 'map-collage'
@@ -1451,47 +1540,81 @@ export const VideoExplainerStudio: React.FC<VideoExplainerStudioProps> = ({
                     ? `SHOT ${String(idx + 1).padStart(2, '0')}${cel?.cameraMove ? ` · ${cel.cameraMove.toUpperCase()}` : ''}`
                     : String(idx + 1).padStart(2, '0');
                 return (
-                  <button
+                  <div
                     key={o.scene.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       voicePlayingSceneRef.current = null;
                       setCurrentTime(o.start);
                     }}
-                    className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer ${
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        voicePlayingSceneRef.current = null;
+                        setCurrentTime(o.start);
+                      }
+                    }}
+                    className={`w-full text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
                       isCurrent
                         ? isDark
-                          ? 'bg-white/[0.08] border-white/30 shadow-xs'
-                          : 'bg-black/[0.05] border-black/30 shadow-xs'
+                          ? 'bg-white/[0.07] border-white/25'
+                          : 'bg-black/[0.04] border-black/25'
                         : isDark
-                        ? 'bg-white/[0.02] border-white/[0.07] hover:bg-white/[0.05] hover:border-white/[0.15]'
-                        : 'bg-white border-black/[0.07] hover:bg-neutral-50 hover:border-black/[0.15]'
+                        ? 'bg-white/[0.02] border-white/[0.07] hover:bg-white/[0.04] hover:border-white/[0.14]'
+                        : 'bg-white border-black/[0.07] hover:bg-neutral-50 hover:border-black/[0.14]'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-xs font-mono tabular-nums mb-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-mono tabular-nums mb-1.5 gap-2">
                       <span
-                        className={`font-semibold ${
-                          isCurrent
-                            ? isDark
-                              ? 'text-white'
-                              : 'text-black'
-                            : muted
+                        className={`font-semibold truncate ${
+                          isCurrent ? (isDark ? 'text-white' : 'text-black') : muted
                         }`}
                       >
                         {figLabel} · {cel?.timeRange || formatTime(o.start)}
                       </span>
                       <span className={muted}>{o.duration}s</span>
                     </div>
+
+                    {o.scene.generatedImageUrl && (
+                      <div className="mb-2.5 rounded-lg overflow-hidden border border-white/10 aspect-video bg-black">
+                        <img
+                          src={o.scene.generatedImageUrl}
+                          alt={o.scene.title}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
+
                     <div className="text-xs sm:text-[13px] font-semibold leading-snug">
                       {o.scene.title}
                     </div>
-                    <p className={`text-xs leading-relaxed mt-1.5 ${muted}`}>{o.scene.narration}</p>
+                    <p className={`text-xs leading-relaxed mt-1 ${muted}`}>{o.scene.narration}</p>
                     {cel?.actionPrompt && (
                       <p className={`text-[11px] font-mono leading-relaxed mt-2 pt-2 border-t ${bdr} ${muted}`}>
-                        Prompt: “{cel.actionPrompt}”
+                        {cel.actionPrompt}
                       </p>
                     )}
-                  </button>
+
+                    <div className={`mt-2.5 pt-2 border-t flex items-center justify-end ${bdr}`}>
+                      <button
+                        type="button"
+                        disabled={isFrameBusy || isGeneratingAllFrames}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleGenerateFrame(o.scene);
+                        }}
+                        className={`h-7 px-2.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 ${ctrlIdle}`}
+                      >
+                        {isFrameBusy ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <ImageIcon className="w-3 h-3" />
+                        )}
+                        <span>{isFrameBusy ? 'Rendering…' : o.scene.generatedImageUrl ? 'Regenerate' : 'Generate frame'}</span>
+                      </button>
+                    </div>
+                  </div>
                 );
               })}
             </div>

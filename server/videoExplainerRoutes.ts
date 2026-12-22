@@ -1,6 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { GoogleGenAI } from '@google/genai';
 import { validateSafePublicUrl } from './config';
 import {
   SYSTEM_EXPLAINER_DIRECTOR_PROMPT,
@@ -493,4 +494,65 @@ export function registerVideoExplainerRoutes(
       }
     }
   );
+
+  // POST /api/video/generate-frame — Real keyframe image generation for Video Studio scenes
+  app.post('/api/video/generate-frame', async (req, res) => {
+    try {
+      const prompt = String(req.body?.prompt || '').trim();
+      if (!prompt) {
+        return res.status(400).json({ success: false, error: 'Scene visual prompt is required.' });
+      }
+      const styleLock = String(req.body?.styleLock || '').trim();
+      const aspectRatioRaw = String(req.body?.aspectRatio || '16:9').trim();
+      const aspectRatio: '16:9' | '9:16' = aspectRatioRaw === '9:16' ? '9:16' : '16:9';
+
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (!apiKey) {
+        return res.status(503).json({
+          success: false,
+          error: 'GEMINI_API_KEY is not configured. Add it in Settings → Secrets to generate scene frames.',
+        });
+      }
+
+      const fullPrompt = [
+        styleLock ? `Style lock: ${styleLock}` : '',
+        `Scene composition (${aspectRatio}): ${prompt}`,
+        'No watermarks, no UI overlays, no text logos, cinematic framing.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash-image',
+        contents: fullPrompt,
+        config: {
+          responseModalities: ['IMAGE', 'TEXT'],
+        },
+      });
+
+      const parts = response?.candidates?.[0]?.content?.parts || [];
+      const imgPart = parts.find((p: any) => p?.inlineData?.data && p?.inlineData?.mimeType);
+      if (!imgPart?.inlineData?.data) {
+        return res.status(502).json({
+          success: false,
+          error: 'Image model returned no visual data for this frame. Try adjusting the prompt.',
+        });
+      }
+
+      const mimeType = String(imgPart.inlineData.mimeType || 'image/png');
+      const imageUrl = `data:${mimeType};base64,${imgPart.inlineData.data}`;
+      return res.json({ success: true, imageUrl, mimeType, aspectRatio });
+    } catch (err: any) {
+      console.error('[VideoGenerateFrame] Error:', err?.message || err);
+      return res.status(502).json({
+        success: false,
+        error: err?.message || 'Failed to generate scene frame image.',
+      });
+    }
+  });
 }

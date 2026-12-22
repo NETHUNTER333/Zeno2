@@ -47,6 +47,7 @@ import { Sidebar, ChatThread } from './components/Sidebar';
 import type { AccountTab } from './components/AccountWorkspacePage';
 import { YouTubeVideoInfo } from './types';
 import { UserAccountStore } from './lib/userAccountStore';
+import { SavedItemsStore, buildFullUserContextSnapshot } from './lib/savedItemsStore';
 import { StudyLoopStore } from './lib/studyLoopStore';
 import type { PdfStudioTab } from './components/InbuiltPdfViewer';
 import type { GrowthHubTab } from './components/KinichGrowthHubModal';
@@ -141,7 +142,11 @@ const VideoGenerateModal = lazyWithRetry(() =>
     default: m.VideoGenerateModal,
   }))
 );
-import { AgentSkillsConnectorsModal } from './components/AgentSkillsConnectorsModal';
+const AgentSkillsConnectorsModal = lazyWithRetry(() =>
+  import('./components/AgentSkillsConnectorsModal').then((m) => ({
+    default: m.AgentSkillsConnectorsModal,
+  }))
+);
 import { getComposioSessionConfig } from './lib/workspaceToken';
 import { DeleteThreadConfirmDialog, DeleteThreadTarget } from './components/DeleteThreadConfirmDialog';
 import {
@@ -172,7 +177,9 @@ import {
   setStoredBackgroundGradientMode,
 } from './lib/modelGradients';
 
-import { Signup1 } from './components/ui/signup-1';
+const Signup1 = lazyWithRetry(() =>
+  import('./components/ui/signup-1').then((m) => ({ default: m.Signup1 }))
+);
 import {
   LegalAndInfoPages,
   LegalPageRoute,
@@ -1157,6 +1164,7 @@ export default function App() {
         });
         if (!user.isAnonymous) {
           StudyLoopStore.syncFromFirestore().catch(() => {});
+          SavedItemsStore.syncFromFirestore().catch(() => {});
         }
         try {
           const remoteThreads = await loadUserChatThreadsFromFirestore();
@@ -1658,6 +1666,8 @@ export default function App() {
                   arxivPapers: Array.isArray(data.arxivPapers) && data.arxivPapers.length > 0 ? data.arxivPapers : undefined,
                   githubRepos: Array.isArray(data.githubRepos) && data.githubRepos.length > 0 ? data.githubRepos : undefined,
                   xPosts: Array.isArray(data.xPosts) && data.xPosts.length > 0 ? data.xPosts : undefined,
+                  redditPosts: Array.isArray(data.redditPosts) && data.redditPosts.length > 0 ? data.redditPosts : undefined,
+                  socialPosts: Array.isArray(data.socialPosts) && data.socialPosts.length > 0 ? data.socialPosts : undefined,
                   searchQueries:
                     Array.isArray(data.searchQueries) && data.searchQueries.length > 0
                       ? data.searchQueries
@@ -2514,6 +2524,7 @@ export default function App() {
             maskProviderIdentity: userPersonalization?.maskProviderIdentity,
           },
           pinnedInsights: UserAccountStore.getBookmarks().slice(0, 10),
+          userContextSnapshot: buildFullUserContextSnapshot(standaloneSearchQuery || ''),
           subscriptionPlan: UserAccountStore.getNormalizedPlan(),
           clientUsage: UserAccountStore.getUsage(),
           location: getEffectiveLocationPayload(),
@@ -3167,6 +3178,7 @@ export default function App() {
             };
           })(),
           pinnedInsights: UserAccountStore.getBookmarks().slice(0, 10),
+          userContextSnapshot: buildFullUserContextSnapshot(''),
           subscriptionPlan: UserAccountStore.getNormalizedPlan(),
           clientUsage: UserAccountStore.getUsage(),
         }),
@@ -3380,6 +3392,7 @@ export default function App() {
             };
           })(),
           pinnedInsights: UserAccountStore.getBookmarks().slice(0, 10),
+          userContextSnapshot: buildFullUserContextSnapshot(''),
           subscriptionPlan: UserAccountStore.getNormalizedPlan(),
           clientUsage: UserAccountStore.getUsage(),
         }),
@@ -3477,7 +3490,9 @@ export default function App() {
           />
         </div>
       ) : !isSignedIn ? (
-        <Signup1 isDark={isDark} onSuccess={() => setIsSignedIn(true)} />
+        <Suspense fallback={<RouteSkeleton isDark={isDark} />}>
+          <Signup1 isDark={isDark} onSuccess={() => setIsSignedIn(true)} />
+        </Suspense>
       ) : (
         <>
           {/* Collapsible Sidebar */}
@@ -4844,19 +4859,21 @@ export default function App() {
         </Suspense>
       )}
       {isSkillsConnectorsOpen && (
-        <AgentSkillsConnectorsModal
-          isOpen={isSkillsConnectorsOpen}
-          onClose={() => setIsSkillsConnectorsOpen(false)}
-          isDark={isDark}
-          selectedModelName={`${selectedModel.name} (${selectedModel.geminiModel || selectedModel.id})`}
-          onRunAgentPrompt={(promptText) => {
-            if (!agentMode) {
-              setAgentMode('auto');
-            }
-            setCurrentView('chat');
-            void handleSend(promptText);
-          }}
-        />
+        <Suspense fallback={<ModalSkeleton isDark={isDark} />}>
+          <AgentSkillsConnectorsModal
+            isOpen={isSkillsConnectorsOpen}
+            onClose={() => setIsSkillsConnectorsOpen(false)}
+            isDark={isDark}
+            selectedModelName={`${selectedModel.name} (${selectedModel.geminiModel || selectedModel.id})`}
+            onRunAgentPrompt={(promptText) => {
+              if (!agentMode) {
+                setAgentMode('auto');
+              }
+              setCurrentView('chat');
+              void handleSend(promptText);
+            }}
+          />
+        </Suspense>
       )}
     </div>
     </>

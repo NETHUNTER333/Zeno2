@@ -276,12 +276,49 @@ function WebSearch({
   const reduced = !!useReducedMotion();
   const [openState, setOpenState] = useState(defaultOpen);
   const [expanded, setExpanded] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
+  const highlightTimeoutRef = useRef<number | null>(null);
   const [measureRef, labelWidth] = useSize<HTMLSpanElement>("width");
 
   const searching = status === "searching";
   const isOpen = open ?? openState;
   const count = sources.length;
   const activeQuery = query ?? searchQuery;
+
+  useEffect(() => {
+    const handleHighlightSource = (e: Event) => {
+      const detail = (e as CustomEvent<{ messageId?: string; index?: number }>).detail;
+      if (!detail || typeof detail.index !== "number") return;
+      if (messageId && detail.messageId && detail.messageId !== messageId) return;
+      const targetIdx = detail.index;
+      if (open === undefined) setOpenState(true);
+      onOpenChange?.(true);
+      if (targetIdx >= COLUMNS) {
+        setExpanded(true);
+      }
+      setHighlightedIndex(targetIdx);
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+      window.setTimeout(() => {
+        const cardId = messageId ? `src-${messageId}-${targetIdx}` : `src-${targetIdx}`;
+        const el = document.getElementById(cardId);
+        if (el && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 20);
+      highlightTimeoutRef.current = window.setTimeout(() => {
+        setHighlightedIndex(null);
+      }, 2000);
+    };
+    window.addEventListener("kinich-highlight-source", handleHighlightSource);
+    return () => {
+      window.removeEventListener("kinich-highlight-source", handleHighlightSource);
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+    };
+  }, [messageId, open, onOpenChange]);
 
   const ring = Math.min(
     1,
@@ -406,7 +443,7 @@ function WebSearch({
               <AnimatePresence mode="popLayout">
                 {shown.map((source, i) =>
                   cell(
-                    source.id || `${source.url}-${i}`,
+                    `${source.id || source.url || "source"}-${i}`,
                     i,
                     <SourceCard
                       source={source}
@@ -414,6 +451,7 @@ function WebSearch({
                       linked={linked}
                       onSelect={onSelectCitation}
                       messageId={messageId}
+                      highlighted={highlightedIndex === (source.position ?? i + 1)}
                     />,
                   ),
                 )}
@@ -521,12 +559,14 @@ function SourceCard({
   linked,
   onSelect,
   messageId,
+  highlighted = false,
 }: {
   source: WebSource;
   index: number;
   linked: boolean;
   onSelect?: (source: WebSearchSource) => void;
   messageId?: string;
+  highlighted?: boolean;
 }) {
   const isGitHub = Boolean(extractGitHubUsername(source.url));
   const cardId = messageId ? `src-${messageId}-${index}` : `src-${index}`;
@@ -548,6 +588,7 @@ function SourceCard({
         CARD_SHELL,
         "group justify-between transition-all duration-200",
         !linked && !onSelect && "cursor-default",
+        highlighted && "!border-[#FC4C01] ring-2 ring-[#FC4C01]",
       )}
     >
       <span className="line-clamp-2 text-[12px] sm:text-[12.5px] font-semibold leading-[16.5px] text-[#18181b] transition-colors group-hover:text-black dark:text-white/90 dark:group-hover:text-white">
@@ -699,7 +740,7 @@ function FaviconStack({
       <AnimatePresence initial={false}>
         {shown.map((source, i) => (
           <motion.span
-            key={source.id || `${source.url}-${i}`}
+            key={`${source.id || source.url || "source"}-${i}`}
             // the separator is a plate in the surface color, so the icon's soft edge blends into it instead of leaving a seam
             className="relative rounded-full bg-[#F4F4F9] p-[2px] transition-colors group-hover:bg-white dark:bg-[#1C1C1C] dark:group-hover:bg-[#232323]"
             style={{ zIndex: STACK - i, marginLeft: i === 0 ? 0 : -overlap }}
@@ -953,6 +994,13 @@ function WebSearchCitation({
       updatePosition();
     }
     set(nextOpen, 0);
+    if (typeof window !== "undefined" && index !== undefined) {
+      window.dispatchEvent(
+        new CustomEvent("kinich-highlight-source", {
+          detail: { messageId: _messageId, index },
+        }),
+      );
+    }
     if (ghUser && onOpenModal && nextOpen) {
       onOpenModal(source);
     }

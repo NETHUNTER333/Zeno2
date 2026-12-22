@@ -16,6 +16,10 @@ import {
   setComposioSessionConfig,
   subscribeConnectorState,
 } from '../lib/workspaceToken';
+import { MonidFreeToolsPanel } from './MonidFreeToolsPanel';
+import { AgentSwarmControls } from './AgentSwarmControls';
+import { AnatomyStudioPanel } from './AnatomyStudioPanel';
+import { AgentRuntimePanel } from './AgentRuntimePanel';
 
 export interface AgentSkillItem {
   id: string;
@@ -40,11 +44,12 @@ interface AgentSkillsConnectorsModalProps {
   onRunAgentPrompt?: (prompt: string) => void;
 }
 
-type ModalTab = 'skills' | 'workspace' | 'mcp';
+type ModalTab = 'skills' | 'anatomy' | 'tools' | 'runtime' | 'workspace' | 'mcp';
 type DataProvider = 'flovia' | 'mindcase' | 'composio';
 type WorkspaceService = 'calendar' | 'gmail' | 'tasks' | 'drive';
 
 const SKILL_TITLE_MAP: Record<string, string> = {
+  anatomy: 'Anatomy Isometric Studio',
   'academic-deep-research': 'Academic Research',
   mindcase: 'Web Data (Flovia + Mindcase)',
   'workspace-calendar-gmail': 'Google Workspace',
@@ -161,7 +166,6 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
   const [composioUrl, setComposioUrl] = useState<string>(
     initialComposio.mcpUrl || 'https://connect.composio.dev/mcp'
   );
-  const [composioKey, setComposioKey] = useState<string>(initialComposio.apiKey || '');
   const [testingMcp, setTestingMcp] = useState(false);
   const [mcpResult, setMcpResult] = useState<{
     connected: boolean;
@@ -318,7 +322,7 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
     setTestingMcp(true);
     setMcpResult(null);
     if (!overrideUrl) {
-      setComposioSessionConfig({ apiKey: composioKey || null, mcpUrl: endpoint });
+      setComposioSessionConfig({ apiKey: null, mcpUrl: endpoint });
     }
     try {
       const headers = await getAuthHeaders();
@@ -327,7 +331,6 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
         headers,
         body: JSON.stringify({
           mcpUrl: endpoint,
-          apiKey: !overrideUrl && composioKey.trim() ? composioKey.trim() : undefined,
         }),
       });
       setMcpResult(await res.json());
@@ -442,15 +445,18 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
         <div className="px-5 pb-3.5 shrink-0">
           <div
             role="tablist"
-            className={`grid grid-cols-3 gap-1 p-1 rounded-xl ${
+            className={`grid grid-cols-6 gap-1 p-1 rounded-xl ${
               isDark ? 'bg-white/[0.06]' : 'bg-neutral-100'
             }`}
           >
             {(
               [
-                { id: 'skills' as const, label: installedSkills.length > 0 ? `Skills · ${enabledCount}` : 'Skills' },
-                { id: 'workspace' as const, label: 'Workspace' },
-                { id: 'mcp' as const, label: 'Data & MCP' },
+                { id: 'skills' as const, label: installedSkills.length > 0 ? `Skills·${enabledCount}` : 'Skills' },
+                { id: 'anatomy' as const, label: 'Anatomy' },
+                { id: 'tools' as const, label: 'Tools' },
+                { id: 'runtime' as const, label: 'Memory' },
+                { id: 'workspace' as const, label: 'Drive' },
+                { id: 'mcp' as const, label: 'MCP' },
               ]
             ).map((tab) => {
               const active = activeTab === tab.id;
@@ -487,6 +493,10 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
           {/* TAB 1: SKILLS */}
           {activeTab === 'skills' && (
             <>
+              <div className={`p-4 rounded-2xl border ${subtleSurface}`}>
+                <AgentSwarmControls isDark={isDark} compact />
+              </div>
+
               {/* Compact Add Skill Bar */}
               <div className="space-y-2">
                 <div className="flex gap-2">
@@ -946,18 +956,9 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
                         placeholder="https://connect.composio.dev/mcp"
                         className={`w-full h-10 px-3 rounded-xl border text-xs outline-none transition-colors ${inputClass}`}
                       />
-                    </div>
-                    <div>
-                      <label className={`block text-xs font-medium mb-1 ${mutedText}`}>
-                        Bearer token (optional, session only)
-                      </label>
-                      <input
-                        type="password"
-                        value={composioKey}
-                        onChange={(e) => setComposioKey(e.target.value)}
-                        placeholder="Paste token if your endpoint requires auth"
-                        className={`w-full h-10 px-3 rounded-xl border text-xs outline-none transition-colors ${inputClass}`}
-                      />
+                      <p className={`text-[11px] mt-1.5 ${mutedText}`}>
+                        Authentication tokens are managed server-side via environment secrets.
+                      </p>
                     </div>
                   </div>
 
@@ -980,7 +981,7 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
                         type="button"
                         onClick={() => {
                           setComposioSessionConfig({
-                            apiKey: composioKey || null,
+                            apiKey: null,
                             mcpUrl: composioUrl,
                           });
                           onRunAgentPrompt(
@@ -1041,6 +1042,12 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
               )}
             </>
           )}
+          {/* TAB: ANATOMY ISOMETRIC STUDIO */}
+          {activeTab === 'anatomy' && <AnatomyStudioPanel isDark={isDark} />}
+          {/* TAB: MONID FREE TOOLS */}
+          {activeTab === 'tools' && <MonidFreeToolsPanel isDark={isDark} compact />}
+          {/* TAB: AGENTMEMORY & SMOLVM RUNTIME */}
+          {activeTab === 'runtime' && <AgentRuntimePanel isDark={isDark} />}
         </div>
       </div>
     </div>

@@ -5,8 +5,6 @@ import {
   Copy,
   Check,
   RotateCcw,
-  ThumbsUp,
-  ThumbsDown,
   Pencil,
   ExternalLink,
   Play,
@@ -81,6 +79,7 @@ import { WebSearch, WebSearchCitation, CitationModal, WebSearchSource } from './
 import { LoadingBreadcrumb } from './ui/animated-loading-svg-text-shimmer';
 import { ThinkingOrb } from 'thinking-orbs';
 import { XPostCard } from './XPostCard';
+import { RedditPostCard, SocialPostCard } from './SocialAndMediaCards';
 import { extractSocialMeta, sourceToXPost } from '../lib/socialEnricher';
 import {
   StreamingText,
@@ -229,7 +228,6 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
   nsfwMode = false,
 }) => {
   const [copied, setCopied] = useState(false);
-  const [reaction, setReaction] = useState<'good' | 'bad' | null>(null);
   const [isPinned, setIsPinned] = useState<boolean>(() =>
     UserAccountStore.getBookmarks().some((b) => b.messageId === message.id)
   );
@@ -1827,16 +1825,26 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
               (message.isStreaming && !cleanedContent && message.loadingMode === 'search')) && (
             <WebSearch
               messageId={message.id}
-              sources={(orderedMessageSources || []).map((s, idx) => ({
-                id: s.url || `source-${idx}`,
-                title: s.title,
-                url: s.url,
-                snippet: s.snippet,
-                domain: s.domain,
-                position: s.position || idx + 1,
-                date: s.date,
-                socialMeta: s.socialMeta,
-              }))}
+              sources={(() => {
+                const seen = new Set<string>();
+                const deduped = (orderedMessageSources || []).filter((s) => {
+                  const norm = String(s.url || '').trim().toLowerCase().replace(/\/+$/, '');
+                  if (!norm) return true;
+                  if (seen.has(norm)) return false;
+                  seen.add(norm);
+                  return true;
+                });
+                return deduped.map((s, idx) => ({
+                  id: `${s.url || 'source'}-${idx}`,
+                  title: s.title,
+                  url: s.url,
+                  snippet: s.snippet,
+                  domain: s.domain,
+                  position: s.position || idx + 1,
+                  date: s.date,
+                  socialMeta: s.socialMeta,
+                }));
+              })()}
               status={
                 message.isStreaming &&
                 !cleanedContent &&
@@ -2564,13 +2572,67 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {uniquePosts.map((post) => (
-                    <XPostCard key={post.id || post.url} post={post} isDark={isDark} />
+                  {uniquePosts.map((post, pIdx) => (
+                    <XPostCard key={`${post.id || post.url}-${pIdx}`} post={post} isDark={isDark} />
                   ))}
                 </div>
               </div>
             );
           })()}
+
+          {/* Pulled Reddit Posts & Top Comments in Normal Chat */}
+          {message.redditPosts && message.redditPosts.length > 0 && (
+            <div className={`mt-3 pt-2.5 border-t ${isDark ? 'border-[#1f1f1f]' : 'border-[#e5e5e5]'}`}>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className={`text-[11px] font-semibold ${isDark ? 'text-white' : 'text-black'}`}>
+                  Reddit Threads ({message.redditPosts.length})
+                </span>
+                <span className={`text-[10px] ${isDark ? 'text-[#666666]' : 'text-[#8a8a8a]'}`}>
+                  Live Posts &amp; Comments
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                {message.redditPosts.map((rPost: any, rIdx: number) => (
+                  <div key={`${rPost.id || rPost.url}-${rIdx}`} className="space-y-1.5">
+                    <RedditPostCard post={rPost} isDark={isDark} />
+                    {Array.isArray(rPost.topComments) && rPost.topComments.length > 0 && (
+                      <div
+                        className={`ml-3 pl-3 border-l space-y-1.5 ${
+                          isDark ? 'border-white/[0.12] text-neutral-300' : 'border-neutral-300 text-neutral-700'
+                        }`}
+                      >
+                        <div className={`text-[10px] uppercase tracking-wide ${isDark ? 'text-neutral-500' : 'text-neutral-500'}`}>
+                          Top comments
+                        </div>
+                        {rPost.topComments.slice(0, 4).map((c: any, ci: number) => (
+                          <div key={ci} className="text-[11.5px] leading-relaxed">
+                            <span className="font-medium">u/{c.author}:</span>{' '}
+                            <span>{c.text}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Pulled YouTube / TikTok / LinkedIn Posts in Normal Chat */}
+          {message.socialPosts && message.socialPosts.length > 0 && (
+            <div className={`mt-3 pt-2.5 border-t ${isDark ? 'border-[#1f1f1f]' : 'border-[#e5e5e5]'}`}>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className={`text-[11px] font-semibold ${isDark ? 'text-white' : 'text-black'}`}>
+                  Social &amp; Video Posts ({message.socialPosts.length})
+                </span>
+              </div>
+              <div className="space-y-2">
+                {message.socialPosts.map((sPost: any, sIdx: number) => (
+                  <SocialPostCard key={`${sPost.id || sPost.url}-${sIdx}`} post={sPost} isDark={isDark} />
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Compact Side-Scrollable Video Cards & Pop-Up Video Player Modal */}
           {message.videos && message.videos.length > 0 && (
@@ -3079,48 +3141,6 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                       <span>Regenerate</span>
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setReaction((prev) => (prev === 'good' ? null : 'good'));
-                      setShowActionsOnTap(false);
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 min-h-[38px] rounded-[10px] text-[13px] leading-tight font-medium whitespace-nowrap transition-all duration-150 cursor-pointer text-left active:scale-[0.98] ${
-                      reaction === 'good'
-                        ? isDark
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-emerald-500/10 text-emerald-700'
-                        : isDark
-                        ? 'hover:bg-white/[0.09] active:bg-white/[0.15]'
-                        : 'hover:bg-black/[0.05] active:bg-black/[0.09]'
-                    }`}
-                  >
-                    <ThumbsUp className={`w-[15px] h-[15px] opacity-85 stroke-[1.85] shrink-0 ${reaction === 'good' ? 'fill-current opacity-100' : ''}`} />
-                    <span>Like</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setReaction((prev) => (prev === 'bad' ? null : 'bad'));
-                      setShowActionsOnTap(false);
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 min-h-[38px] rounded-[10px] text-[13px] leading-tight font-medium whitespace-nowrap transition-all duration-150 cursor-pointer text-left active:scale-[0.98] ${
-                      reaction === 'bad'
-                        ? isDark
-                          ? 'bg-amber-500/15 text-amber-300'
-                          : 'bg-amber-500/10 text-amber-700'
-                        : isDark
-                        ? 'hover:bg-white/[0.09] active:bg-white/[0.15]'
-                        : 'hover:bg-black/[0.05] active:bg-black/[0.09]'
-                    }`}
-                  >
-                    <ThumbsDown className={`w-[15px] h-[15px] opacity-85 stroke-[1.85] shrink-0 ${reaction === 'bad' ? 'fill-current opacity-100' : ''}`} />
-                    <span>Dislike</span>
-                  </button>
 
                   <button
                     type="button"

@@ -15,7 +15,7 @@
         "@capacitor/core": "^8.6.2",
         "@fontsource-variable/geist": "^5.3.0",
         "@google/genai": "^2.30.0",
-        "@livliv-dev/player": "^0.5.1",
+        "@livliv-dev/player": "0.7.2",
         "@pixiv/three-vrm": "^3.5.5",
         "@pixiv/three-vrm-animation": "^3.6.0",
         "@sentry/node": "^11.10.0",
@@ -380,7 +380,7 @@
 
     "@keyv/serialize": ["@keyv/serialize@1.1.1", "", {}, "sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA=="],
 
-    "@livliv-dev/player": ["@livliv-dev/player@0.5.1", "", { "peerDependencies": { "@mediapipe/tasks-vision": "1.1.1", "@pixiv/three-vrm": "^3.5.5", "three": ">=0.170.0" }, "optionalPeers": ["@mediapipe/tasks-vision", "@pixiv/three-vrm", "three"] }, "sha512-zwYjwNIKhBHxkz4P2ebLDv5F8reKp5Gr/YgYzyht6sjhzv6eQGzMDXqpP6bsz6rti+zpckJlpFHHtFIU/krQkg=="],
+    "@livliv-dev/player": ["@livliv-dev/player@0.7.2", "", { "peerDependencies": { "@mediapipe/tasks-vision": "1.1.1", "@pixiv/three-vrm": "^3.5.5", "three": ">=0.170.0" }, "optionalPeers": ["@mediapipe/tasks-vision", "@pixiv/three-vrm", "three"] }, "sha512-ncL2PhVljoxlA5nmqugVPv0PwuyvzEtW8XNY7Ki5Sm1uRIcDQ0OcjdLgvVudjiyP9MIMJsJbMun1fUDKIYqtIg=="],
 
     "@napi-rs/canvas": ["@napi-rs/canvas@1.0.11", "", { "optionalDependencies": { "@napi-rs/canvas-android-arm64": "1.0.11", "@napi-rs/canvas-darwin-arm64": "1.0.11", "@napi-rs/canvas-darwin-x64": "1.0.11", "@napi-rs/canvas-linux-arm-gnueabihf": "1.0.11", "@napi-rs/canvas-linux-arm64-gnu": "1.0.11", "@napi-rs/canvas-linux-arm64-musl": "1.0.11", "@napi-rs/canvas-linux-riscv64-gnu": "1.0.11", "@napi-rs/canvas-linux-x64-gnu": "1.0.11", "@napi-rs/canvas-linux-x64-musl": "1.0.11", "@napi-rs/canvas-win32-arm64-msvc": "1.0.11", "@napi-rs/canvas-win32-x64-msvc": "1.0.11" } }, "sha512-vt5tog1cr+QKadIddGe+3LrcX0EmjEd0izF717Uwf92mBmgYfq2XRmL2r4bZU40spB69exxhrBn9I91HYEr/7w=="],
 
