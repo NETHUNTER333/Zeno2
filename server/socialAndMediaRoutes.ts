@@ -524,28 +524,41 @@ export function createSocialAndMediaRouter(fetchImpl: typeof fetch = fetch): Rou
   // POST /api/media/pull — Stream real MP4 or ffmpeg-transcoded MP3 from allowlisted/safe public media URLs
   router.post('/api/media/pull', async (req: Request, res: Response) => {
     const rawUrl = String(req.body?.url || '').trim();
+    const rawMediaUrl = String(req.body?.mediaUrl || '').trim();
     const format: 'mp4' | 'mp3' = String(req.body?.format || 'mp4').toLowerCase() === 'mp3' ? 'mp3' : 'mp4';
 
-    const safe = validateSafePublicHttpUrl(rawUrl);
+    const safe = validateSafePublicHttpUrl(rawUrl || rawMediaUrl);
     if (!safe) {
       return res.status(400).json({ ok: false, error: 'Enter a valid public https:// or http:// URL.' });
     }
 
     let resolvedMediaUrl: URL | null = null;
-    const xParsed = parseXStatusUrl(rawUrl);
+    const xParsed = rawUrl ? parseXStatusUrl(rawUrl) : null;
     if (xParsed) {
       const post = await resolveXPost(xParsed.handle, xParsed.id, rawUrl, fetchImpl);
       const video = post?.media.find((m) => m.type === 'video' || m.type === 'gif');
-      if (!video) {
-        return res.status(404).json({ ok: false, error: 'No video found on this X post.' });
+      if (video) {
+        resolvedMediaUrl = validateSafePublicHttpUrl(video.url);
       }
-      resolvedMediaUrl = validateSafePublicHttpUrl(video.url);
-    } else if (parseYouTubeId(rawUrl)) {
+    }
+
+    if (!resolvedMediaUrl && rawMediaUrl) {
+      const safeDirect = validateSafePublicHttpUrl(rawMediaUrl);
+      if (
+        safeDirect &&
+        (/\.(mp4|webm|mov|m4v|mp3|m4a|wav)(\?|$)/i.test(safeDirect.pathname) ||
+          /video\.twimg\.com|v\.redd\.it|pbs\.twimg\.com/i.test(safeDirect.hostname))
+      ) {
+        resolvedMediaUrl = safeDirect;
+      }
+    }
+
+    if (!resolvedMediaUrl && parseYouTubeId(rawUrl)) {
       return res.status(422).json({
         ok: false,
         error: 'Direct YouTube MP4/MP3 extraction is unavailable without yt-dlp. Use an X video post URL or a direct .mp4/.mp3/.webm link.',
       });
-    } else if (isDirectMediaPath(safe.pathname).isDirect) {
+    } else if (!resolvedMediaUrl && isDirectMediaPath(safe.pathname).isDirect) {
       resolvedMediaUrl = safe;
     }
 

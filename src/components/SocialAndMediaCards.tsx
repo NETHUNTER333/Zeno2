@@ -16,6 +16,7 @@ import { apiFetch } from '../lib/apiBase';
 import { getAuthHeaders } from '../lib/firebase';
 import { downloadPostArchive } from '../lib/postDownloader';
 import { SavedItemsStore } from '../lib/savedItemsStore';
+import { XMediaPlayer } from './XMediaPlayer';
 
 export interface XPostItem {
   platform: 'x';
@@ -186,25 +187,25 @@ export const XPostCard: React.FC<{
         {/* Post Body */}
         <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">{post.text}</p>
 
-        {/* Native Media Grid (no embeds) */}
+        {/* Native Media Grid (X-style inline video player with download button) */}
         {post.media.length > 0 && (
           <div className={`grid gap-2 ${post.media.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
             {post.media.slice(0, 4).map((m, idx) => (
-              <div key={idx} className="rounded-lg overflow-hidden border border-white/10 bg-black">
+              <div key={idx} className="rounded-2xl overflow-hidden bg-black">
                 {m.type === 'video' || m.type === 'gif' ? (
-                  <video
+                  <XMediaPlayer
                     src={m.url}
                     poster={m.thumbnailUrl}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    className="w-full max-h-72 object-contain bg-black"
+                    sourcePageUrl={post.url}
+                    title={`${post.authorHandle}-${post.id}`}
+                    durationHintSec={m.durationSec}
+                    isGif={m.type === 'gif'}
                   />
                 ) : (
                   <img
                     src={m.url}
                     alt="Post media"
-                    className="w-full max-h-72 object-cover"
+                    className="w-full max-h-80 object-cover border border-white/10 rounded-2xl"
                     loading="lazy"
                   />
                 )}

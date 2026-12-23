@@ -1,10 +1,17 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import {
   ArrowLeft,
+  BadgeCheck,
   Copy,
   Check,
+  Download,
+  Eye,
+  Heart,
   Loader2,
   ExternalLink,
+  MessageCircle,
+  Play,
+  Repeat2,
   X,
   ChevronRight,
   ChevronDown,
@@ -16,9 +23,11 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
+import { apiFetch } from '../lib/apiBase';
 import { getAuthHeaders } from '../lib/firebase';
 import { extractYouTubeIdFromInput } from '../lib/youtube';
 import { CodeBlockSkeleton } from './Skeleton';
+import { XMediaPlayer } from './XMediaPlayer';
 
 const PeleDiagram = lazy(() =>
   import('./PeleDiagram').then((m) => ({ default: m.PeleDiagram }))
@@ -38,6 +47,15 @@ interface ExtractedLink {
   url: string;
 }
 
+interface ExtractedMediaItem {
+  type: 'photo' | 'video' | 'gif';
+  url: string;
+  thumbnailUrl?: string;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+}
+
 interface ExtractedPageStats {
   stars?: number;
   forks?: number;
@@ -53,6 +71,10 @@ interface ExtractedPageStats {
   score?: number;
   commentsCount?: number;
   videoId?: string;
+  videoUrl?: string;
+  authorAvatar?: string;
+  verified?: boolean;
+  mediaItems?: ExtractedMediaItem[];
   durationSec?: number;
   views?: number;
   likes?: number;
@@ -219,6 +241,52 @@ function formatCompactDuration(sec: number): string {
     : `${m}:${String(r).padStart(2, '0')}`;
 }
 
+function formatCompactCount(num?: number): string {
+  if (typeof num !== 'number' || !Number.isFinite(num)) return '';
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(num >= 10_000_000 ? 0 : 1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(num >= 10_000 ? 0 : 1)}K`;
+  return num.toLocaleString();
+}
+
+function formatDisplayDate(raw?: string): string {
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw.slice(0, 12);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function cleanAuthorDisplayName(rawAuthor: string, handle?: string): string {
+  const cleaned = String(rawAuthor || '')
+    .replace(/\s*\(@[^)]+\)\s*$/g, '')
+    .replace(/[\u200B-\u200D\uFEFF\u2060]/g, '')
+    .trim();
+  const hasReadable = /[A-Za-z0-9\p{L}\p{N}]/u.test(cleaned);
+  if (hasReadable) return cleaned;
+  if (handle) return `@${handle.replace(/^@+/, '')}`;
+  return 'X User';
+}
+
+function extractXBodyFromMarkdown(md: string): string {
+  if (!md) return '';
+  const separatorIdx = md.indexOf('\n---\n');
+  let body = separatorIdx >= 0 ? md.slice(separatorIdx + 5) : md;
+  body = body
+    .replace(/^\*\*Attached Video\*\*:\s*\[[^\]]*\]\([^)]*\)\s*$/gim, '')
+    .replace(/^!\[[^\]]*\]\([^)]*\)\s*$/gim, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return body;
+}
+
+function sanitizeVideoFilename(input: string): string {
+  const clean = String(input || '')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .slice(0, 48);
+  return clean || 'kinich-video';
+}
+
 function loadRecentExtracts(): RecentExtractedEntry[] {
   try {
     const raw = localStorage.getItem(RECENT_EXTRACTS_STORAGE_KEY);
@@ -279,6 +347,7 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
   const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>('md');
   const [showFileTree, setShowFileTree] = useState<boolean>(true);
   const [showVideoEmbed, setShowVideoEmbed] = useState<boolean>(false);
+  const [cardDownloadState, setCardDownloadState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
   const [linkFilter, setLinkFilter] = useState<string>('');
   const [duration, setDuration] = useState<number | null>(null);
   const [recentExtracts, setRecentExtracts] = useState<RecentExtractedEntry[]>(() =>
@@ -316,6 +385,7 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
     setLinks([]);
     setStats(undefined);
     setShowVideoEmbed(false);
+    setCardDownloadState('idle');
     setAiSummary('');
     setActiveSummaryLens('');
     setViewMode('reader');
@@ -494,6 +564,52 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
     setTimeout(() => setCopiedSummary(false), 2000);
   };
 
+  const handleDirectMediaDownload = async (mediaUrl: string, fileLabel: string) => {
+    if (!mediaUrl || cardDownloadState === 'loading') return;
+    setCardDownloadState('loading');
+    const fileName = `${sanitizeVideoFilename(fileLabel)}.mp4`;
+    try {
+      const headers = await getAuthHeaders();
+      const res = await apiFetch('/api/media/pull', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: canonicalUrl || activeUrl || mediaUrl,
+          mediaUrl,
+          format: 'mp4',
+        }),
+      });
+      if (!res.ok) throw new Error(`Proxy returned HTTP ${res.status}`);
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+      setCardDownloadState('done');
+      window.setTimeout(() => setCardDownloadState('idle'), 2200);
+    } catch {
+      try {
+        const a = document.createElement('a');
+        a.href = mediaUrl;
+        a.download = fileName;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setCardDownloadState('done');
+        window.setTimeout(() => setCardDownloadState('idle'), 2000);
+      } catch {
+        setCardDownloadState('error');
+        window.setTimeout(() => setCardDownloadState('idle'), 2500);
+      }
+    }
+  };
+
   const wordCount = serverWordCount || (content ? content.trim().split(/\s+/).length : 0);
   const readTimeMin = serverReadTimeMin || Math.max(1, Math.ceil(wordCount / 220));
 
@@ -618,6 +734,62 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
       ? (canonicalUrl || activeUrl).match(/github\.com\/([^/]+)\/([^/]+)/i)
       : null;
 
+  const viewTabs: Array<{ id: typeof viewMode; label: string }> = [
+    { id: 'reader', label: 'Reader' },
+    { id: 'markdown', label: 'Markdown' },
+    ...(headings.length > 0 ? [{ id: 'outline' as const, label: 'Outline' }] : []),
+    ...(links.length > 0 ? [{ id: 'links' as const, label: 'Links' }] : []),
+    { id: 'raw', label: 'Raw' },
+  ];
+
+  // Resolve inline video & photo media from structured stats (with markdown fallback for older cached payloads)
+  const videoMediaItems: ExtractedMediaItem[] = (() => {
+    if (stats?.mediaItems && stats.mediaItems.length > 0) {
+      const vids = stats.mediaItems.filter((m) => m.type === 'video' || m.type === 'gif');
+      if (vids.length > 0) return vids;
+    }
+    if (stats?.videoUrl) {
+      return [
+        {
+          type: 'video',
+          url: stats.videoUrl,
+          thumbnailUrl: stats.thumbnailUrl,
+          durationSec: stats.durationSec,
+        },
+      ];
+    }
+    const mdVideoMatch = content.match(
+      /\*\*Attached Video\*\*:\s*\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/i
+    );
+    if (mdVideoMatch?.[1]) {
+      return [
+        {
+          type: 'video',
+          url: mdVideoMatch[1],
+          thumbnailUrl: stats?.thumbnailUrl,
+          durationSec: stats?.durationSec,
+        },
+      ];
+    }
+    return [];
+  })();
+
+  const photoMediaItems: ExtractedMediaItem[] = (stats?.mediaItems || []).filter(
+    (m) => m.type === 'photo'
+  );
+  const primaryVideoUrl = videoMediaItems[0]?.url || '';
+  const xHandle = (
+    stats?.handle ||
+    (canonicalUrl || activeUrl).match(/x\.com\/([^/]+)\/status/i)?.[1] ||
+    ''
+  ).replace(/^@+/, '');
+  const xDisplayName = cleanAuthorDisplayName(author, xHandle);
+  const xBodyMarkdown = sourceType === 'social_x' ? extractXBodyFromMarkdown(content) : '';
+  const headerDisplayTitle =
+    sourceType === 'social_x' && xHandle
+      ? `${xDisplayName !== `@${xHandle}` ? xDisplayName : ''} @${xHandle}`.trim()
+      : title || 'URL Reader';
+
   return (
     <div
       className={`fixed inset-0 z-50 w-full h-[100dvh] flex flex-col overflow-hidden transition-colors ${
@@ -631,12 +803,13 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className={`size-7 rounded-lg flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
+              className={`size-8 rounded-lg flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
                 isDark
                   ? 'bg-[#121215] hover:bg-white/[0.08] border-white/[0.08] text-white'
                   : 'bg-[#f4f4f5] hover:bg-black/[0.06] border-black/[0.08] text-[#09090b]'
               }`}
               title="Back"
+              aria-label="Back"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
             </button>
@@ -644,11 +817,11 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 min-w-0">
                 <h1 className="text-[13px] font-semibold tracking-tight truncate">
-                  {title || 'URL Reader'}
+                  {headerDisplayTitle}
                 </h1>
-                {wordCount > 0 && (
+                {wordCount > 0 && sourceType !== 'social_x' && (
                   <span
-                    className={`hidden sm:inline-block text-[11px] font-mono tabular-nums shrink-0 ${mutedText}`}
+                    className={`hidden md:inline-block text-[11px] font-mono tabular-nums shrink-0 ${mutedText}`}
                   >
                     · {readTimeMin}m
                   </span>
@@ -658,9 +831,9 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* Editorial Font Style & Size Controls */}
+            {/* Editorial Font Style & Size Controls (desktop) */}
             {content && (
-              <div className="hidden sm:flex items-center gap-1">
+              <div className="hidden md:flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setFontMode((m) => (m === 'serif' ? 'sans' : 'serif'))}
@@ -690,52 +863,47 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
               </div>
             )}
 
-            {/* Compact View Switcher */}
-            <div
-              className={`inline-flex items-center p-0.5 rounded-lg border overflow-x-auto scrollbar-none ${
-                isDark
-                  ? 'bg-[#121215] border-white/[0.08]'
-                  : 'bg-[#f4f4f5] border-black/[0.08]'
-              }`}
-            >
-              {(
-                [
-                  { id: 'reader', label: 'Reader' },
-                  { id: 'markdown', label: 'Markdown' },
-                  ...(headings.length > 0 ? [{ id: 'outline', label: 'Outline' }] : []),
-                  ...(links.length > 0 ? [{ id: 'links', label: 'Links' }] : []),
-                  { id: 'raw', label: 'Raw' },
-                ] as Array<{ id: typeof viewMode; label: string }>
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setViewMode(tab.id)}
-                  className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                    viewMode === tab.id
-                      ? isDark
-                        ? 'bg-white text-black'
-                        : 'bg-[#09090b] text-white'
-                      : isDark
-                      ? 'text-neutral-400 hover:text-white'
-                      : 'text-neutral-600 hover:text-black'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            {/* Desktop View Switcher */}
+            {content && (
+              <div
+                className={`hidden sm:inline-flex items-center p-0.5 rounded-lg border ${
+                  isDark
+                    ? 'bg-[#121215] border-white/[0.08]'
+                    : 'bg-[#f4f4f5] border-black/[0.08]'
+                }`}
+              >
+                {viewTabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setViewMode(tab.id)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      viewMode === tab.id
+                        ? isDark
+                          ? 'bg-white text-black'
+                          : 'bg-[#09090b] text-white'
+                        : isDark
+                        ? 'text-neutral-400 hover:text-white'
+                        : 'text-neutral-600 hover:text-black'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <button
               type="button"
               onClick={copyToClipboard}
               disabled={!content || loading}
-              className={`size-7 rounded-lg flex items-center justify-center border transition-colors cursor-pointer disabled:opacity-40 ${
+              className={`size-8 rounded-lg flex items-center justify-center border transition-colors cursor-pointer disabled:opacity-40 ${
                 isDark
                   ? 'bg-[#121215] hover:bg-white/[0.08] border-white/[0.08] text-white'
                   : 'bg-[#f4f4f5] hover:bg-black/[0.06] border-black/[0.08] text-[#09090b]'
               }`}
               title="Copy Markdown"
+              aria-label="Copy Markdown"
             >
               {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
@@ -745,12 +913,13 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                 href={activeUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`size-7 rounded-lg flex items-center justify-center border transition-colors ${
+                className={`size-8 rounded-lg flex items-center justify-center border transition-colors ${
                   isDark
                     ? 'bg-[#121215] hover:bg-white/[0.08] border-white/[0.08] text-white'
                     : 'bg-[#f4f4f5] hover:bg-black/[0.06] border-black/[0.08] text-[#09090b]'
                 }`}
                 title="Open source URL"
+                aria-label="Open source URL"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
@@ -791,11 +960,43 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
             </button>
           </div>
 
+          {/* Mobile View Switcher (uncrowded, full-width, zero clipping) */}
+          {content && !loading && (
+            <div className="sm:hidden mb-3.5 flex items-center gap-1 overflow-x-auto scrollbar-none">
+              <div
+                className={`inline-flex items-center p-0.5 rounded-lg border shrink-0 ${
+                  isDark
+                    ? 'bg-[#121215] border-white/[0.08]'
+                    : 'bg-[#f4f4f5] border-black/[0.08]'
+                }`}
+              >
+                {viewTabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setViewMode(tab.id)}
+                    className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      viewMode === tab.id
+                        ? isDark
+                          ? 'bg-white text-black'
+                          : 'bg-[#09090b] text-white'
+                        : isDark
+                        ? 'text-neutral-400 hover:text-white'
+                        : 'text-neutral-600 hover:text-black'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Action Lenses + Question + Study/Chat Bridge */}
           {content && !loading && (
             <div className="mb-5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 overflow-x-auto scrollbar-none pb-0.5">
-                <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
                       { id: 'summary', label: 'Summary' },
@@ -828,7 +1029,7 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                   })}
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1.5">
                   {onStudyPage && (
                     <button
                       type="button"
@@ -1087,95 +1288,166 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
           {/* Extracted Content Views */}
           {!loading && !error && content && (
             <article ref={articleContainerRef} className="min-w-0 max-w-full pb-12">
-              {/* Clean Unboxed Typographic Metadata Strip */}
-              <div
-                className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono pb-3.5 mb-5 border-b ${mutedText} ${borderHairline}`}
-              >
-                <span>{formatSourceKindLabel(sourceType)}</span>
-                {siteName && (
-                  <>
-                    <span>·</span>
-                    <span>{siteName}</span>
-                  </>
-                )}
-                {author && (
-                  <>
-                    <span>·</span>
-                    <span className="truncate max-w-[180px]">{author}</span>
-                  </>
-                )}
-                {publishedTime && (
-                  <>
-                    <span>·</span>
-                    <span>{publishedTime.slice(0, 10)}</span>
-                  </>
-                )}
-                {stats?.durationSec && (
-                  <>
-                    <span>·</span>
-                    <span className="tabular-nums">{formatCompactDuration(stats.durationSec)}</span>
-                  </>
-                )}
-                {typeof stats?.pages === 'number' && (
-                  <>
-                    <span>·</span>
-                    <span className="tabular-nums">{stats.pages} pages</span>
-                  </>
-                )}
-                {typeof stats?.views === 'number' && (
-                  <>
-                    <span>·</span>
-                    <span className="tabular-nums">{stats.views.toLocaleString()} views</span>
-                  </>
-                )}
-                {typeof stats?.likes === 'number' && (
-                  <>
-                    <span>·</span>
-                    <span className="tabular-nums">{stats.likes.toLocaleString()} likes</span>
-                  </>
-                )}
-                <span>·</span>
-                <span className="tabular-nums">{wordCount.toLocaleString()} words</span>
-                <span>·</span>
-                <span className="tabular-nums">{readTimeMin} min read</span>
-                {codeBlocksCount > 0 && (
-                  <>
-                    <span>·</span>
-                    <span className="tabular-nums">{codeBlocksCount} code</span>
-                  </>
-                )}
-                {duration !== null && (
-                  <>
-                    <span>·</span>
-                    <span className="tabular-nums">{duration}ms</span>
-                  </>
-                )}
-                {stats?.embedUrl && (
-                  <>
-                    <span>·</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowVideoEmbed((v) => !v)}
-                      className="underline underline-offset-2 cursor-pointer hover:opacity-80"
-                    >
-                      {showVideoEmbed ? 'Hide player' : 'Watch inline'}
-                    </button>
-                  </>
-                )}
-              </div>
-
-              {/* Optional Compact Inline Video Player for YouTube / Video URLs */}
-              {showVideoEmbed && stats?.embedUrl && (
-                <div className={`mb-5 rounded-xl overflow-hidden border aspect-video ${borderHairline}`}>
-                  <iframe
-                    src={stats.embedUrl}
-                    title={title || 'Embedded video'}
-                    className="w-full h-full border-0"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
+              {/* Clean Unboxed Typographic Metadata Strip (omitted on native X Post Card view) */}
+              {!(viewMode === 'reader' && sourceType === 'social_x') && (
+                <div
+                  className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono pb-3.5 mb-5 border-b ${mutedText} ${borderHairline}`}
+                >
+                  <span>{formatSourceKindLabel(sourceType)}</span>
+                  {siteName && (
+                    <>
+                      <span>·</span>
+                      <span>{siteName}</span>
+                    </>
+                  )}
+                  {author && (
+                    <>
+                      <span>·</span>
+                      <span className="truncate max-w-[180px]">{author}</span>
+                    </>
+                  )}
+                  {publishedTime && (
+                    <>
+                      <span>·</span>
+                      <span>{publishedTime.slice(0, 10)}</span>
+                    </>
+                  )}
+                  {stats?.durationSec && (
+                    <>
+                      <span>·</span>
+                      <span className="tabular-nums">{formatCompactDuration(stats.durationSec)}</span>
+                    </>
+                  )}
+                  {typeof stats?.pages === 'number' && (
+                    <>
+                      <span>·</span>
+                      <span className="tabular-nums">{stats.pages} pages</span>
+                    </>
+                  )}
+                  {typeof stats?.views === 'number' && (
+                    <>
+                      <span>·</span>
+                      <span className="tabular-nums">{formatCompactCount(stats.views)} views</span>
+                    </>
+                  )}
+                  {typeof stats?.likes === 'number' && (
+                    <>
+                      <span>·</span>
+                      <span className="tabular-nums">{formatCompactCount(stats.likes)} likes</span>
+                    </>
+                  )}
+                  <span>·</span>
+                  <span className="tabular-nums">{wordCount.toLocaleString()} words</span>
+                  <span>·</span>
+                  <span className="tabular-nums">{readTimeMin} min read</span>
+                  {codeBlocksCount > 0 && (
+                    <>
+                      <span>·</span>
+                      <span className="tabular-nums">{codeBlocksCount} code</span>
+                    </>
+                  )}
+                  {duration !== null && (
+                    <>
+                      <span>·</span>
+                      <span className="tabular-nums">{duration}ms</span>
+                    </>
+                  )}
                 </div>
               )}
+
+              {/* Direct Inline X-Style Video Player for Non-X Video URLs (Reddit, TikTok, HTML5 video) */}
+              {viewMode === 'reader' && sourceType !== 'social_x' && videoMediaItems.length > 0 && (
+                <div className="mb-6 space-y-2.5">
+                  {videoMediaItems.map((m, idx) => (
+                    <XMediaPlayer
+                      key={`${m.url}-${idx}`}
+                      src={m.url}
+                      poster={m.thumbnailUrl || stats?.thumbnailUrl}
+                      sourcePageUrl={canonicalUrl || activeUrl}
+                      title={title || `video-${idx + 1}`}
+                      durationHintSec={m.durationSec || stats?.durationSec}
+                      isGif={m.type === 'gif'}
+                    />
+                  ))}
+                  {primaryVideoUrl && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <span className={`text-[11px] font-mono ${mutedText}`}>
+                        {stats?.durationSec
+                          ? `HD Stream · ${formatCompactDuration(stats.durationSec)}`
+                          : 'HD Stream ready to play inline'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDirectMediaDownload(primaryVideoUrl, title || 'video')}
+                        disabled={cardDownloadState === 'loading'}
+                        className={`h-8 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer disabled:opacity-60 ${
+                          isDark
+                            ? 'bg-white text-black border-white hover:bg-neutral-200'
+                            : 'bg-[#09090b] text-white border-[#09090b] hover:bg-neutral-800'
+                        }`}
+                      >
+                        {cardDownloadState === 'loading' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : cardDownloadState === 'done' ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {cardDownloadState === 'loading'
+                            ? 'Downloading...'
+                            : cardDownloadState === 'done'
+                            ? 'Downloaded'
+                            : 'Download MP4'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* X-Style Poster Preview / Live Iframe for YouTube & Embed-Only Videos */}
+              {viewMode === 'reader' &&
+                sourceType !== 'social_x' &&
+                videoMediaItems.length === 0 &&
+                stats?.embedUrl && (
+                  <div
+                    className={`mb-6 relative rounded-2xl overflow-hidden border aspect-video bg-black ${borderHairline}`}
+                  >
+                    {showVideoEmbed ? (
+                      <iframe
+                        src={`${stats.embedUrl}${stats.embedUrl.includes('?') ? '&' : '?'}autoplay=1`}
+                        title={title || 'Embedded video'}
+                        className="w-full h-full border-0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowVideoEmbed(true)}
+                        className="group relative w-full h-full flex items-center justify-center cursor-pointer"
+                        aria-label="Play video"
+                      >
+                        {stats.thumbnailUrl && (
+                          <img
+                            src={stats.thumbnailUrl}
+                            alt={title || 'Video preview'}
+                            className="absolute inset-0 w-full h-full object-cover opacity-85 transition-transform duration-300 group-hover:scale-[1.02]"
+                          />
+                        )}
+                        <div className="relative z-10 size-15 rounded-full bg-white/95 text-black border-2 border-white shadow-[0_8px_32px_rgba(0,0,0,0.45)] flex items-center justify-center transition-transform duration-150 group-hover:scale-105 active:scale-95">
+                          <Play className="w-6 h-6 fill-current ml-0.5" />
+                        </div>
+                        {stats.durationSec && (
+                          <span className="absolute bottom-3 left-3 z-10 px-2 py-0.5 rounded-md bg-black/75 text-white font-mono text-[11px] font-medium tabular-nums">
+                            {formatCompactDuration(stats.durationSec)}
+                          </span>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                )}
 
               {/* GitHub Specialist Telemetry & Interactive File Tree */}
               {sourceType === 'github_repo' && stats && (
@@ -1250,21 +1522,204 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                 </div>
               )}
 
-              {/* View 1: Reader */}
-              {viewMode === 'reader' && (
+              {/* View 1: Reader (Native X Post Card for X URLs, Editorial Reader for everything else) */}
+              {viewMode === 'reader' && sourceType === 'social_x' ? (
                 <div
-                  className={`prose-grok ${
-                    fontMode === 'serif' ? 'prose-editorial' : ''
-                  } ${fontSizeClass} max-w-[68ch] mx-auto min-w-0`}
+                  className={`max-w-xl mx-auto rounded-2xl border p-4 sm:p-5 space-y-4 ${
+                    isDark
+                      ? 'bg-[#0e0e11] border-white/[0.1]'
+                      : 'bg-white border-black/[0.1]'
+                  }`}
                 >
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
-                    rehypePlugins={[rehypeKatex]}
-                    components={renderMarkdownComponents}
+                  {/* Author Header */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {stats?.authorAvatar ? (
+                        <img
+                          src={stats.authorAvatar}
+                          alt={xDisplayName}
+                          className="size-10 rounded-full object-cover border border-black/10 dark:border-white/10 shrink-0"
+                        />
+                      ) : (
+                        <div
+                          className={`size-10 rounded-full flex items-center justify-center text-sm font-semibold shrink-0 ${
+                            isDark
+                              ? 'bg-white text-black'
+                              : 'bg-[#09090b] text-white'
+                          }`}
+                        >
+                          {(xHandle || xDisplayName || 'X').slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="text-[14px] font-semibold tracking-tight truncate">
+                            {xDisplayName}
+                          </span>
+                          {stats?.verified && (
+                            <BadgeCheck className="w-4 h-4 shrink-0 fill-current text-neutral-900 dark:text-white" />
+                          )}
+                        </div>
+                        <div className={`text-xs font-mono truncate ${mutedText}`}>
+                          @{xHandle || 'x'}
+                          {publishedTime ? ` · ${formatDisplayDate(publishedTime)}` : ''}
+                        </div>
+                      </div>
+                    </div>
+
+                    <a
+                      href={canonicalUrl || activeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`size-8 rounded-full border inline-flex items-center justify-center transition-colors shrink-0 ${
+                        isDark
+                          ? 'border-white/[0.1] text-neutral-300 hover:text-white hover:bg-white/[0.06]'
+                          : 'border-black/[0.1] text-neutral-600 hover:text-black hover:bg-black/[0.04]'
+                      }`}
+                      title="View original post on X"
+                      aria-label="View original post on X"
+                    >
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+
+                  {/* Clean Post Copy */}
+                  {xBodyMarkdown && (
+                    <div
+                      className={`prose-grok ${fontSizeClass} leading-[1.55] max-w-none min-w-0 [&>p]:my-2 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0`}
+                    >
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={renderMarkdownComponents}
+                      >
+                        {xBodyMarkdown}
+                      </ReactMarkdown>
+                    </div>
+                  )}
+
+                  {/* Inline X Media Player(s) */}
+                  {videoMediaItems.length > 0 && (
+                    <div className="space-y-3">
+                      {videoMediaItems.map((m, idx) => (
+                        <XMediaPlayer
+                          key={`${m.url}-${idx}`}
+                          src={m.url}
+                          poster={m.thumbnailUrl || stats?.thumbnailUrl}
+                          sourcePageUrl={canonicalUrl || activeUrl}
+                          title={`${xHandle || 'x-post'}-${idx + 1}`}
+                          durationHintSec={m.durationSec || stats?.durationSec}
+                          isGif={m.type === 'gif'}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Attached Photo Grid */}
+                  {photoMediaItems.length > 0 && (
+                    <div
+                      className={`grid gap-1.5 rounded-2xl overflow-hidden border ${borderHairline} ${
+                        photoMediaItems.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                      }`}
+                    >
+                      {photoMediaItems.slice(0, 4).map((p, idx) => (
+                        <a
+                          key={`${p.url}-${idx}`}
+                          href={p.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`block bg-black/5 dark:bg-white/5 overflow-hidden ${
+                            photoMediaItems.length === 3 && idx === 0 ? 'row-span-2' : ''
+                          }`}
+                        >
+                          <img
+                            src={p.url}
+                            alt={`Attachment ${idx + 1}`}
+                            loading="lazy"
+                            className="w-full h-full max-h-[420px] object-cover block"
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Engagement Bar + Prominent Download MP4 Button */}
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-3 pt-3 border-t ${borderHairline}`}
                   >
-                    {content}
-                  </ReactMarkdown>
+                    <div className={`flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums ${mutedText}`}>
+                      {typeof stats?.commentsCount === 'number' && (
+                        <span className="inline-flex items-center gap-1.5" title="Replies">
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          {formatCompactCount(stats.commentsCount)}
+                        </span>
+                      )}
+                      {typeof stats?.reposts === 'number' && (
+                        <span className="inline-flex items-center gap-1.5" title="Reposts">
+                          <Repeat2 className="w-3.5 h-3.5" />
+                          {formatCompactCount(stats.reposts)}
+                        </span>
+                      )}
+                      {typeof stats?.likes === 'number' && (
+                        <span className="inline-flex items-center gap-1.5" title="Likes">
+                          <Heart className="w-3.5 h-3.5" />
+                          {formatCompactCount(stats.likes)}
+                        </span>
+                      )}
+                      {typeof stats?.views === 'number' && (
+                        <span className="inline-flex items-center gap-1.5" title="Views">
+                          <Eye className="w-3.5 h-3.5" />
+                          {formatCompactCount(stats.views)}
+                        </span>
+                      )}
+                    </div>
+
+                    {primaryVideoUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDirectMediaDownload(primaryVideoUrl, `${xHandle || 'x-post'}-video`)
+                        }
+                        disabled={cardDownloadState === 'loading'}
+                        className={`h-8 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                          isDark
+                            ? 'bg-white text-black hover:bg-neutral-200'
+                            : 'bg-[#09090b] text-white hover:bg-neutral-800'
+                        }`}
+                      >
+                        {cardDownloadState === 'loading' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : cardDownloadState === 'done' ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {cardDownloadState === 'loading'
+                            ? 'Saving...'
+                            : cardDownloadState === 'done'
+                            ? 'Saved'
+                            : 'Download MP4'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
+              ) : (
+                viewMode === 'reader' && (
+                  <div
+                    className={`prose-grok ${
+                      fontMode === 'serif' ? 'prose-editorial' : ''
+                    } ${fontSizeClass} max-w-[68ch] mx-auto min-w-0`}
+                  >
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
+                      rehypePlugins={[rehypeKatex]}
+                      components={renderMarkdownComponents}
+                    >
+                      {content}
+                    </ReactMarkdown>
+                  </div>
+                )
               )}
 
               {/* View 2: Markdown */}

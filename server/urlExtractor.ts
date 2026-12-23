@@ -41,6 +41,15 @@ export interface ExtractedLink {
   url: string;
 }
 
+export interface ExtractedMediaItem {
+  type: 'photo' | 'video' | 'gif';
+  url: string;
+  thumbnailUrl?: string;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+}
+
 export interface ExtractedPageStats {
   stars?: number;
   forks?: number;
@@ -56,6 +65,7 @@ export interface ExtractedPageStats {
   score?: number;
   commentsCount?: number;
   videoId?: string;
+  videoUrl?: string;
   durationSec?: number;
   views?: number;
   likes?: number;
@@ -64,6 +74,9 @@ export interface ExtractedPageStats {
   embedUrl?: string;
   subreddit?: string;
   handle?: string;
+  authorAvatar?: string;
+  verified?: boolean;
+  mediaItems?: ExtractedMediaItem[];
   pages?: number;
 }
 
@@ -1164,6 +1177,17 @@ async function extractVideoPlatformUrl(
     md = md.slice(0, 65_000);
     const outline = extractMarkdownOutline(md);
 
+    const monidDirectVideoRaw = String(
+      monidVideoMeta?.video?.playAddr ||
+        monidVideoMeta?.videoUrl ||
+        monidVideoMeta?.play ||
+        ''
+    ).trim();
+    const videoUrl =
+      monidDirectVideoRaw && validateSafePublicUrl(monidDirectVideoRaw).valid
+        ? monidDirectVideoRaw
+        : undefined;
+
     return {
       ok: true,
       url: parsedUrl.href,
@@ -1183,6 +1207,7 @@ async function extractVideoPlatformUrl(
       stats: {
         durationSec,
         thumbnailUrl: thumbnailUrl || undefined,
+        videoUrl,
         embedUrl,
       },
       provider: 'oembed_api',
@@ -1224,8 +1249,12 @@ async function extractXPostUrl(
       const payload: any = await fxRes.json().catch(() => null);
       const t = payload?.tweet;
       if (t && typeof t === 'object') {
-        const authorName = String(t.author?.name || handle);
-        const authorHandle = String(t.author?.screen_name || handle);
+        const authorHandle = String(t.author?.screen_name || handle).replace(/^@+/, '');
+        const rawAuthorName = String(t.author?.name || '')
+          .replace(/[\u200B-\u200D\uFEFF\u2060]/g, '')
+          .trim();
+        const hasReadableChars = /[A-Za-z0-9\p{L}\p{N}]/u.test(rawAuthorName);
+        const authorName = hasReadableChars ? rawAuthorName : authorHandle;
         const text = String(t.text || '').trim();
         const articleTitle = typeof t.article?.title === 'string' ? t.article.title.trim() : '';
         const articleBody =
@@ -1235,7 +1264,11 @@ async function extractXPostUrl(
             ? t.article.content.trim()
             : '';
 
-        const title = articleTitle || `${authorName} (@${authorHandle}) on X`;
+        const title =
+          articleTitle ||
+          (authorName.toLowerCase() === authorHandle.toLowerCase()
+            ? `@${authorHandle} on X`
+            : `${authorName} (@${authorHandle}) on X`);
         const links: ExtractedLink[] = [];
         let md = `# ${title}\n\n`;
         md += `**Author**: ${authorName} ([@${authorHandle}](https://x.com/${authorHandle}))`;
@@ -1255,18 +1288,50 @@ async function extractXPostUrl(
           md += `## Long-form Article\n\n${articleBody}\n\n`;
         }
 
+        const mediaItems: ExtractedMediaItem[] = [];
         const photos = Array.isArray(t.media?.photos) ? t.media.photos : [];
         for (const p of photos) {
           if (p?.url && validateSafePublicUrl(p.url).valid) {
             const alt = String(p.altText || 'Post image').replace(/[\r\n]+/g, ' ');
             md += `![${alt}](${p.url})\n\n`;
             links.push({ text: alt, url: p.url });
+            mediaItems.push({
+              type: 'photo',
+              url: p.url,
+              thumbnailUrl: p.url,
+              width: typeof p.width === 'number' ? p.width : undefined,
+              height: typeof p.height === 'number' ? p.height : undefined,
+            });
           }
         }
 
         const videos = Array.isArray(t.media?.videos) ? t.media.videos : [];
+        let primaryVideoUrl: string | undefined;
+        let primaryVideoThumb: string | undefined;
+        let primaryVideoDuration: number | undefined;
         for (const v of videos) {
           if (v?.url && validateSafePublicUrl(v.url).valid) {
+            const thumb =
+              v.thumbnail_url && validateSafePublicUrl(v.thumbnail_url).valid
+                ? v.thumbnail_url
+                : undefined;
+            const dur =
+              typeof v.duration === 'number' && Number.isFinite(v.duration)
+                ? Math.round(v.duration)
+                : undefined;
+            if (!primaryVideoUrl) {
+              primaryVideoUrl = v.url;
+              primaryVideoThumb = thumb;
+              primaryVideoDuration = dur;
+            }
+            mediaItems.push({
+              type: v.type === 'gif' ? 'gif' : 'video',
+              url: v.url,
+              thumbnailUrl: thumb,
+              durationSec: dur,
+              width: typeof v.width === 'number' ? v.width : undefined,
+              height: typeof v.height === 'number' ? v.height : undefined,
+            });
             md += `**Attached Video**: [Watch Media Stream](${v.url})\n\n`;
             links.push({ text: 'Attached Video', url: v.url });
           }
@@ -1282,6 +1347,12 @@ async function extractXPostUrl(
 
         md = md.slice(0, 65_000);
         const outline = extractMarkdownOutline(md);
+
+        const authorAvatar =
+          t.author?.avatar_url && validateSafePublicUrl(t.author.avatar_url).valid
+            ? t.author.avatar_url
+            : undefined;
+        const verified = Boolean(t.author?.verification?.verified || t.author?.verified);
 
         return {
           ok: true,
@@ -1299,6 +1370,12 @@ async function extractXPostUrl(
           links,
           stats: {
             handle: authorHandle,
+            authorAvatar,
+            verified,
+            videoUrl: primaryVideoUrl,
+            thumbnailUrl: primaryVideoThumb || mediaItems[0]?.thumbnailUrl,
+            durationSec: primaryVideoDuration,
+            mediaItems: mediaItems.length > 0 ? mediaItems : undefined,
             likes: typeof t.likes === 'number' ? t.likes : undefined,
             reposts: typeof t.retweets === 'number' ? t.retweets : undefined,
             commentsCount: typeof t.replies === 'number' ? t.replies : undefined,
@@ -1446,6 +1523,25 @@ async function extractRedditUrl(
         md = md.slice(0, 65_000);
         const outline = extractMarkdownOutline(md);
 
+        const redditVideoUrlRaw = String(
+          post.secure_media?.reddit_video?.fallback_url ||
+            post.media?.reddit_video?.fallback_url ||
+            post.preview?.reddit_video_preview?.fallback_url ||
+            ''
+        ).trim();
+        const redditVideoUrl =
+          redditVideoUrlRaw && validateSafePublicUrl(redditVideoUrlRaw).valid
+            ? redditVideoUrlRaw
+            : undefined;
+        const redditDuration =
+          typeof post.secure_media?.reddit_video?.duration === 'number'
+            ? post.secure_media.reddit_video.duration
+            : undefined;
+        const redditThumb =
+          typeof post.thumbnail === 'string' && validateSafePublicUrl(post.thumbnail).valid
+            ? post.thumbnail
+            : undefined;
+
         return {
           ok: true,
           url: parsedUrl.href,
@@ -1465,6 +1561,12 @@ async function extractRedditUrl(
           links: linkedUrl ? [{ text: linkedUrl, url: linkedUrl }] : [],
           stats: {
             subreddit,
+            videoUrl: redditVideoUrl,
+            thumbnailUrl: redditThumb,
+            durationSec: redditDuration,
+            mediaItems: redditVideoUrl
+              ? [{ type: 'video', url: redditVideoUrl, thumbnailUrl: redditThumb, durationSec: redditDuration }]
+              : undefined,
             score: typeof post.score === 'number' ? post.score : post.ups,
             commentsCount: typeof post.num_comments === 'number' ? post.num_comments : undefined,
           },
@@ -2649,6 +2751,28 @@ export async function extractUrlContent(
     const outline = extractMarkdownOutline(finalMd);
     const links = extractTopLinks(doc, finalMd, meta.canonicalUrl || finalUrl);
 
+    const rawHtmlVideoTag =
+      doc.querySelector('video[src]')?.getAttribute('src') ||
+      doc.querySelector('video source[src]')?.getAttribute('src') ||
+      '';
+    let resolvedDirectVideoUrl: string | undefined;
+    for (const candidate of [
+      meta.jsonLdVideo?.contentUrl,
+      rawHtmlVideoTag ? (() => { try { return new URL(rawHtmlVideoTag, finalUrl).toString(); } catch { return ''; } })() : '',
+      meta.ogVideo,
+    ]) {
+      if (
+        candidate &&
+        validateSafePublicUrl(candidate).valid &&
+        /\.(?:mp4|webm|mov|m4v)(?:\?|$)/i.test(candidate)
+      ) {
+        resolvedDirectVideoUrl = candidate;
+        break;
+      }
+    }
+
+    const embedCandidate = meta.jsonLdVideo?.embedUrl || (!resolvedDirectVideoUrl ? meta.ogVideo : '');
+
     return {
       ok: true,
       url: parsedUrl.href,
@@ -2659,19 +2783,24 @@ export async function extractUrlContent(
       siteName: bestSite,
       publishedTime: article?.publishedTime || meta.publishedTime || '',
       faviconUrl: meta.faviconUrl,
-      sourceType,
+      sourceType: resolvedDirectVideoUrl ? 'video' : sourceType,
       content: finalMd,
       plainText: stripMarkdownToPlainText(finalMd),
       rawHtml: rawBody.slice(0, 45_000),
       ...outline,
       links,
-      stats: hasVideoMeta
-        ? {
-            durationSec: meta.jsonLdVideo?.durationSec,
-            thumbnailUrl: meta.jsonLdVideo?.thumbnailUrl || meta.ogImage || undefined,
-            embedUrl: meta.jsonLdVideo?.embedUrl || meta.ogVideo || undefined,
-          }
-        : undefined,
+      stats:
+        hasVideoMeta || resolvedDirectVideoUrl
+          ? {
+              durationSec: meta.jsonLdVideo?.durationSec,
+              thumbnailUrl: meta.jsonLdVideo?.thumbnailUrl || meta.ogImage || undefined,
+              videoUrl: resolvedDirectVideoUrl,
+              embedUrl:
+                embedCandidate && validateSafePublicUrl(embedCandidate).valid
+                  ? embedCandidate
+                  : undefined,
+            }
+          : undefined,
       provider: 'direct_http',
       status: resp.status,
     };
