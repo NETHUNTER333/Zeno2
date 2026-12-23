@@ -1110,20 +1110,20 @@ export const StudyPhysicsVisualizeLab: React.FC<StudyPhysicsVisualizeLabProps> =
       }
     >
       {standalone && (
-        <header className={`h-14 px-4 sm:px-6 border-b ${subtleDivider} flex items-center justify-between gap-3 shrink-0`}>
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-13 px-4 sm:px-6 bg-transparent flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             {onBack && (
               <button
                 type="button"
                 onClick={onBack}
                 data-testid="study-feature-back-btn"
-                className={`h-9 px-3 rounded-xl border text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${ghostBtn}`}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${ghostBtn}`}
               >
-                <ArrowLeft className="w-4 h-4 shrink-0" />
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                 <span>Back</span>
               </button>
             )}
-            <h1 className="text-base sm:text-lg font-semibold tracking-tight truncate">
+            <h1 className="text-sm sm:text-base font-semibold tracking-tight truncate">
               {resolvedPageTitle}
             </h1>
           </div>

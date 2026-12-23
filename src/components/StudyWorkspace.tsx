@@ -2793,35 +2793,34 @@ ${fullTranscriptText}`;
         </div>
       ) : viewMode === 'home' ? (
         <div className="flex-1 flex flex-col overflow-y-auto relative">
-          {/* Transparent click-outside catcher for home dropdowns */}
-          {(homeDropdown || openSpaceMenuId) && (
+          {/* Click-outside catcher for space card menus */}
+          {openSpaceMenuId && (
             <div
               className="fixed inset-0 z-20"
               aria-hidden="true"
               onClick={() => {
-                setHomeDropdown(null);
                 setOpenSpaceMenuId(null);
               }}
             />
           )}
 
-          {/* Minimal 3-Zone Header: Back + Title | Focus + Tools Dropdown */}
-          <header className="h-14 px-3.5 sm:px-5 lg:px-8 max-w-2xl lg:max-w-4xl xl:max-w-5xl w-full mx-auto bg-transparent flex items-center justify-between gap-2 shrink-0 relative z-50">
-            <div className="flex items-center gap-2.5 min-w-0">
+          {/* Minimal 2-Zone Header: Back + Title | Focus + Resume */}
+          <header className="h-14 px-4 sm:px-6 lg:px-8 max-w-2xl lg:max-w-4xl xl:max-w-5xl w-full mx-auto bg-transparent flex items-center justify-between gap-3 shrink-0 relative z-40">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={onBackToChat}
-                className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap active:scale-95 ${
+                className={`size-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0 active:scale-95 ${
                   isDark
-                    ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.1] text-neutral-200 hover:text-white'
-                    : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.1] text-neutral-800 hover:text-black'
+                    ? 'text-neutral-300 hover:text-white hover:bg-white/[0.08]'
+                    : 'text-neutral-700 hover:text-black hover:bg-black/[0.06]'
                 }`}
                 title="Back to Chat"
+                aria-label="Back to Chat"
               >
                 <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                <span>Back</span>
               </button>
-              <span className="font-semibold text-[13px] sm:text-sm tracking-tight truncate">
+              <span className="font-semibold text-[15px] tracking-[-0.015em] truncate">
                 Study Space
               </span>
             </div>
@@ -2829,189 +2828,14 @@ ${fullTranscriptText}`;
             <div className="flex items-center gap-2 shrink-0">
               <StudyFocusTimer isDark={isDark} />
 
-              {/* Compact Tools Dropdown (arXiv Reader, Video Studio, Podcast, Formulas, Recall, Hitaishi) */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setHomeDropdown((prev) => (prev === 'tools' ? null : 'tools'))
-                  }
-                  data-testid="study-home-tools-dropdown"
-                  aria-expanded={homeDropdown === 'tools'}
-                  className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95 ${
-                    homeDropdown === 'tools'
-                      ? isDark
-                        ? 'bg-white text-black border-white'
-                        : 'bg-black text-white border-black'
-                      : isDark
-                      ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.1] text-neutral-200 hover:text-white'
-                      : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.1] text-neutral-800 hover:text-black'
-                  }`}
-                >
-                  <Sliders className="w-3.5 h-3.5 shrink-0" />
-                  <span>Tools</span>
-                  <ChevronDown
-                    className={`w-3 h-3 opacity-70 transition-transform duration-150 ${
-                      homeDropdown === 'tools' ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {homeDropdown === 'tools' && (
-                  <div
-                    data-testid="study-home-tools-menu"
-                    className={`absolute right-0 top-full mt-2 w-[min(16rem,calc(100vw-2rem))] rounded-2xl border p-1.5 shadow-2xl z-50 ${
-                      isDark
-                        ? 'bg-[#141417] border-white/[0.12] text-neutral-100'
-                        : 'bg-white border-black/[0.1] text-neutral-900'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      data-testid="study-home-arxiv-reader-btn"
-                      onClick={() => {
-                        setHomeDropdown(null);
-                        setActiveArxivPaperId(null);
-                        openOrFocusTab('arxiv_reader', 'arXiv Reader');
-                      }}
-                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                        isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                      }`}
-                    >
-                      <BookOpen className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold">arXiv Reader</div>
-                        <div className={`text-[10px] truncate ${textMuted}`}>
-                          Long-form papers, highlights &amp; TOC
-                        </div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      data-testid="study-home-tools-video-studio-btn"
-                      onClick={() => {
-                        setHomeDropdown(null);
-                        window.dispatchEvent(
-                          new CustomEvent('kinich-open-video-gen', {
-                            detail: { prompt: homePromptDraft.trim() },
-                          })
-                        );
-                      }}
-                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                        isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                      }`}
-                    >
-                      <Film className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold">Video Studio</div>
-                        <div className={`text-[10px] truncate ${textMuted}`}>
-                          Full 1–10 min chaptered study videos
-                        </div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      data-testid="study-home-podcast-btn"
-                      onClick={() => {
-                        setHomeDropdown(null);
-                        setPodcastOpen(true);
-                      }}
-                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                        isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                      }`}
-                    >
-                      <Mic2 className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold">2-Host Podcast</div>
-                        <div className={`text-[10px] truncate ${textMuted}`}>
-                          Alex &amp; Maya audio overview
-                        </div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHomeDropdown(null);
-                        setFormulaScratchpadOpen(true);
-                      }}
-                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                        isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                      }`}
-                    >
-                      <Sigma className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold">Formula Sheet</div>
-                        <div className={`text-[10px] truncate ${textMuted}`}>
-                          STEM equations &amp; scratchpad
-                        </div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHomeDropdown(null);
-                        setShowHomeStudyLoop((v) => !v);
-                      }}
-                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                        isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                      }`}
-                    >
-                      <Clock className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold">Daily Recall &amp; Plan</div>
-                        <div className={`text-[10px] truncate ${textMuted}`}>
-                          {showHomeStudyLoop ? 'Hide study schedule' : 'Spaced repetition & exams'}
-                        </div>
-                      </div>
-                    </button>
-
-                    <div
-                      className={`my-1 h-px ${
-                        isDark ? 'bg-white/[0.08]' : 'bg-black/[0.07]'
-                      }`}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHomeDropdown(null);
-                        openHitaishiWithWorkspaceScope(
-                          'study',
-                          `Help me study my Study Space "${resolvedTitle || 'Study Space'}".`
-                        );
-                      }}
-                      className={`w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                        isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.045]'
-                      }`}
-                    >
-                      <img
-                        src="/hitaishi-assets/characters/n01/avatar.webp"
-                        alt="Hitaishi"
-                        className="w-4 h-4 rounded-full object-cover shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold">Hitaishi Voice</div>
-                        <div className={`text-[10px] truncate ${textMuted}`}>
-                          Live voice companion
-                        </div>
-                      </div>
-                    </button>
-                  </div>
-                )}
-              </div>
-
               {(activeVideoId || studyBundle) && (
                 <button
                   type="button"
                   onClick={() => setViewMode('workspace')}
-                  className={`h-9 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95 ${
+                  className={`h-9 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95 ${
                     isDark
-                      ? 'bg-white text-black border-white hover:bg-neutral-200'
-                      : 'bg-black text-white border-black hover:bg-neutral-800'
+                      ? 'bg-white text-black hover:bg-neutral-200'
+                      : 'bg-black text-white hover:bg-neutral-800'
                   }`}
                 >
                   <span>Resume</span>
@@ -3020,10 +2844,19 @@ ${fullTranscriptText}`;
             </div>
           </header>
 
-          {/* Clean, Focused Study Home Body */}
-          <div className="max-w-2xl lg:max-w-4xl xl:max-w-5xl w-full mx-auto px-3.5 sm:px-5 lg:px-8 pt-2 pb-10 space-y-5">
-            {/* Primary Command Input + Symmetric Quick Action Grid */}
-            <div className="space-y-2.5 relative z-30">
+          {/* Calm, Focused Study Home Body */}
+          <div className="max-w-2xl lg:max-w-4xl xl:max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-9 pb-12 space-y-6 sm:space-y-7">
+            <div className="space-y-1 px-0.5">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-balance">
+                What do you want to learn?
+              </h1>
+              <p className={`text-xs sm:text-[13px] ${textMuted}`}>
+                Ask a topic, paste a link, upload a PDF, or snap a question.
+              </p>
+            </div>
+
+            {/* Spacious 2-Row Composer + 3 Clean Action Cards */}
+            <div className="space-y-3 relative z-30">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -3046,52 +2879,77 @@ ${fullTranscriptText}`;
                     loadTopicStudySpace(q);
                   }
                 }}
-                className={`flex items-center justify-between gap-2 p-1.5 pl-4 rounded-2xl border transition-colors ${
+                className={`rounded-2xl border transition-colors p-3 sm:p-3.5 space-y-2.5 ${
                   isDark
-                    ? 'bg-[#121215] border-white/[0.1] focus-within:border-white/[0.25]'
-                    : 'bg-white border-black/[0.1] focus-within:border-black/[0.25] shadow-2xs'
+                    ? 'bg-[#121215] border-white/[0.1] focus-within:border-white/[0.24]'
+                    : 'bg-white border-black/[0.1] focus-within:border-black/[0.24] shadow-2xs'
                 }`}
               >
-                <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                  <Search className="w-4 h-4 opacity-40 shrink-0" />
+                <div className="flex items-center gap-2.5 px-1">
+                  <Search className="w-3.5 h-3.5 opacity-40 shrink-0" />
                   <input
                     type="text"
                     value={homePromptDraft}
                     onChange={(e) => setHomePromptDraft(e.target.value)}
-                    placeholder="Ask a topic, paste a YouTube or arXiv link..."
-                    className="w-full h-9 bg-transparent border-0 text-xs sm:text-[13px] outline-none placeholder:text-muted-foreground/60"
+                    placeholder="Topic, YouTube link, or arXiv ID..."
+                    className="w-full h-8 bg-transparent border-0 text-[13px] sm:text-sm outline-none placeholder:text-muted-foreground/55"
                   />
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const q = homePromptDraft.trim();
-                      setHomePromptDraft('');
-                      setViewMode('workspace');
-                      openOrFocusTab('chat', 'Tutor');
-                      if (q) {
-                        handleSendStudyChat(q, {
-                          topicOverride: q.slice(0, 72),
-                          resetContext: true,
-                        });
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setHomeDropdown((prev) => (prev === 'add' ? null : 'add'))
                       }
-                    }}
-                    className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                      isDark
-                        ? 'border-white/[0.1] text-neutral-200 hover:bg-white/[0.08]'
-                        : 'border-black/[0.1] text-neutral-800 hover:bg-black/[0.05]'
-                    }`}
-                    title="Ask Study Tutor directly"
-                    data-testid="home-ask-tutor-btn"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Tutor</span>
-                  </button>
+                      data-testid="study-home-add-dropdown"
+                      aria-expanded={homeDropdown === 'add'}
+                      className={`h-8 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                        homeDropdown === 'add'
+                          ? isDark
+                            ? 'bg-white/[0.12] border-white/25 text-white'
+                            : 'bg-black/[0.08] border-black/25 text-black'
+                          : isDark
+                          ? 'bg-white/[0.03] border-white/[0.09] text-neutral-300 hover:text-white hover:bg-white/[0.07]'
+                          : 'bg-black/[0.025] border-black/[0.08] text-neutral-700 hover:text-black hover:bg-black/[0.05]'
+                      }`}
+                    >
+                      <Plus className="w-3 h-3 shrink-0" />
+                      <span>Add</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const q = homePromptDraft.trim();
+                        setHomePromptDraft('');
+                        setViewMode('workspace');
+                        openOrFocusTab('chat', 'Tutor');
+                        if (q) {
+                          handleSendStudyChat(q, {
+                            topicOverride: q.slice(0, 72),
+                            resetContext: true,
+                          });
+                        }
+                      }}
+                      className={`h-8 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                        isDark
+                          ? 'bg-white/[0.03] border-white/[0.09] text-neutral-300 hover:text-white hover:bg-white/[0.07]'
+                          : 'bg-black/[0.025] border-black/[0.08] text-neutral-700 hover:text-black hover:bg-black/[0.05]'
+                      }`}
+                      title="Ask Study Tutor directly"
+                      data-testid="home-ask-tutor-btn"
+                    >
+                      <MessageSquare className="w-3 h-3 shrink-0" />
+                      <span>Tutor</span>
+                    </button>
+                  </div>
+
                   <button
                     type="submit"
                     disabled={!homePromptDraft.trim()}
-                    className={`size-9 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+                    className={`size-8 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 ${
                       !homePromptDraft.trim()
                         ? 'opacity-30 cursor-not-allowed bg-neutral-500/20 text-neutral-400'
                         : isDark
@@ -3099,8 +2957,9 @@ ${fullTranscriptText}`;
                         : 'bg-black text-white hover:bg-neutral-800 active:scale-95'
                     }`}
                     title="Start learning"
+                    aria-label="Start learning"
                   >
-                    <ArrowUp className="w-4 h-4" />
+                    <ArrowUp className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </form>
@@ -3110,6 +2969,7 @@ ${fullTranscriptText}`;
                 textMuted={textMuted}
                 homeDropdown={homeDropdown}
                 setHomeDropdown={setHomeDropdown}
+                resolvedTitle={resolvedTitle}
                 onOpenSnapSolve={() => setSnapSolveModalOpen(true)}
                 onOpenVideoStudio={() =>
                   window.dispatchEvent(
@@ -3126,6 +2986,13 @@ ${fullTranscriptText}`;
                   openOrFocusTab('arxiv_reader', 'arXiv Reader');
                 }}
                 onOpenPodcast={() => setPodcastOpen(true)}
+                onOpenFormulaSheet={() => setFormulaScratchpadOpen(true)}
+                onOpenHitaishiVoice={() =>
+                  openHitaishiWithWorkspaceScope(
+                    'study',
+                    `Help me study my Study Space "${resolvedTitle || 'Study Space'}".`
+                  )
+                }
                 onLaunchLab={(mode, title) => launchDeepTutorMode(mode, title)}
                 onToggleStudyLoop={() => setShowHomeStudyLoop((v) => !v)}
               />
@@ -3171,7 +3038,7 @@ ${fullTranscriptText}`;
               </div>
             )}
 
-            {/* Saved Spaces Section — Immediately Visible Above the Fold */}
+            {/* Saved Spaces Section — Clean & Spacious */}
             <StudyHomeSpacesList
               isDark={isDark}
               textMuted={textMuted}
@@ -3199,6 +3066,7 @@ ${fullTranscriptText}`;
               onDeleteSpace={(spaceId) =>
                 setSpaces((prev) => prev.filter((item) => item.id !== spaceId))
               }
+              onPickStarterTopic={(topic) => loadTopicStudySpace(topic)}
             />
           </div>
 
@@ -3354,276 +3222,229 @@ ${fullTranscriptText}`;
         /* VIEW 2: ACTIVE STUDY WORKSPACE                                        */
         /* ===================================================================== */
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
-          {/* Top Header — Clean Pill Control Row with Ultra-Slim Scrollbar Beneath Pills */}
-          <header className="px-2.5 sm:px-5 pt-2 pb-1 bg-transparent flex items-start gap-1.5 sm:gap-2 shrink-0 w-full max-w-full">
-            <div className="flex-1 min-w-0 overflow-x-auto study-slim-x-scroll pb-1.5 flex items-center justify-start sm:justify-between gap-2">
-              <div className="flex items-center shrink-0">
-                <button
-                  type="button"
-                  onClick={onBackToChat}
-                  className={`h-9 px-3 sm:px-3.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 active:scale-95 ${
-                    isDark
-                      ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200 hover:text-white'
-                      : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800 hover:text-black'
-                  }`}
-                  title="Back to Chat"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                  <span>Back</span>
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0 pr-1">
-                <div className="shrink-0">
-                  <StudyFocusTimer isDark={isDark} />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setFormulaScratchpadOpen(true)}
-                  className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    isDark
-                      ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200 hover:text-white'
-                      : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800 hover:text-black'
-                  }`}
-                  title="STEM Formula Sheet & Study Scratchpad"
-                >
-                  <Sigma className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Formulas</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    openHitaishiWithWorkspaceScope(
-                      'study',
-                      `Quiz me or help me study "${resolvedTitle || 'this topic'}" from my Study Space!`
-                    )
-                  }
-                  className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    isDark
-                      ? 'bg-white/[0.05] hover:bg-white/[0.11] border-white/[0.14] text-white'
-                      : 'bg-black/[0.04] hover:bg-black/[0.08] border-black/[0.12] text-black'
-                  }`}
-                  title="Voice study session with Hitaishi Companion"
-                >
-                  <img
-                    src="/hitaishi-assets/characters/n01/avatar.webp"
-                    alt="Hitaishi"
-                    className="w-4 h-4 rounded-full object-cover shrink-0"
-                  />
-                  <span className="hidden sm:inline">Hitaishi</span>
-                </button>
-
-                {(activeVideoId || pdfUrl || rawSourceText) && (
-                  <button
-                    type="button"
-                    onClick={() => setShowSourceViewer((prev) => !prev)}
-                    aria-label={
-                      showSourceViewer
-                        ? activeVideoId
-                          ? 'Hide Video'
-                          : 'Hide Source'
-                        : activeVideoId
-                        ? 'Show Video Player'
-                        : 'Show Source'
-                    }
-                    className={`h-9 px-3 sm:px-3.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      showSourceViewer
-                        ? isDark
-                          ? 'bg-white text-black border-white'
-                          : 'bg-black text-white border-black'
-                        : isDark
-                        ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200'
-                        : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800'
-                    }`}
-                  >
-                    <Video className="w-3.5 h-3.5 shrink-0" />
-                    <span className="inline">
-                      {showSourceViewer ? 'Hide' : 'Show'}
-                      <span className="hidden sm:inline">
-                        {activeVideoId ? ' Video' : ' Source'}
-                      </span>
-                    </span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setViewMode('home')}
-                  className={`h-9 px-3.5 rounded-xl border text-xs font-medium hidden sm:inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    isDark
-                      ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200'
-                      : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800'
-                  }`}
-                >
-                  New Topic
-                </button>
-
-                {/* Save Study Session Button */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSaveStudyResultToVault(
-                      activeTabObj?.type === 'quiz'
-                        ? 'quiz'
-                        : activeTabObj?.type === 'flashcards'
-                        ? 'flashcard_deck'
-                        : 'lecture'
-                    )
-                  }
-                  data-testid="study-save-to-vault-btn"
-                  className={`h-9 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
-                    savedStudyVaultId
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
-                      : isGuestStudyUser
-                      ? isDark
-                        ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.15] text-neutral-300'
-                        : 'bg-black/[0.04] hover:bg-black/[0.08] border-black/[0.15] text-neutral-800'
-                      : isDark
-                      ? 'bg-white text-black border-white hover:bg-neutral-200'
-                      : 'bg-black text-white border-black hover:bg-neutral-800'
-                  }`}
-                  title={isGuestStudyUser ? 'Sign in to save notes' : 'Save study notes'}
-                >
-                  <Bookmark className={`w-3.5 h-3.5 shrink-0 ${savedStudyVaultId ? 'fill-current' : ''}`} />
-                  <span>
-                    {isGuestStudyUser ? 'Sign in' : savedStudyVaultId ? 'Saved ✓' : 'Save'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleExportStudyPack}
-                  className={`size-9 rounded-xl border hidden sm:inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                    isDark
-                      ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200'
-                      : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800'
-                  }`}
-                  title="Export Notes (.md)"
-                  aria-label="Export Notes"
-                >
-                  <Share2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="relative shrink-0">
+          {/* Clean, Airy Workspace Header (No Top Scrim, No Pill Overload) */}
+          <header className="px-3 sm:px-5 h-12 bg-transparent flex items-center justify-between gap-2 shrink-0 w-full max-w-full">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <button
                 type="button"
-                onClick={() => setTopMoreMenuOpen((p) => !p)}
-                aria-label="More study options"
-                title="More options"
-                className={`size-9 rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                onClick={onBackToChat}
+                className={`h-8 px-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 active:scale-95 ${
                   isDark
-                    ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.12] text-neutral-200'
-                    : 'bg-black/[0.03] hover:bg-black/[0.07] border-black/[0.12] text-neutral-800'
+                    ? 'text-neutral-300 hover:text-white hover:bg-white/[0.07]'
+                    : 'text-neutral-700 hover:text-black hover:bg-black/[0.05]'
                 }`}
+                title="Back to Chat"
               >
-                <MoreVertical className="w-3.5 h-3.5" />
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span>Back</span>
               </button>
 
-              {topMoreMenuOpen && (
-                <div
-                  className={`absolute right-0 top-full mt-2 w-52 rounded-2xl border p-1.5 z-50 shadow-2xl ${
-                    isDark
-                      ? 'bg-[#18181b] border-white/[0.12] text-white'
-                      : 'bg-white border-black/[0.1] text-black'
+              {resolvedTitle && resolvedTitle !== 'Study Space' && (
+                <span className={`hidden sm:inline-block text-xs font-medium truncate max-w-[240px] ${textMuted}`}>
+                  · {resolvedTitle}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <StudyFocusTimer isDark={isDark} />
+
+              {(activeVideoId || pdfUrl || rawSourceText) && (
+                <button
+                  type="button"
+                  onClick={() => setShowSourceViewer((prev) => !prev)}
+                  aria-label={
+                    showSourceViewer
+                      ? activeVideoId
+                        ? 'Hide Video'
+                        : 'Hide Source'
+                      : activeVideoId
+                      ? 'Show Video Player'
+                      : 'Show Source'
+                  }
+                  className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    showSourceViewer
+                      ? isDark
+                        ? 'bg-white text-black font-semibold'
+                        : 'bg-black text-white font-semibold'
+                      : isDark
+                      ? 'text-neutral-300 hover:text-white hover:bg-white/[0.07]'
+                      : 'text-neutral-700 hover:text-black hover:bg-black/[0.06]'
                   }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTopMoreMenuOpen(false);
-                      handleSaveStudyResultToVault(
-                        activeTabObj?.type === 'quiz'
-                          ? 'quiz'
-                          : activeTabObj?.type === 'flashcards'
-                          ? 'flashcard_deck'
-                          : 'lecture'
-                      );
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
-                  >
-                    <Bookmark className={`w-3.5 h-3.5 ${savedStudyVaultId ? 'fill-current text-emerald-500' : ''}`} />
-                    <span>{savedStudyVaultId ? 'Update in Vault' : 'Save to Vault'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTopMoreMenuOpen(false);
-                      setFullPageFeature(null);
-                      openOrFocusTab('chat', 'Tutor');
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Study Tutor</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTopMoreMenuOpen(false);
-                      setViewMode('home');
-                    }}
-                    className="w-full sm:hidden px-3 py-2 rounded-xl text-xs flex items-center justify-between hover:bg-current/5 cursor-pointer"
-                  >
-                    <span>New Topic</span>
-                    <Plus className="w-3.5 h-3.5 opacity-60" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTopMoreMenuOpen(false);
-                      setViewMode('home');
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between hover:bg-current/5 cursor-pointer"
-                  >
-                    <span>All Study Spaces</span>
-                    <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTopMoreMenuOpen(false);
-                      fileInputRef.current?.click();
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Upload PDF / File</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTopMoreMenuOpen(false);
-                      handleExportStudyPack();
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Export Notes</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTopMoreMenuOpen(false);
-                      window.dispatchEvent(
-                        new CustomEvent('kinich-open-report', {
-                          detail: {
-                            targetType: 'study_set',
-                            targetId: activeVideoId || resolvedTitle,
-                            contentPreview: `${resolvedTitle} (${sourceType})`,
-                          },
-                        })
-                      );
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer text-neutral-500 dark:text-neutral-400"
-                  >
-                    <span>Report Issue</span>
-                  </button>
-                </div>
+                  <Video className="w-3 h-3 shrink-0" />
+                  <span className="hidden sm:inline">
+                    {showSourceViewer ? 'Hide' : 'Source'}
+                  </span>
+                </button>
               )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  handleSaveStudyResultToVault(
+                    activeTabObj?.type === 'quiz'
+                      ? 'quiz'
+                      : activeTabObj?.type === 'flashcards'
+                      ? 'flashcard_deck'
+                      : 'lecture'
+                  )
+                }
+                data-testid="study-save-to-vault-btn"
+                className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
+                  savedStudyVaultId
+                    ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                    : isGuestStudyUser
+                    ? isDark
+                      ? 'text-neutral-300 hover:bg-white/[0.07]'
+                      : 'text-neutral-800 hover:bg-black/[0.06]'
+                    : isDark
+                    ? 'bg-white text-black hover:bg-neutral-200'
+                    : 'bg-black text-white hover:bg-neutral-800'
+                }`}
+                title={isGuestStudyUser ? 'Sign in to save notes' : 'Save study notes'}
+              >
+                <Bookmark className={`w-3 h-3 shrink-0 ${savedStudyVaultId ? 'fill-current' : ''}`} />
+                <span>
+                  {isGuestStudyUser ? 'Sign in' : savedStudyVaultId ? 'Saved' : 'Save'}
+                </span>
+              </button>
+
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTopMoreMenuOpen((p) => !p)}
+                  aria-label="More study options"
+                  title="More options"
+                  className={`size-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                    isDark
+                      ? 'text-neutral-300 hover:text-white hover:bg-white/[0.07]'
+                      : 'text-neutral-700 hover:text-black hover:bg-black/[0.06]'
+                  }`}
+                >
+                  <MoreVertical className="w-3.5 h-3.5" />
+                </button>
+
+                {topMoreMenuOpen && (
+                  <div
+                    className={`absolute right-0 top-full mt-1.5 w-52 rounded-2xl border p-1.5 z-50 shadow-2xl ${
+                      isDark
+                        ? 'bg-[#18181b] border-white/[0.12] text-white'
+                        : 'bg-white border-black/[0.1] text-black'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMoreMenuOpen(false);
+                        setFormulaScratchpadOpen(true);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
+                    >
+                      <Sigma className="w-3.5 h-3.5" />
+                      <span>Formula Sheet</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMoreMenuOpen(false);
+                        openHitaishiWithWorkspaceScope(
+                          'study',
+                          `Quiz me or help me study "${resolvedTitle || 'this topic'}" from my Study Space!`
+                        );
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
+                    >
+                      <img
+                        src="/hitaishi-assets/characters/n01/avatar.webp"
+                        alt="Hitaishi"
+                        className="w-3.5 h-3.5 rounded-full object-cover shrink-0"
+                      />
+                      <span>Hitaishi Voice</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMoreMenuOpen(false);
+                        handleSaveStudyResultToVault(
+                          activeTabObj?.type === 'quiz'
+                            ? 'quiz'
+                            : activeTabObj?.type === 'flashcards'
+                            ? 'flashcard_deck'
+                            : 'lecture'
+                        );
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
+                    >
+                      <Bookmark className={`w-3.5 h-3.5 ${savedStudyVaultId ? 'fill-current text-emerald-500' : ''}`} />
+                      <span>{savedStudyVaultId ? 'Update in Vault' : 'Save to Vault'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMoreMenuOpen(false);
+                        setFullPageFeature(null);
+                        openOrFocusTab('chat', 'Tutor');
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Study Tutor</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMoreMenuOpen(false);
+                        setViewMode('home');
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between hover:bg-current/5 cursor-pointer"
+                    >
+                      <span>All Study Spaces</span>
+                      <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMoreMenuOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload PDF / File</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMoreMenuOpen(false);
+                        handleExportStudyPack();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Export Notes</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMoreMenuOpen(false);
+                        window.dispatchEvent(
+                          new CustomEvent('kinich-open-report', {
+                            detail: {
+                              targetType: 'study_set',
+                              targetId: activeVideoId || resolvedTitle,
+                              contentPreview: `${resolvedTitle} (${sourceType})`,
+                            },
+                          })
+                        );
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs flex items-center gap-2.5 hover:bg-current/5 cursor-pointer text-neutral-500 dark:text-neutral-400"
+                    >
+                      <span>Report Issue</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </header>
 
@@ -4118,9 +3939,9 @@ ${fullTranscriptText}`;
                               >
                                 <div className="flex items-center gap-3 min-w-0">
                                   <div
-                                    className={`size-9 rounded-full flex items-center justify-center shrink-0 ${iconBoxClass}`}
+                                    className={`size-7 rounded-lg flex items-center justify-center shrink-0 ${iconBoxClass}`}
                                   >
-                                    <Icon className="w-4 h-4" />
+                                    <Icon className="w-3.5 h-3.5" />
                                   </div>
                                   <div className="min-w-0">
                                     <div className="text-xs sm:text-sm font-medium truncate">
@@ -4143,9 +3964,9 @@ ${fullTranscriptText}`;
                                         prev === setItem.id ? null : setItem.id
                                       )
                                     }
-                                    className="p-1.5 rounded-full opacity-60 hover:opacity-100 cursor-pointer"
+                                    className="p-1.5 rounded-lg opacity-60 hover:opacity-100 cursor-pointer"
                                   >
-                                    <MoreVertical className="w-4 h-4" />
+                                    <MoreVertical className="w-3.5 h-3.5" />
                                   </button>
 
                                   {openSetMenuId === setItem.id && (
@@ -4229,11 +4050,11 @@ ${fullTranscriptText}`;
                         />
                         <button
                           type="submit"
-                          className={`size-9 rounded-full flex items-center justify-center cursor-pointer shrink-0 ${
+                          className={`size-7 rounded-full flex items-center justify-center cursor-pointer shrink-0 ${
                             isDark ? 'bg-white text-black' : 'bg-black text-white'
                           }`}
                         >
-                          <ArrowUp className="w-4 h-4" />
+                          <ArrowUp className="w-3.5 h-3.5" />
                         </button>
                       </form>
                     </div>
@@ -5466,9 +5287,9 @@ ${fullTranscriptText}`;
                                   setCardIndex((i) => Math.max(0, i - 1));
                                 }}
                                 disabled={cardIndex === 0}
-                                className={`size-9 rounded-full border flex items-center justify-center disabled:opacity-35 cursor-pointer ${borderSubtle}`}
+                                className={`size-8 rounded-lg border flex items-center justify-center disabled:opacity-35 cursor-pointer ${borderSubtle}`}
                               >
-                                <ChevronLeft className="w-4 h-4" />
+                                <ChevronLeft className="w-3.5 h-3.5" />
                               </button>
 
                               <span className={`text-xs font-mono tabular-nums ${textMuted}`}>
@@ -5485,9 +5306,9 @@ ${fullTranscriptText}`;
                                   );
                                 }}
                                 disabled={cardIndex >= customFlashcards.length - 1}
-                                className={`size-9 rounded-full border flex items-center justify-center disabled:opacity-35 cursor-pointer ${borderSubtle}`}
+                                className={`size-8 rounded-lg border flex items-center justify-center disabled:opacity-35 cursor-pointer ${borderSubtle}`}
                               >
-                                <ChevronRight className="w-4 h-4" />
+                                <ChevronRight className="w-3.5 h-3.5" />
                               </button>
                             </div>
 
@@ -5495,9 +5316,9 @@ ${fullTranscriptText}`;
                               <button
                                 type="button"
                                 onClick={() => setFlashcardMode('spaced')}
-                                className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full border text-xs font-medium cursor-pointer ${borderSubtle} ${textMuted} hover:opacity-100 transition-colors`}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer ${borderSubtle} ${textMuted} hover:opacity-100 transition-colors`}
                               >
-                                <Layers className="w-4 h-4" />
+                                <Layers className="w-3.5 h-3.5" />
                                 <span>Manage Cards</span>
                               </button>
 
@@ -5513,10 +5334,10 @@ ${fullTranscriptText}`;
                                   setCardIndex(0);
                                   setIsCardFlipped(false);
                                 }}
-                                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer ${textMuted} hover:opacity-100`}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${textMuted} hover:opacity-100`}
                                 title="Shuffle Cards"
                               >
-                                <Shuffle className="w-4 h-4" />
+                                <Shuffle className="w-3.5 h-3.5" />
                                 <span>Shuffle</span>
                               </button>
                             </div>
@@ -5795,8 +5616,8 @@ ${fullTranscriptText}`;
                       </div>
                     ) : activeTranscriptList.length === 0 ? (
                       <div className={`p-6 sm:p-8 rounded-2xl border text-center space-y-4 ${bgCard}`}>
-                        <div className="w-12 h-12 mx-auto rounded-full bg-neutral-500/10 text-neutral-400 flex items-center justify-center">
-                          <FileText className="w-5 h-5" />
+                        <div className="size-9 mx-auto rounded-lg bg-neutral-500/10 text-neutral-400 flex items-center justify-center">
+                          <FileText className="w-4 h-4" />
                         </div>
                         <div className="space-y-1">
                           <h3 className="text-sm sm:text-base font-semibold">
@@ -6061,36 +5882,52 @@ ${fullTranscriptText}`;
                 )}
 
                 {/* =========================================================== */}
-                {/* TAB 9: TUTOR CHAT                                           */}
+                {/* TAB 9: TUTOR CHAT (Calm, Airy Editorial Redesign)           */}
                 {/* =========================================================== */}
                 {activeTabObj?.type === 'chat' && (
-                  <div className="max-w-3xl mx-auto px-3 sm:px-5 py-4 flex flex-col min-h-[72vh] pb-28">
-                    <div className="flex items-center justify-between mb-3">
-                      <h2 className="text-base font-semibold">Study Tutor</h2>
+                  <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-3 flex flex-col min-h-[74vh] pb-28">
+                    {/* Quiet Tutor Bar */}
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-xs font-semibold tracking-tight">Tutor</span>
+                        <span className={`text-xs truncate ${textMuted}`}>
+                          · {resolvedTitle}
+                        </span>
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setChatTurns([]);
-                          setQuotedQuizQuestion(null);
-                        }}
-                        className={`h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${borderSubtle}`}
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Clear Chat</span>
-                      </button>
+                      {chatTurns.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setChatTurns([]);
+                            setQuotedQuizQuestion(null);
+                          }}
+                          className={`text-xs font-medium px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                            isDark
+                              ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
+                              : 'text-neutral-500 hover:text-black hover:bg-black/[0.05]'
+                          }`}
+                        >
+                          Clear
+                        </button>
+                      )}
                     </div>
 
                     {chatTurns.length === 0 ? (
                       <div className="flex-1 flex flex-col items-center justify-center text-center my-auto py-8 space-y-6">
-                        <div className="space-y-1.5">
-                          <div className="text-lg font-semibold">Ask anything about {resolvedTitle}</div>
-                          <p className={`text-xs max-w-sm ${textMuted}`}>
-                            Ask follow-up questions, create mind maps, or review quiz questions step by step.
+                        <div className="space-y-2 max-w-md px-2">
+                          <h2
+                            className="text-2xl sm:text-[26px] font-semibold tracking-tight text-balance leading-snug"
+                            style={{ fontFamily: 'var(--font-serif)' }}
+                          >
+                            Ask anything about {resolvedTitle}
+                          </h2>
+                          <p className={`text-xs sm:text-[13px] leading-relaxed ${textMuted}`}>
+                            Step-by-step explanations, concept diagrams, or guided practice.
                           </p>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-center gap-2 max-w-md">
+                        <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-md">
                           {[
                             {
                               label: 'Summary',
@@ -6123,35 +5960,35 @@ ${fullTranscriptText}`;
                               icon: Layers,
                               onClick: () => openOrFocusTab('flashcards', 'Flashcards'),
                             },
-                          ].map((pill) => {
-                            const Icon = pill.icon;
+                          ].map((action) => {
+                            const Icon = action.icon;
                             return (
                               <button
-                                key={pill.label}
+                                key={action.label}
                                 type="button"
-                                onClick={pill.onClick}
-                                className={`h-8 inline-flex items-center gap-1.5 px-3.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                                onClick={action.onClick}
+                                className={`h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer ${
                                   isDark
-                                    ? 'bg-[#121215] border-white/10 hover:border-white/25 hover:bg-white/[0.05]'
-                                    : 'bg-white border-black/10 hover:border-black/25 hover:bg-black/[0.03]'
+                                    ? 'bg-white/[0.04] hover:bg-white/[0.09] text-neutral-300 hover:text-white'
+                                    : 'bg-black/[0.04] hover:bg-black/[0.08] text-neutral-700 hover:text-black'
                                 }`}
                               >
-                                <Icon className="w-3.5 h-3.5 opacity-70" />
-                                <span>{pill.label}</span>
+                                <Icon className="w-3 h-3 opacity-65 shrink-0" />
+                                <span>{action.label}</span>
                               </button>
                             );
                           })}
                         </div>
                       </div>
                     ) : (
-                      <div className={`flex-1 divide-y ${isDark ? 'divide-white/[0.08]' : 'divide-black/[0.08]'}`}>
+                      <div className={`flex-1 divide-y ${isDark ? 'divide-white/[0.07]' : 'divide-black/[0.07]'}`}>
                         {chatTurns.map((turn) => (
-                          <div key={turn.id} className="py-3.5 space-y-2">
-                            <div className={`text-[11px] font-semibold ${turn.role === 'user' ? textMuted : ''}`}>
+                          <div key={turn.id} className="py-4 space-y-2">
+                            <div className={`text-[11px] font-medium tracking-tight ${turn.role === 'user' ? textMuted : ''}`}>
                               {turn.role === 'user' ? 'You' : 'Tutor'}
                             </div>
                             {turn.role === 'user' ? (
-                              <div className="space-y-1.5 text-xs sm:text-sm font-medium leading-relaxed">
+                              <div className="space-y-1.5 text-[13.5px] sm:text-sm font-medium leading-relaxed">
                                 {turn.quotedQuestion && (
                                   <div className={`pb-1.5 border-b text-xs font-normal ${borderSubtle} ${textMuted}`}>
                                     &ldquo;<MathText text={turn.quotedQuestion} />&rdquo;
@@ -6174,13 +6011,13 @@ ${fullTranscriptText}`;
                                         onClick={handleExportStudyPack}
                                         className="p-1 opacity-60 hover:opacity-100 cursor-pointer"
                                       >
-                                        <Download className="w-3.5 h-3.5" />
+                                        <Download className="w-3 h-3" />
                                       </button>
                                     </div>
                                     <div className="overflow-x-auto">
                                       <div className="flex items-center gap-5 min-w-[480px]">
                                         <div
-                                          className={`px-3.5 py-2 rounded-lg border text-xs font-semibold shrink-0 ${
+                                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold shrink-0 ${
                                             isDark
                                               ? 'bg-white text-black border-white'
                                               : 'bg-black text-white border-black'
@@ -6205,10 +6042,10 @@ ${fullTranscriptText}`;
                                                       [branch.id]: !isExp,
                                                     }))
                                                   }
-                                                  className={`px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-2 shrink-0 cursor-pointer ${
+                                                  className={`px-2.5 py-1 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
                                                     isDark
-                                                      ? 'bg-white/[0.08] border-white/[0.15]'
-                                                      : 'bg-black/[0.06] border-black/[0.12]'
+                                                      ? 'bg-white/[0.07] border-white/[0.14]'
+                                                      : 'bg-black/[0.05] border-black/[0.12]'
                                                   }`}
                                                 >
                                                   <span><MathText text={branch.label} /></span>
@@ -6224,7 +6061,7 @@ ${fullTranscriptText}`;
                                                     {branch.children.map((ch) => (
                                                       <div
                                                         key={ch.id}
-                                                        className={`px-2.5 py-1.5 rounded-md border text-[11px] leading-snug ${borderSubtle}`}
+                                                        className={`px-2.5 py-1 rounded-md border text-[11px] leading-snug ${borderSubtle}`}
                                                       >
                                                         <MathText text={ch.label} />
                                                       </div>
@@ -6271,7 +6108,7 @@ ${fullTranscriptText}`;
                                   </div>
                                 )}
 
-                                <div className="text-xs sm:text-sm leading-relaxed">
+                                <div className="prose-grok max-w-none min-w-0 text-[13.5px] sm:text-sm leading-relaxed">
                                   <MathMarkdown content={turn.content} isDark={isDark} autoDetectLatex />
                                 </div>
                               </div>
@@ -6290,7 +6127,7 @@ ${fullTranscriptText}`;
                       </div>
                     )}
 
-                    {/* Bottom Chat Composer */}
+                    {/* Sleek Minimal Bottom Composer */}
                     <div className="fixed bottom-3 inset-x-0 px-3 sm:px-5 z-30 pointer-events-none">
                       <div className="max-w-2xl mx-auto pointer-events-auto space-y-2">
                         {quotedQuizQuestion && (
@@ -6301,7 +6138,7 @@ ${fullTranscriptText}`;
                                   key={chip}
                                   type="button"
                                   onClick={() => handleSendStudyChat(chip)}
-                                  className={`px-3 py-1.5 rounded-xl border text-xs font-medium whitespace-nowrap cursor-pointer ${
+                                  className={`px-2.5 py-1 rounded-lg border text-xs font-medium whitespace-nowrap cursor-pointer ${
                                     isDark
                                       ? 'bg-[#18181b] border-white/[0.12] text-white'
                                       : 'bg-white border-black/[0.12] text-black shadow-2xs'
@@ -6316,13 +6153,13 @@ ${fullTranscriptText}`;
 
                         {showAtMenu && (
                           <div
-                            className={`w-56 rounded-2xl border p-1.5 shadow-2xl ${
+                            className={`w-48 rounded-xl border p-1 shadow-2xl ${
                               isDark
                                 ? 'bg-[#18181b] border-white/[0.12] text-white'
                                 : 'bg-white border-black/[0.1] text-black'
                             }`}
                           >
-                            <div className={`px-3 py-1 text-[10px] font-mono uppercase ${textMuted}`}>
+                            <div className={`px-2.5 py-1 text-[10px] font-mono uppercase ${textMuted}`}>
                               Visuals
                             </div>
                             {['@Mind Map', '@Flow Chart'].map((tag) => (
@@ -6335,7 +6172,7 @@ ${fullTranscriptText}`;
                                   }
                                   setShowAtMenu(false);
                                 }}
-                                className="w-full px-3 py-2 rounded-xl text-xs text-left hover:bg-current/5 cursor-pointer"
+                                className="w-full px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-current/5 cursor-pointer"
                               >
                                 {tag}
                               </button>
@@ -6344,15 +6181,15 @@ ${fullTranscriptText}`;
                         )}
 
                         <div
-                          className={`rounded-2xl border p-3 shadow-xl ${
+                          className={`rounded-2xl border px-3.5 py-2.5 shadow-lg ${
                             isDark
-                              ? 'bg-[#121215] border-white/[0.12]'
-                              : 'bg-white border-black/[0.12]'
+                              ? 'bg-[#121215] border-white/[0.1]'
+                              : 'bg-white border-black/[0.1]'
                           }`}
                         >
                           {quotedQuizQuestion && (
                             <div
-                              className={`mb-2 p-2.5 rounded-xl flex items-center justify-between gap-2 text-xs ${bgSubtle}`}
+                              className={`mb-2 px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-xs ${bgSubtle}`}
                             >
                               <span className="truncate">"{quotedQuizQuestion}"</span>
                               <button
@@ -6360,7 +6197,7 @@ ${fullTranscriptText}`;
                                 onClick={() => setQuotedQuizQuestion(null)}
                                 className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer shrink-0"
                               >
-                                <X className="w-3.5 h-3.5" />
+                                <X className="w-3 h-3" />
                               </button>
                             </div>
                           )}
@@ -6370,7 +6207,7 @@ ${fullTranscriptText}`;
                               {activeChatTags.map((t) => (
                                 <span
                                   key={t}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-medium ${bgSubtle}`}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium ${bgSubtle}`}
                                 >
                                   <span>{t}</span>
                                   <button
@@ -6380,7 +6217,7 @@ ${fullTranscriptText}`;
                                     }
                                     className="cursor-pointer"
                                   >
-                                    <X className="w-3 h-3" />
+                                    <X className="w-2.5 h-2.5" />
                                   </button>
                                 </span>
                               ))}
@@ -6395,16 +6232,20 @@ ${fullTranscriptText}`;
                               if (e.key === 'Enter') handleSendStudyChat();
                             }}
                             placeholder="Ask a question..."
-                            className="w-full bg-transparent border-0 text-xs sm:text-sm outline-none mb-2.5"
+                            className="w-full bg-transparent border-0 text-[13px] sm:text-sm outline-none mb-2"
                           />
 
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => setShowAtMenu((s) => !s)}
-                                className={`size-8 rounded-full border flex items-center justify-center cursor-pointer ${borderSubtle}`}
-                                title="Add @Mind Map or @Flow Chart"
+                                className={`size-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                                  isDark
+                                    ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
+                                    : 'text-neutral-500 hover:text-black hover:bg-black/[0.05]'
+                                }`}
+                                title="Insert @Mind Map or @Flow Chart"
                               >
                                 <AtSign className="w-3.5 h-3.5" />
                               </button>
@@ -6412,22 +6253,25 @@ ${fullTranscriptText}`;
                               <button
                                 type="button"
                                 onClick={() => setStudyModeEnabled((s) => !s)}
-                                className={`px-3 py-1 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                                className={`h-7 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center transition-colors cursor-pointer ${
                                   studyModeEnabled
                                     ? isDark
-                                      ? 'bg-white/[0.12] border-white/30 text-white'
-                                      : 'bg-black/[0.08] border-black/30 text-black'
-                                    : `${borderSubtle} ${textMuted}`
+                                      ? 'bg-white/[0.1] text-white'
+                                      : 'bg-black/[0.07] text-black'
+                                    : textMuted
                                 }`}
                               >
-                                <span>Study Mode</span>
-                                {studyModeEnabled && <X className="w-3 h-3 opacity-60" />}
+                                Study Mode
                               </button>
 
                               <button
                                 type="button"
                                 onClick={() => fileInputRef.current?.click()}
-                                className="size-8 rounded-full flex items-center justify-center opacity-65 hover:opacity-100 cursor-pointer"
+                                className={`size-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                                  isDark
+                                    ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
+                                    : 'text-neutral-500 hover:text-black hover:bg-black/[0.05]'
+                                }`}
                                 title="Attach PDF or file"
                               >
                                 <Paperclip className="w-3.5 h-3.5" />
@@ -6437,11 +6281,12 @@ ${fullTranscriptText}`;
                             <button
                               type="button"
                               onClick={() => handleSendStudyChat()}
-                              className={`size-9 rounded-full flex items-center justify-center cursor-pointer ${
+                              className={`size-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer ${
                                 isDark ? 'bg-white text-black' : 'bg-black text-white'
                               }`}
+                              aria-label="Send message"
                             >
-                              <ArrowUp className="w-4 h-4" />
+                              <ArrowUp className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </div>

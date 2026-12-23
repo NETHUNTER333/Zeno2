@@ -1824,39 +1824,58 @@ export interface GoogleDriveFileSummary {
   modifiedTime?: string;
 }
 
+export interface GoogleDriveFileContentResult {
+  ok: boolean;
+  fileId?: string;
+  fileName?: string;
+  mimeType?: string;
+  size?: number;
+  isText?: boolean;
+  textContent?: string;
+  base64Data?: string;
+  statusCode?: number;
+  error?: string;
+}
+
 export async function searchGoogleDriveFiles(
   accessToken: string,
   params?: { query?: string; pageSize?: number }
-): Promise<{ ok: boolean; files: GoogleDriveFileSummary[]; error?: string }> {
+): Promise<{ ok: boolean; files: GoogleDriveFileSummary[]; statusCode?: number; error?: string }> {
   if (!accessToken) {
     return {
       ok: false,
       files: [],
+      statusCode: 401,
       error: 'Google Workspace is not connected yet. Click "Connect Google Workspace" to authorize Google Drive read access.',
     };
   }
 
-  const pageSize = Math.min(20, Math.max(1, params?.pageSize ?? 8));
+  const pageSize = Math.min(20, Math.max(1, params?.pageSize ?? 12));
   const url = new URL('https://www.googleapis.com/drive/v3/files');
   url.searchParams.set('pageSize', String(pageSize));
+  url.searchParams.set('orderBy', 'modifiedTime desc');
+  url.searchParams.set('supportsAllDrives', 'true');
+  url.searchParams.set('includeItemsFromAllDrives', 'true');
   url.searchParams.set('fields', 'files(id,name,mimeType,webViewLink,modifiedTime)');
+  const baseFilter = `trashed = false and mimeType != 'application/vnd.google-apps.folder'`;
   if (params?.query) {
     const escaped = params.query.replace(/'/g, "\\'");
-    url.searchParams.set('q', `name contains '${escaped}' and trashed = false`);
+    url.searchParams.set('q', `name contains '${escaped}' and ${baseFilter}`);
   } else {
-    url.searchParams.set('q', 'trashed = false');
+    url.searchParams.set('q', baseFilter);
   }
 
   try {
     const res = await fetch(url.toString(), {
       headers: { Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(8000),
     });
     const data: any = await res.json();
     if (!res.ok) {
       return {
         ok: false,
         files: [],
+        statusCode: res.status,
         error: data?.error?.message || `Google Drive API error (HTTP ${res.status})`,
       };
     }
@@ -1874,6 +1893,182 @@ export async function searchGoogleDriveFiles(
     return {
       ok: false,
       files: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+const GOOGLE_WORKSPACE_EXPORT_MAP: Record<string, { exportMime: string; ext: string; isText: boolean }> = {
+  'application/vnd.google-apps.document': { exportMime: 'text/plain', ext: 'txt', isText: true },
+  'application/vnd.google-apps.spreadsheet': { exportMime: 'text/csv', ext: 'csv', isText: true },
+  'application/vnd.google-apps.presentation': { exportMime: 'text/plain', ext: 'txt', isText: true },
+  'application/vnd.google-apps.drawing': { exportMime: 'image/png', ext: 'png', isText: false },
+  'application/vnd.google-apps.script': {
+    exportMime: 'application/vnd.google-apps.script+json',
+    ext: 'json',
+    isText: true,
+  },
+};
+
+function isLikelyTextMimeOrName(mimeType: string, fileName: string): boolean {
+  const m = mimeType.toLowerCase();
+  if (
+    m.startsWith('text/') ||
+    m.includes('json') ||
+    m.includes('xml') ||
+    m.includes('javascript') ||
+    m.includes('typescript') ||
+    m.includes('yaml') ||
+    m.includes('csv') ||
+    m.includes('x-ndjson') ||
+    m.includes('jsonl')
+  ) {
+    return true;
+  }
+  return /\.(md|markdown|txt|json|jsonl|ndjson|csv|tsv|ts|tsx|js|jsx|py|c|cpp|h|hpp|cs|go|rs|java|kt|swift|sql|html|css|scss|xml|yaml|yml|sh|bash|log|env|ini|conf|toml|diff|patch|vue|svelte|rb|php|r|m|scala|srt|vtt|rst|tex)$/i.test(
+    fileName
+  );
+}
+
+export async function readGoogleDriveFileContent(
+  accessToken: string,
+  params: { fileId: string; fileName?: string; mimeType?: string }
+): Promise<GoogleDriveFileContentResult> {
+  if (!accessToken) {
+    return {
+      ok: false,
+      statusCode: 401,
+      error: 'Google Workspace is not connected yet. Connect Google Drive to read file contents.',
+    };
+  }
+
+  const fileId = String(params?.fileId || '').trim();
+  if (!fileId) {
+    return { ok: false, statusCode: 400, error: 'Google Drive fileId is required.' };
+  }
+
+  try {
+    // 1. Fetch authoritative metadata first
+    const metaUrl = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`);
+    metaUrl.searchParams.set('fields', 'id,name,mimeType,size');
+    metaUrl.searchParams.set('supportsAllDrives', 'true');
+
+    const metaRes = await fetch(metaUrl.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    const metaData: any = await metaRes.json().catch(() => null);
+    if (!metaRes.ok) {
+      return {
+        ok: false,
+        statusCode: metaRes.status,
+        error: metaData?.error?.message || `Google Drive metadata error (HTTP ${metaRes.status})`,
+      };
+    }
+
+    const rawName = String(metaData?.name || params.fileName || 'drive-file').trim();
+    const rawMime = String(metaData?.mimeType || params.mimeType || 'application/octet-stream').trim();
+    const declaredSize = Number(metaData?.size || 0);
+    const MAX_BYTES = 12 * 1024 * 1024;
+    if (declaredSize > MAX_BYTES) {
+      return {
+        ok: false,
+        statusCode: 413,
+        error: `"${rawName}" is too large (${Math.round(declaredSize / (1024 * 1024))} MB). Max supported size is 12 MB.`,
+      };
+    }
+
+    const exportSpec = GOOGLE_WORKSPACE_EXPORT_MAP[rawMime];
+    let downloadUrl: string;
+    let resolvedMime = rawMime;
+    let resolvedName = rawName;
+
+    if (exportSpec) {
+      const expUrl = new URL(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export`
+      );
+      expUrl.searchParams.set('mimeType', exportSpec.exportMime);
+      downloadUrl = expUrl.toString();
+      resolvedMime = exportSpec.exportMime;
+      if (!new RegExp(`\\.${exportSpec.ext}$`, 'i').test(resolvedName)) {
+        resolvedName = `${resolvedName}.${exportSpec.ext}`;
+      }
+    } else if (rawMime.startsWith('application/vnd.google-apps.')) {
+      return {
+        ok: false,
+        statusCode: 415,
+        error: `"${rawName}" (${rawMime}) is a Google Workspace container type that cannot be downloaded directly.`,
+      };
+    } else {
+      const mediaUrl = new URL(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`
+      );
+      mediaUrl.searchParams.set('alt', 'media');
+      mediaUrl.searchParams.set('supportsAllDrives', 'true');
+      downloadUrl = mediaUrl.toString();
+    }
+
+    const contentRes = await fetch(downloadUrl, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!contentRes.ok) {
+      const errJson: any = await contentRes.json().catch(() => null);
+      return {
+        ok: false,
+        statusCode: contentRes.status,
+        error: errJson?.error?.message || `Failed to download "${rawName}" (HTTP ${contentRes.status})`,
+      };
+    }
+
+    const arrBuf = await contentRes.arrayBuffer();
+    if (arrBuf.byteLength > MAX_BYTES) {
+      return {
+        ok: false,
+        statusCode: 413,
+        error: `"${resolvedName}" exceeds the 12 MB attachment cap.`,
+      };
+    }
+
+    const buf = Buffer.from(arrBuf);
+    const headerMime = contentRes.headers.get('content-type')?.split(';')[0]?.trim();
+    if (headerMime && (!resolvedMime || resolvedMime === 'application/octet-stream')) {
+      resolvedMime = headerMime;
+    }
+
+    let isText = Boolean(exportSpec?.isText) || isLikelyTextMimeOrName(resolvedMime, resolvedName);
+    let textContent: string | undefined;
+
+    if (isText) {
+      textContent = buf.toString('utf8').slice(0, 200000);
+    } else if (
+      buf.byteLength > 0 &&
+      buf.byteLength <= 2 * 1024 * 1024 &&
+      !resolvedMime.startsWith('image/') &&
+      !resolvedMime.startsWith('audio/') &&
+      !resolvedMime.startsWith('video/') &&
+      !resolvedMime.includes('pdf')
+    ) {
+      const sample = buf.subarray(0, Math.min(buf.byteLength, 2048));
+      if (!sample.includes(0)) {
+        isText = true;
+        textContent = buf.toString('utf8').slice(0, 200000);
+      }
+    }
+
+    return {
+      ok: true,
+      fileId,
+      fileName: resolvedName,
+      mimeType: resolvedMime,
+      size: buf.byteLength,
+      isText,
+      ...(isText ? { textContent } : { base64Data: buf.toString('base64') }),
+    };
+  } catch (err) {
+    return {
+      ok: false,
       error: err instanceof Error ? err.message : String(err),
     };
   }

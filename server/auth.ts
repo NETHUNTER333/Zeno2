@@ -115,6 +115,7 @@ export const OPTIONAL_AUTH_API_ROUTES = [
   '/agents/connectors/status',
   '/agents/connectors/composio/test',
   '/agents/connectors/workspace/preview',
+  '/agents/connectors/workspace/drive/file',
   '/location/search',
   '/location/ip',
   '/location/reverse-geocode',

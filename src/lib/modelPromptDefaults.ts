@@ -6,4 +6,4 @@ export const DEFAULT_REGULAR_MODEL_PROMPT =
 
 export const DEFAULT_MODEL_TEMPERATURE = 0.5;
 export const DEFAULT_REASONING_EFFORT: ReasoningEffortLevel = 'medium';
-export const DEFAULT_VISION_MODEL_ID = 'zro-deepseek-v4.1-flash';
+export const DEFAULT_VISION_MODEL_ID = 'beat-gemini-3.8-flash-free';

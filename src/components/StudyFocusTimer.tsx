@@ -183,13 +183,17 @@ export const StudyFocusTimer: React.FC<StudyFocusTimerProps> = ({ isDark }) => {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`h-9 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-          running ? `${primaryBtn} font-semibold` : surfaceBtn
+        className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+          running
+            ? `${primaryBtn} font-semibold`
+            : isDark
+            ? 'text-neutral-300 hover:text-white hover:bg-white/[0.07]'
+            : 'text-neutral-700 hover:text-black hover:bg-black/[0.06]'
         }`}
         title="Study Focus Timer"
         aria-label="Study Focus Timer"
       >
-        <Timer className="w-3.5 h-3.5 shrink-0" />
+        <Timer className="w-3 h-3 shrink-0" />
         <span className={running ? 'font-mono tabular-nums' : ''}>
           {running || secondsLeft !== totalSec ? formatted : 'Focus'}
         </span>
@@ -221,7 +225,7 @@ export const StudyFocusTimer: React.FC<StudyFocusTimerProps> = ({ isDark }) => {
                 aria-label={soundEnabled ? 'Mute completion chime' : 'Enable completion chime'}
                 className={`size-9 rounded-xl inline-flex items-center justify-center transition-colors cursor-pointer ${subtleBtn}`}
               >
-                {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
               </button>
             </div>
 
@@ -284,7 +288,7 @@ export const StudyFocusTimer: React.FC<StudyFocusTimerProps> = ({ isDark }) => {
                 }}
                 className={`flex-1 h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${primaryBtn}`}
               >
-                {running ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                 <span>{running ? 'Pause' : secondsLeft === 0 ? 'Restart' : 'Start Focus'}</span>
               </button>
               <button
@@ -296,7 +300,7 @@ export const StudyFocusTimer: React.FC<StudyFocusTimerProps> = ({ isDark }) => {
                 aria-label="Reset timer"
                 className={`size-10 rounded-xl inline-flex items-center justify-center transition-colors cursor-pointer ${subtleBtn}`}
               >
-                <RotateCcw className="w-4 h-4" />
+                <RotateCcw className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>,

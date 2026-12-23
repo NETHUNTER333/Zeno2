@@ -179,15 +179,19 @@ export function resolveSelectedModelCandidate(
 
   const allowCommunityProxies = isUnverifiedCommunityProxyAllowed();
 
-  // 1. Direct or prefixed Gemini model
-  if (/^gemini-/i.test(raw) || /^google:/i.test(raw)) {
+  // 1. Direct or prefixed Gemini / Kinich Vision model
+  if (raw === 'kinich-vision' || /^gemini-/i.test(raw) || /^google:/i.test(raw)) {
     const geminiKey = getConfiguredGeminiApiKey();
     if (geminiKey && !isGeminiAuthBlocked()) {
       const cleanId = raw.replace(/^google:/i, '');
       const activeGeminiId =
-        /flash-lite|flash/i.test(cleanId) && !/gemini-4/i.test(cleanId)
-          ? 'gemini-3.1-flash-lite'
-          : 'gemini-4-hydrogen';
+        raw === 'kinich-vision'
+          ? 'gemini-helium'
+          : /flash-lite/i.test(cleanId) && !/gemini-4/i.test(cleanId)
+          ? 'gemini-3.5-flash-lite'
+          : /gemini-4/i.test(cleanId)
+          ? 'gemini-4-hydrogen'
+          : 'gemini-helium';
       const google = createGoogleGenerativeAI({
         apiKey: geminiKey,
         headers: { 'User-Agent': 'aistudio-build' },
@@ -468,10 +472,10 @@ export function resolveAiSdkModelCandidates(
     });
     const preferredModels =
       tier === 'fast'
-        ? ['gemini-3.1-flash-lite', 'gemini-4-hydrogen']
+        ? ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen']
         : tier === 'reasoning'
-        ? ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']
-        : ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+        ? ['gemini-4-hydrogen', 'gemini-helium', 'gemini-3.5-flash-lite']
+        : ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
 
     for (const modelId of preferredModels) {
       if (candidates.some((c) => c.providerName === 'google' && c.modelId === modelId)) {

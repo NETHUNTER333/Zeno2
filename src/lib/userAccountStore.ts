@@ -430,7 +430,7 @@ export const DEFAULT_PERSONALIZATION: UserPersonalization = {
   voicePersona: 'Puck',
   voiceSpeed: 1.0,
   defaultModelId: 'zro-deepseek-v4.1-flash',
-  defaultVisionModelId: 'zro-deepseek-v4.1-flash',
+  defaultVisionModelId: 'beat-gemini-3.8-flash-free',
   temperature: 0.5,
   reasoningEffort: 'medium',
   regularSystemPrompt: '',

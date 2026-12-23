@@ -23,16 +23,27 @@ const MODEL_SPECS: ModelTuple[] = [
   ['zro-auto', 'Adaptive Auto', 'Zero MoonMath', 'Adaptive Free Router', 'zro/auto', 0, '128K', 'free', 1],
   ['zro-deepseek-v4-flash-0731', 'DeepSeek V4 Flash 0731', 'Zero MoonMath', 'Fast Technical Replies', 'zro/deepseek-v4-flash-0731', 0, '128K', 'free', 1],
 
+  // BeatAPI (live catalog verified via api.beatapi.io/v1/models — includes Vision & Free models)
+  ['beat-gemini-3.8-flash-free', 'Gemini 3.8 Flash', 'BeatAPI', 'Vision · Fast Multimodal & PDFs', 'gemini-3.8-flash-free', 1, '1M', 'free', 1],
+  ['beat-qwen3.8-max', 'Qwen 3.8 Max', 'BeatAPI', 'Vision · Charts & Visual Reasoning', 'qwen3.8-max', 1, '128K', 'free', 1],
+  ['beat-kimi-k3.1-pro', 'Kimi K3.1 Pro', 'BeatAPI', 'Vision · Long Docs & Diagrams', 'kimi-k3.1-pro', 1, '256K', 'free', 1],
+  ['beat-glm-5.3-flash-free', 'GLM 5.3 Flash', 'BeatAPI', 'Free Flash (1 req/min)', 'glm-5.3-flash-free', 0, '128K', 'free', 1],
+  ['beat-deepseek-v4.1-flash-free', 'DeepSeek V4.1 Flash', 'BeatAPI', 'Free Reasoning (1 req/min)', 'deepseek-v4.1-flash-free', 0, '128K', 'free', 1],
+  ['beat-hy4-flash-free', 'HY4 Flash', 'BeatAPI', 'New Free Flash (1 req/min)', 'hy4-flash-free', 0, '128K', 'free', 1],
+
+  // Open Free Gateway (already configured vision-language models)
+  ['fgw-nemotron-3.5-super-vl-free', 'Nemotron 3.5 Super VL', 'Open Free Gateway', 'Vision · 120B Multimodal VL', 'fgw/nemotron-3.5-super-vl:free', 1, '128K', 'free', 1],
+  ['fgw-glm-4.6v-flash-free', 'GLM-4.6V Flash', 'Open Free Gateway', 'Vision · Fast OCR & Screenshots', 'fgw/glm-4.6v-flash:free', 1, '128K', 'free', 1],
+
+  // Intern InkStone & IteraCompute (already configured vision models)
+  ['intern-deepseek-v4-flash-vision', 'DeepSeek V4 Flash Vision', 'Intern InkStone', 'Vision · Technical & Chart Reading', 'intern/deepseek-v4-flash-vision', 1, '128K', 'free', 1],
+  ['itera-qwen3.8-27b', 'Qwen 3.8 27B VL', 'IteraCompute', 'Vision · Multimodal Reasoning', 'itera/qwen/qwen3.8-27b', 1, '128K', 'free', 1],
+
   // Token Harbor (all 4 verified live HTTP 200 via allapikeys.json)
   ['thk-deepseek-v4.1-flash-free', 'DeepSeek V4.1 Flash', 'Token Harbor', '1M Fast Free Reasoning', 'thk/deepseek-v4.1-flash:free', 0, '1M', 'free', 1],
   ['thk-mimo-v2.6-flash-free', 'MiMo V2.6 Flash', 'Token Harbor', '1M Fast Free Chat', 'thk/mimo-v2.6-flash:free', 0, '1M', 'free', 1],
   ['thk-mimo-v2.5-free', 'MiMo V2.5', 'Token Harbor', '1M Balanced Free Model', 'thk/mimo-v2.5:free', 0, '1M', 'free', 1],
   ['thk-deepseek-v4-flash-free', 'DeepSeek V4 Flash', 'Token Harbor', '1M Quick Free Route', 'thk/deepseek-v4-flash:free', 0, '1M', 'free', 1],
-
-  // BeatAPI (live catalog verified via allapikeys.json; free tier 1 req/min)
-  ['beat-glm-5.3-flash-free', 'GLM 5.3 Flash', 'BeatAPI', 'Free Flash (1 req/min)', 'glm-5.3-flash-free', 0, '128K', 'free', 1],
-  ['beat-deepseek-v4.1-flash-free', 'DeepSeek V4.1 Flash', 'BeatAPI', 'Free Reasoning (1 req/min)', 'deepseek-v4.1-flash-free', 0, '128K', 'free', 1],
-  ['beat-hy4-flash-free', 'HY4 Flash', 'BeatAPI', 'New Free Flash (1 req/min)', 'hy4-flash-free', 0, '128K', 'free', 1],
 
   // FLM (keyless live verified HTTP 200)
   ['flm-auto', 'FLM Auto', 'FLM', 'Keyless Live Free Router', 'flm/auto', 0, '128K', 'free', 1],
@@ -76,6 +87,64 @@ export function getDefaultVisionModel(): ModelOption {
     GROK_MODELS.find((m) => m.supportsVision) ||
     GROK_MODELS[0]
   );
+}
+
+export function getBestModelForAttachments(
+  files: Array<{ name?: string; type?: string; size?: number }>,
+  currentModel?: ModelOption
+): { model: ModelOption; reason: 'vision' | 'long_context' | 'code' | 'keep' } {
+  if (!files || files.length === 0) {
+    return { model: currentModel || getPreferredDefaultModel(), reason: 'keep' };
+  }
+
+  const hasVisual = files.some((f) => {
+    const name = String(f?.name || '');
+    const type = String(f?.type || '').toLowerCase();
+    return (
+      type.startsWith('image/') ||
+      type.startsWith('video/') ||
+      type.includes('pdf') ||
+      /\.(png|jpg|jpeg|webp|gif|svg|bmp|ico|tiff|heic|heif|pdf|mp4|webm|mov|mkv)$/i.test(name)
+    );
+  });
+
+  if (hasVisual) {
+    return { model: getDefaultVisionModel(), reason: 'vision' };
+  }
+
+  const hasLongDocOrData = files.some((f) => {
+    const name = String(f?.name || '');
+    const type = String(f?.type || '').toLowerCase();
+    const size = Number(f?.size || 0);
+    return (
+      size > 16_000 ||
+      type.includes('csv') ||
+      type.includes('json') ||
+      /\.(drive\.txt|doc|docx|txt|md|markdown|csv|tsv|xlsx|xls|json|xml|yaml|yml|log|srt|vtt|rst|tex)$/i.test(name)
+    );
+  });
+
+  if (hasLongDocOrData) {
+    const longCtxModel =
+      GROK_MODELS.find((m) => m.id === 'thk-deepseek-v4.1-flash-free') ||
+      GROK_MODELS.find((m) => m.contextLength === '1M' && m.unlimited) ||
+      GROK_MODELS[0];
+    return { model: longCtxModel, reason: 'long_context' };
+  }
+
+  const hasCode = files.some((f) =>
+    /\.(ts|tsx|js|jsx|py|java|c|cpp|h|hpp|cs|go|rs|php|rb|swift|kt|sql|html|css|scss|sh|bash|vue|svelte)$/i.test(
+      String(f?.name || '')
+    )
+  );
+
+  if (hasCode) {
+    const codeModel =
+      GROK_MODELS.find((m) => m.id === 'zro-deepseek-v4.1-flash') || GROK_MODELS[0];
+    return { model: codeModel, reason: 'code' };
+  }
+
+  return { model: currentModel || getPreferredDefaultModel(), reason: 'keep' };
 }
 
 interface GrokModelPickerProps {
@@ -172,7 +241,8 @@ export const GrokModelPicker: React.FC<GrokModelPickerProps> = ({
               const reqTier = getModelRequiredTier(m);
               const isLocked = !m.unlimited && !UserAccountStore.canUseModel(reqTier);
               const showCtx = m.contextLength && m.contextLength !== 'Auto' && !m.description.includes(m.contextLength);
-              const subtitle = showCtx ? `${m.description} (${m.contextLength})` : m.description;
+              const desc = m.description.replace(/^Vision\s*·\s*/i, '');
+              const subtitle = `${m.provider} · ${showCtx ? `${desc} (${m.contextLength})` : desc}`;
 
               return (
                 <button
@@ -214,6 +284,15 @@ export const GrokModelPicker: React.FC<GrokModelPickerProps> = ({
                         >
                           {m.name}
                         </span>
+                        {m.supportsVision && (
+                          <span
+                            className={`text-[9.5px] font-medium tracking-wide uppercase shrink-0 ${
+                              isDark ? 'text-sky-400' : 'text-sky-600'
+                            }`}
+                          >
+                            Vision
+                          </span>
+                        )}
                       </div>
                       <div
                         className={`text-[10px] sm:text-[10.5px] leading-snug truncate mt-0.5 ${

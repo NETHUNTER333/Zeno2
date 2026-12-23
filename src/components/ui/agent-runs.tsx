@@ -51,6 +51,7 @@ const TOOL_DISPLAY_LABELS: Record<string, string> = {
   listGoogleTasks: "Google Tasks",
   createGoogleTask: "Create Task",
   searchDriveFiles: "Google Drive",
+  readDriveFile: "Read Drive File",
   composioMcpListTools: "MCP Discovery",
   composioMcpExecuteTool: "MCP Action",
   mindcaseSearchApis: "Mindcase Fallback",

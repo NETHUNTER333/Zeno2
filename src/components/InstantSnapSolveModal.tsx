@@ -309,7 +309,7 @@ export const InstantSnapSolveModal: React.FC<InstantSnapSolveModalProps> = ({ is
               </div>
             )}
 
-            <div className="relative z-20 flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 bg-gradient-to-b from-black/75 via-black/35 to-transparent">
+            <div className="relative z-20 flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
               <button type="button" onClick={() => { stopCamera(); onClose(); }} className="size-11 rounded-full bg-black/50 backdrop-blur-md border border-white/15 flex items-center justify-center text-white active:scale-95 transition-transform cursor-pointer" aria-label="Close camera"><X className="w-5 h-5" /></button>
               <div className="text-sm font-semibold tracking-tight text-white">Snap &amp; Solve</div>
               <div className="flex items-center gap-2">

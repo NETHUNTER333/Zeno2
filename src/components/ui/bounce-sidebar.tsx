@@ -50,7 +50,7 @@ export function BounceSidebar({
   value,
   defaultValue = 0,
   onChange,
-  dotColor = "#FC4C01",
+  dotColor = "currentColor",
   className,
   ...props
 }: BounceSidebarProps) {
@@ -168,10 +168,9 @@ export function BounceSidebar({
                   : undefined
               }
               data-slot="bounce-sidebar-heading"
-              style={{ color: dotColor }}
               className={cn(
-                "flex items-center justify-between px-1.5 pb-1 pt-5 text-[11px] font-semibold uppercase tracking-[0.14em] first:pt-1 rounded-lg transition-colors",
-                item.onClick && "cursor-pointer hover:bg-foreground/[0.05] py-1.5 first:pt-1.5 select-none"
+                "flex items-center justify-between px-1.5 pb-1 pt-4 text-[11px] font-medium tracking-tight text-foreground/45 first:pt-1 rounded-lg transition-colors",
+                item.onClick && "cursor-pointer hover:text-foreground/75 hover:bg-foreground/[0.04] py-1.5 first:pt-1.5 select-none"
               )}
             >
               <span>{label}</span>

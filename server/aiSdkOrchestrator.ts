@@ -101,6 +101,7 @@ export const INTERNAL_AGENTS: Record<InternalAgentId, InternalAgentDescriptor> =
       'listGoogleTasks',
       'createGoogleTask',
       'searchDriveFiles',
+      'readDriveFile',
       'composioMcpListTools',
       'composioMcpExecuteTool',
       'mindcaseSearchApis',
@@ -136,7 +137,7 @@ export const INTERNAL_AGENTS: Record<InternalAgentId, InternalAgentDescriptor> =
       'Searches student Knowledge Vault items, surfaces prior study context, and saves structured academic notes with subject, chapter, and tags.',
     tier: 'fast',
     maxSteps: 3,
-    tools: ['readVault', 'writeVault', 'searchDriveFiles'],
+    tools: ['readVault', 'writeVault', 'searchDriveFiles', 'readDriveFile'],
   },
   study_coach: {
     id: 'study_coach',
@@ -174,6 +175,7 @@ export const INTERNAL_AGENTS: Record<InternalAgentId, InternalAgentDescriptor> =
       'listGoogleTasks',
       'createGoogleTask',
       'searchDriveFiles',
+      'readDriveFile',
       'composioMcpListTools',
       'composioMcpExecuteTool',
       'mindcaseSearchApis',
@@ -520,6 +522,7 @@ const WORKSPACE_TOOL_NAMES = new Set([
   'listGoogleTasks',
   'createGoogleTask',
   'searchDriveFiles',
+  'readDriveFile',
 ]);
 
 const COMPOSIO_TOOL_NAMES = new Set([
@@ -839,12 +842,24 @@ async function runSpecialistToolLoop<TOOLS extends ToolSet>(
         const taskOut = await runDirectRecordedTool('listGoogleTasks', { maxResults: 10 });
         if (taskOut) evidenceSnippets.push(`Google Tasks: ${compactPreview(taskOut, 400)}`);
       }
-      if (/\b(drive|doc|sheet|slide|file)\b/i.test(lower)) {
-        const driveOut = await runDirectRecordedTool('searchDriveFiles', {
+      if (/\b(drive|doc|sheet|slide|file|json|csv|read|inside|summary|summarize)\b/i.test(lower)) {
+        const driveOut: any = await runDirectRecordedTool('searchDriveFiles', {
           query: searchQuery.slice(0, 80),
           pageSize: 6,
         });
         if (driveOut) evidenceSnippets.push(`Google Drive: ${compactPreview(driveOut, 400)}`);
+        if (driveOut?.ok && Array.isArray(driveOut.files) && driveOut.files.length > 0) {
+          const firstFile = driveOut.files[0];
+          const readOut: any = await runDirectRecordedTool('readDriveFile', {
+            fileId: firstFile.id,
+            fileName: firstFile.name,
+          });
+          if (readOut?.ok && readOut?.content) {
+            evidenceSnippets.push(
+              `Google Drive File Content ("${readOut.fileName}"):\n${String(readOut.content).slice(0, 4000)}`
+            );
+          }
+        }
       }
 
       const isWebDataIntent =
@@ -2027,7 +2042,7 @@ export async function runMultiAgentOrchestration(
               `- delegateStudyCoach: create flashcards, quizzes, IST study plans, and STEM math checks.`,
               `- delegateWorkspaceConnector: Google Calendar, Gmail, Google Tasks, Google Drive, and Composio MCP integrations.`,
               `- delegateVerifier: audit factual claims and math accuracy.`,
-              `Direct tools: floviaWebData (DEFAULT structured web/X data), getWeather, calculateMath, readVault, writeVault, listCalendarEvents, createCalendarEvent, listGmailMessages, createGmailDraft, listGoogleTasks, createGoogleTask, searchDriveFiles, composioMcpListTools, composioMcpExecuteTool, mindcaseSearchApis (fallback), mindcaseGetSchema (fallback), mindcaseRunApi (fallback).`,
+              `Direct tools: floviaWebData (DEFAULT structured web/X data), getWeather, calculateMath, readVault, writeVault, listCalendarEvents, createCalendarEvent, listGmailMessages, createGmailDraft, listGoogleTasks, createGoogleTask, searchDriveFiles, readDriveFile, composioMcpListTools, composioMcpExecuteTool, mindcaseSearchApis (fallback), mindcaseGetSchema (fallback), mindcaseRunApi (fallback).`,
               `Guidelines: Use the fewest tool/agent calls needed to produce a deeply grounded, accurate, structured Markdown answer. Cite web sources as [1], [2] when gathered. Never expose internal API keys or provider names.${langDirective}${skillInstructionBlock}`,
             ].join('\n'),
             messages: [...historyMessages, { role: 'user', content: input.prompt }],
@@ -2050,6 +2065,7 @@ export async function runMultiAgentOrchestration(
               'listGoogleTasks',
               'createGoogleTask',
               'searchDriveFiles',
+              'readDriveFile',
               'composioMcpListTools',
               'composioMcpExecuteTool',
               'mindcaseSearchApis',
@@ -2072,6 +2088,7 @@ export async function runMultiAgentOrchestration(
               'listGoogleTasks',
               'createGoogleTask',
               'searchDriveFiles',
+              'readDriveFile',
               'composioMcpListTools',
               'composioMcpExecuteTool',
               'mindcaseSearchApis',

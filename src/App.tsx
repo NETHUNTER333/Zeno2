@@ -57,6 +57,7 @@ import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { evaluateWebSearchIntent } from './lib/webSearchIntentRouter';
 
 import { GrokChatMessage } from './components/GrokChatMessage';
+import { StudySpaceButton, NewChatButton } from './components/TopWorkspaceActions';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
   factory: () => Promise<{ default: T }>
@@ -691,6 +692,11 @@ export default function App() {
     return 'chat';
   });
   const [activeStudyVideo, setActiveStudyVideo] = useState<YouTubeVideoInfo | null>(null);
+  const [activeStudySource, setActiveStudySource] = useState<{
+    pdfName: string;
+    extractedText: string;
+    pdfUrl?: string;
+  } | null>(null);
   const [accountPageTab, setAccountPageTab] = useState<AccountTab>(() => {
     if (typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/settings/billing')) {
       return 'pricing';
@@ -1261,7 +1267,11 @@ export default function App() {
   useEffect(() => {
     const handleOpenStudyWorkspace = (e: any) => {
       if (e?.detail?.video) {
+        setActiveStudySource(null);
         setActiveStudyVideo(e.detail.video);
+      } else if (e?.detail?.source) {
+        setActiveStudyVideo(null);
+        setActiveStudySource(e.detail.source);
       }
       setCurrentView('study');
     };
@@ -2024,6 +2034,8 @@ export default function App() {
         : slashAgentMatch[1].toLowerCase() === 'anatomy'
         ? 'anatomy'
         : 'auto'
+      : hasImageAtt
+      ? null
       : agentMode;
 
     if (resolvedAgentMode) {
@@ -3925,6 +3937,7 @@ export default function App() {
               <Suspense fallback={<RouteSkeleton isDark={isDark} />}>
                 <StudyWorkspace
                   initialVideo={activeStudyVideo}
+                  initialPdf={activeStudySource}
                   onBackToChat={() => {
                     if (typeof window !== 'undefined') {
                       const p = window.location.pathname.toLowerCase();
@@ -3987,16 +4000,8 @@ export default function App() {
           ) : (
             /* Main Chat Canvas */
             <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative z-10">
-              {/* Clean Flat Top Controls (Sidebar toggle, Study Studio & New Chat) */}
-              <div
-                className={
-                  isThreadEmpty
-                    ? 'absolute top-[max(0.5rem,env(safe-area-inset-top))] lg:top-3.5 left-3 right-3 sm:left-4 sm:right-4 lg:left-6 lg:right-6 z-30 flex items-center justify-between gap-2 pointer-events-none'
-                    : `relative z-30 shrink-0 px-3 sm:px-4 lg:px-6 pt-[max(0.5rem,env(safe-area-inset-top))] lg:pt-3 pb-2 flex items-center justify-between gap-2 border-b ${
-                        isDark ? 'border-white/[0.06]' : 'border-black/[0.05]'
-                      }`
-                }
-              >
+              {/* Top Floating Controls: zero scrim, zero divider, separate standalone buttons */}
+              <div className="absolute top-[max(0.5rem,env(safe-area-inset-top))] lg:top-3.5 left-3 right-3 sm:left-4 sm:right-4 lg:left-6 lg:right-6 z-30 flex items-center justify-between gap-2 pointer-events-none">
                 <button
                   onClick={() => setIsSidebarOpen(!isSidebarOpen)}
                   className={`pointer-events-auto size-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
@@ -4028,16 +4033,10 @@ export default function App() {
                   </svg>
                 </button>
 
-                {/* Top Right Controls: Unified Study & New Chat Pill Group */}
-                <div
-                  className={`pointer-events-auto h-7 p-0.5 rounded-full border inline-flex items-center transition-colors ${
-                    isDark
-                      ? 'bg-[#09090b]/90 border-white/[0.12] backdrop-blur-md'
-                      : 'bg-white/90 border-black/[0.10] shadow-[0_1px_3px_rgba(0,0,0,0.04)] backdrop-blur-md'
-                  }`}
-                >
-                  <button
-                    type="button"
+                {/* Separate standalone Study and New Chat action components */}
+                <div className="flex items-center gap-2 pointer-events-none">
+                  <StudySpaceButton
+                    isDark={isDark}
                     onClick={() => {
                       const u = UserAccountStore.getUsage();
                       if (u.pdfStudyUsed >= u.pdfStudyLimit) {
@@ -4051,50 +4050,14 @@ export default function App() {
                       }
                       UserAccountStore.recordPdfStudySession();
                       setActiveStudyVideo(null);
+                      setActiveStudySource(null);
                       if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/study')) {
                         window.history.pushState({}, '', '/study');
                       }
                       setCurrentView('study');
                     }}
-                    className={`h-full px-2.5 rounded-full inline-flex items-center text-[11px] font-medium tracking-[-0.01em] transition-colors cursor-pointer whitespace-nowrap active:scale-[0.98] ${
-                      isDark
-                        ? 'text-neutral-200 hover:text-white hover:bg-white/[0.08]'
-                        : 'text-neutral-800 hover:text-black hover:bg-black/[0.05]'
-                    }`}
-                    title="Open Study Space"
-                  >
-                    <span>Study</span>
-                  </button>
-                  <span
-                    className={`w-px h-3 mx-0.5 shrink-0 ${
-                      isDark ? 'bg-white/[0.12]' : 'bg-black/[0.10]'
-                    }`}
-                    aria-hidden="true"
                   />
-                  <button
-                    type="button"
-                    onClick={handleNewChat}
-                    className={`h-full w-6.5 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer active:scale-[0.98] ${
-                      isDark
-                        ? 'text-neutral-200 hover:text-white hover:bg-white/[0.08]'
-                        : 'text-neutral-800 hover:text-black hover:bg-black/[0.05]'
-                    }`}
-                    title="New chat"
-                    aria-label="New chat"
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.9"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="w-3 h-3"
-                    >
-                      <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                      <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" />
-                    </svg>
-                  </button>
+                  <NewChatButton isDark={isDark} onClick={handleNewChat} />
                 </div>
               </div>
 
@@ -4216,15 +4179,6 @@ export default function App() {
                         }}
                       />
                     </div>
-
-                    {/* Minimalist disclaimer */}
-                    <div
-                      className={`mt-2.5 flex items-center justify-center text-[10px] ${
-                        isDark ? 'text-[#666666]' : 'text-[#8a8a8a]'
-                      }`}
-                    >
-                      <span>Kinich can make mistakes. Verify important information.</span>
-                    </div>
                   </div>
                 </div>
               ) : (
@@ -4232,7 +4186,7 @@ export default function App() {
                 <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative">
                   {/* Scrollable Messages Viewport with bottom padding so content flows beneath the floating composer */}
                   <div ref={messagesContainerRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3 sm:px-4 lg:px-8 pb-36 scrollbar-thin">
-                    <div className="pt-3 sm:pt-4 pb-3 max-w-3xl lg:max-w-[50rem] xl:max-w-[54rem] 2xl:max-w-[58rem] mx-auto w-full min-w-0">
+                    <div className="pt-16 sm:pt-16 pb-3 max-w-3xl lg:max-w-[50rem] xl:max-w-[54rem] 2xl:max-w-[58rem] mx-auto w-full min-w-0">
 
                       {/* Shared Public Thread Read-Only Snapshot Banner */}
                       {sharedBannerId && activeThread && (
@@ -4404,14 +4358,6 @@ export default function App() {
                         }}
                       />
                       </div>
-
-                      <div
-                        className={`mt-2.5 flex items-center justify-center text-[10px] pointer-events-auto ${
-                          isDark ? 'text-[#666666]' : 'text-[#8a8a8a]'
-                        }`}
-                      >
-                        <span>Kinich can make mistakes. Verify important information.</span>
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -4502,6 +4448,18 @@ export default function App() {
                       ? `${userQuestion}\n\nContext from "${title}":\n${extractedMarkdown.slice(0, 4000)}`
                       : `Summarize and analyze "${title}":\n${extractedMarkdown.slice(0, 4000)}`
                   );
+                }}
+                onStudyPage={(pageUrl, title, extractedMarkdown) => {
+                  setActiveStudyVideo(null);
+                  setActiveStudySource({
+                    pdfName: title || pageUrl,
+                    extractedText: extractedMarkdown,
+                    pdfUrl: pageUrl,
+                  });
+                  if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/study')) {
+                    window.history.pushState({}, '', '/study');
+                  }
+                  setCurrentView('study');
                 }}
               />
             </Suspense>

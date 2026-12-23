@@ -8,6 +8,11 @@ import { WebSocketServer, WebSocket } from 'ws';
 import fs from 'fs';
 import { z } from 'zod';
 import { evaluateWebSearchIntent } from './src/lib/webSearchIntentRouter';
+import {
+  buildDeterministicImageReport,
+  extractLocalOcrText,
+  inspectImageWithSharp,
+} from './server/localVisionOcr';
 
 const loadOptionalJsonFile = (relPath: string): Record<string, any> => {
   try {
@@ -247,8 +252,9 @@ export const geminiClient = process.env.GEMINI_API_KEY
   : null;
 
 const GEMINI_FALLBACK_MODELS = [
+  'gemini-helium',
   'gemini-4-hydrogen',
-  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
 ];
 
 const geminiModelCooldownUntil = new Map<string, number>();
@@ -973,6 +979,9 @@ const BEAT_API_KEY = communityKey(
 );
 const BEAT_SUPPORTED_MODELS = [
   'gemini-3.8-flash-free',
+  'gemini-3.8-flash',
+  'qwen3.8-max',
+  'kimi-k3.1-pro',
   'glm-5.3-free',
   'glm-5.3-flash-free',
   'deepseek-v4.1-flash-free',
@@ -1779,12 +1788,36 @@ async function generateChatCompletion(
       .filter((m) => m.role !== 'system')
       .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`)
       .join('\n\n');
+    const fullPromptText = systemMsg ? `${systemMsg}\n\n${conversationText}` : conversationText;
+
+    const inlineParts: any[] = [];
+    for (const m of msgs) {
+      if (Array.isArray(m.content)) {
+        for (const p of m.content) {
+          const url = p?.type === 'image_url' ? String(p?.image_url?.url || '') : '';
+          const match = url.match(/^data:([^;]+);base64,(.+)$/);
+          if (match) {
+            inlineParts.push({
+              inlineData: {
+                mimeType: match[1] || 'image/jpeg',
+                data: match[2],
+              },
+            });
+          }
+        }
+      }
+    }
+
+    const geminiContents: any =
+      inlineParts.length > 0
+        ? [{ role: 'user', parts: [{ text: fullPromptText }, ...inlineParts] }]
+        : fullPromptText;
 
     const t0 = Date.now();
     const { resp, modelName } = await generateGeminiContentWithFallback(
-      systemMsg ? `${systemMsg}\n\n${conversationText}` : conversationText,
+      geminiContents,
       isResearchPaper,
-      true
+      inlineParts.length === 0
     );
     const tDone = Date.now();
     const content = sanitizeProviderIdentityLeak((resp.text || '').trim(), maskProviderIdentity);
@@ -2463,10 +2496,22 @@ async function generateChatCompletion(
     // When an image is attached and no vision report was pre-extracted, NEVER strip the image into text-only models
     if (isMultimodalTurn && !hasEmbeddedVisionReport) {
       const vlCandidates: Promise<RealCompletionMetrics>[] = [];
+      if (BEAT_API_KEY) {
+        vlCandidates.push(callBeatApi('gemini-3.8-flash-free', msgs));
+      }
       if (OPEN_FREE_GATEWAY_API_KEY) {
         vlCandidates.push(
           callOpenFreeGatewaySingle('nemotron-3.5-super-vl:free', msgs, true, 22000)
         );
+        vlCandidates.push(
+          callOpenFreeGatewaySingle('glm-4.6v-flash:free', msgs, true, 22000)
+        );
+      }
+      if (ITERA_COMPUTE_API_KEY) {
+        vlCandidates.push(callIteraComputeSingle('qwen/qwen3.8-27b', msgs, 22000));
+      }
+      if (INTERN_AI_API_KEY) {
+        vlCandidates.push(callInternAi('deepseek-v4-flash-vision', msgs, false));
       }
       if (geminiClient || process.env.GEMINI_API_KEY) {
         vlCandidates.push(callGeminiDirect(msgs));
@@ -2719,6 +2764,8 @@ async function generateChatCompletion(
       (m) => callBeatApi(requestedModel, m),
       requestedModel
     );
+  } else if (requestedModel === 'kinich-vision') {
+    return await tryCallWithTextFallback((m) => raceFastestLiveModels(m, 'Kinich Vision'));
   } else if (isBeatModel || isFlmSelected) {
     return await tryCallWithTextFallback((m) => raceFastestLiveModels(m, requestedModel));
   } else {
@@ -7165,30 +7212,8 @@ app.post('/api/treg/extract', async (req, res) => {
       );
     }
 
-    const cleanUrl = url.trim().toLowerCase();
-    if (
-      cleanUrl.includes('youtube.com') ||
-      cleanUrl.includes('youtu.be') ||
-      cleanUrl.includes('instagram.com') ||
-      cleanUrl.includes('tiktok.com') ||
-      cleanUrl.includes('facebook.com') ||
-      cleanUrl.includes('twitter.com') ||
-      cleanUrl.includes('x.com') ||
-      cleanUrl.endsWith('.pdf') ||
-      cleanUrl.includes('/pdf/')
-    ) {
-      return res.json({
-        success: false,
-        skipped: true,
-        url: url.trim(),
-        durationMs: 0,
-        markdown: '',
-        reason: 'Unextractable media, social, or PDF URL',
-      });
-    }
-
     const startTime = Date.now();
-    const extracted = await extractUrlSafely(url.trim());
+    const extracted = await extractUrlSafely(url.trim(), 12_000);
     const durationMs = Date.now() - startTime;
 
     if (!extracted.ok) {
@@ -7205,8 +7230,24 @@ app.post('/api/treg/extract', async (req, res) => {
     res.json({
       success: true,
       url: url.trim(),
+      canonicalUrl: extracted.canonicalUrl || url.trim(),
+      title: extracted.title || '',
+      description: extracted.description || '',
+      author: extracted.author || '',
+      siteName: extracted.siteName || '',
+      publishedTime: extracted.publishedTime || '',
+      faviconUrl: extracted.faviconUrl || '',
+      sourceType: extracted.sourceType || 'article',
       durationMs,
       markdown: extracted.content,
+      plainText: extracted.plainText || '',
+      rawHtml: extracted.rawHtml || '',
+      headings: extracted.headings || [],
+      links: extracted.links || [],
+      codeBlocksCount: extracted.codeBlocksCount ?? 0,
+      wordCount: extracted.wordCount ?? 0,
+      readingTimeMin: extracted.readingTimeMin ?? 1,
+      stats: extracted.stats,
       provider: extracted.provider,
       org: getTregOrg(),
     });
@@ -7888,9 +7929,21 @@ export function resolveCoreTopic(
   return currentTopic;
 }
 
-// Extract text from an uploaded image or PDF via OCR.space Engine 2 (with Engine 1 fallback)
+// Extract text from an uploaded image or PDF via local sharp + tesseract.js OCR (with OCR.space fallback)
 async function extractImageOrPdfOcr(base64DataUrl: string, mimeType = 'image/jpeg'): Promise<string> {
   if (!base64DataUrl || !base64DataUrl.startsWith('data:')) return '';
+
+  // 1. Fast local OCR for images using sharp preprocessing + serialized tesseract.js worker
+  if (!mimeType.toLowerCase().includes('pdf')) {
+    try {
+      const localOcr = await extractLocalOcrText(base64DataUrl);
+      if (localOcr.text && localOcr.text.trim().length > 0) {
+        return localOcr.text.trim();
+      }
+    } catch {}
+  }
+
+  // 2. Fallback to OCR.space (for PDFs or when local OCR yielded empty)
   const runOcr = async (engine: '1' | '2') => {
     const form = new FormData();
     form.append('apikey', 'helloworld');
@@ -8045,6 +8098,72 @@ async function analyzeImageWithVisionModel(
         }
       } catch {}
     }
+  }
+
+  // 2.5 BeatAPI Vision Models (gemini-3.8-flash-free, qwen3.8-max) if configured
+  if (!isPdf && !isAudio && !isVideo && BEAT_API_KEY) {
+    for (const beatVlModel of ['gemini-3.8-flash-free', 'qwen3.8-max']) {
+      try {
+        const resp = await fetch(`${BEAT_API_BASE_URL}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${BEAT_API_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          signal: AbortSignal.timeout(14000),
+          body: JSON.stringify({
+            model: beatVlModel,
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: analysisInstruction },
+                  { type: 'image_url', image_url: { url: base64DataUrl } },
+                ],
+              },
+            ],
+            max_tokens: 1200,
+          }),
+        });
+        if (resp.ok) {
+          const data: any = await resp.json();
+          const content = data?.choices?.[0]?.message?.content?.trim();
+          if (content && !isMissingImageOrFileRefusal(content)) return content;
+        }
+      } catch {}
+    }
+  }
+
+  // 2.6 Intern InkStone Vision (deepseek-v4-flash-vision) if configured
+  if (!isPdf && !isAudio && !isVideo && INTERN_AI_API_KEY) {
+    try {
+      const resp = await fetch(`${INTERN_AI_BASE_URL}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${INTERN_AI_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(12000),
+        body: JSON.stringify({
+          model: 'deepseek-v4-flash-vision',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: analysisInstruction },
+                { type: 'image_url', image_url: { url: base64DataUrl } },
+              ],
+            },
+          ],
+          max_tokens: 1200,
+        }),
+      });
+      if (resp.ok) {
+        const data: any = await resp.json();
+        const content = data?.choices?.[0]?.message?.content?.trim();
+        if (content && !isMissingImageOrFileRefusal(content)) return content;
+      }
+    } catch {}
   }
 
   // 3. Secondary: IteraCompute (Qwen3.8-27B, vision-capable, no check-in) if available
@@ -8244,22 +8363,56 @@ async function processMessageAttachments(
 
         const analyzeStart = Date.now();
         let visionReport = await analyzeImageWithVisionModel(attUrl, type, userPrompt, name);
-        const ocrText = visionReport ? '' : await extractImageOrPdfOcr(attUrl, type);
+        const [ocrText, visualSummary] = await Promise.all([
+          visionReport ? Promise.resolve('') : extractImageOrPdfOcr(attUrl, type),
+          inspectImageWithSharp(attUrl),
+        ]);
+        const resolvedDims =
+          visualSummary && visualSummary.width > 0 && visualSummary.height > 0
+            ? `${visualSummary.width}×${visualSummary.height}px`
+            : dims;
+        const visualMetaLine = visualSummary
+          ? `Image Visual Properties: ${visualSummary.width}×${visualSummary.height}px ${visualSummary.aspectDescription} ${visualSummary.format}, ${visualSummary.isDark ? 'dark' : 'light'} tone, dominant color ${visualSummary.dominantColor} (RGB ${visualSummary.rgb.join(', ')}).`
+          : `Image resolution: ${resolvedDims}.`;
 
-        // If vision model timed out but OCR extracted visible text from the image, synthesize a direct vision answer from the OCR text
+        // If remote vision model was unavailable/timed out, synthesize a grounded response from local OCR + sharp visual metadata
         if (!visionReport && ocrText) {
           try {
-            const ocrSynth = await generateGeminiContentWithFallback(
-              `You are Kinich AI. The user uploaded an image ("${name}") with the following visible text extracted via OCR:\n\n` +
-                `"""\n${ocrText.slice(0, 6000)}\n"""\n\n` +
-                `User's prompt: "${userPrompt || 'Analyze this image and explain its contents and uses.'}"\n\n` +
-                `Directly answer the user's request based on the text extracted from the image. Never say the image is missing or not uploaded.`
+            const synthCompletion = await generateChatCompletion(
+              [
+                {
+                  role: 'system',
+                  content:
+                    'You are Kinich AI. Read the OCR text extracted from the user’s uploaded image and answer their question directly and accurately in clear English markdown. Never claim the image or text is missing.',
+                },
+                {
+                  role: 'user',
+                  content:
+                    `Uploaded Image File: "${name}"\n${visualMetaLine}\n\n` +
+                    `[OCR TEXT EXTRACTED FROM IMAGE]:\n"""\n${ocrText.slice(0, 6000)}\n"""\n\n` +
+                    `User Request: "${userPrompt || 'What does this image say? Analyze its contents.'}"\n\n` +
+                    `Answer the user's request thoroughly based on the extracted text and visual metadata above.`,
+                },
+              ],
+              'zro/deepseek-v4.1-flash',
+              false,
+              null,
+              { temperature: 0.3, reasoningEffort: 'low', maskProviderIdentity: true }
             );
-            const synthText = (ocrSynth.resp?.text || '').trim();
+            const synthText = String(synthCompletion?.text || '').trim();
             if (synthText && !isMissingImageOrFileRefusal(synthText)) {
               visionReport = synthText;
             }
           } catch {}
+        }
+
+        if (!visionReport) {
+          visionReport = buildDeterministicImageReport({
+            fileName: name,
+            userPrompt,
+            visualSummary,
+            ocrText,
+          });
         }
 
         if (visionReport && !isMissingImageOrFileRefusal(visionReport)) {
@@ -8276,14 +8429,13 @@ async function processMessageAttachments(
         });
 
         return (
-          `[Attached Image ${i + 1}: "${name}" (${type}, ${dims}, ${sizeStr})]\n` +
+          `[Attached Image ${i + 1}: "${name}" (${type}, ${resolvedDims}, ${sizeStr})]\n` +
+          `${visualMetaLine}\n` +
           (visionReport
             ? `Multimodal Vision Model Inspection of Image:\n"""\n${visionReport}\n"""\n`
             : '') +
           (ocrText
             ? `Additional OCR Text Extracted from Image:\n"""\n${ocrText.slice(0, 8000)}\n"""`
-            : !visionReport
-            ? `Image uploaded by user (${dims}).`
             : '')
         );
       }
@@ -15168,7 +15320,7 @@ ${transcriptSnippet
             ]);
             const tDone = Date.now();
             replyText = multiResp.text?.trim() || directVisionAnalyses.join('\n\n---\n\n');
-            resolvedModelUsed = 'Gemini 3.8 Vision';
+            resolvedModelUsed = 'Kinich Vision';
             const meta = multiResp.usageMetadata;
             if (meta) {
               const pTok = meta.promptTokenCount || countMessagesInputTokens(openAiMessages);
@@ -15189,15 +15341,15 @@ ${transcriptSnippet
             }
           } catch {
             replyText = directVisionAnalyses.join('\n\n---\n\n');
-            resolvedModelUsed = 'Gemini 3.8 Vision';
+            resolvedModelUsed = 'Kinich Vision';
           }
         } else {
           replyText = directVisionAnalyses.join('\n\n---\n\n');
-          resolvedModelUsed = 'Gemini 3.8 Vision';
+          resolvedModelUsed = 'Kinich Vision';
         }
       } else {
         replyText = directVisionAnalyses.join('\n\n---\n\n');
-        resolvedModelUsed = 'Gemini 3.8 Vision';
+        resolvedModelUsed = 'Kinich Vision';
       }
     } else if (hasAttachments && attachedImageUrls.length === 0 && directVisionAnalyses.length === 0) {
       // Text / code / document attachments: honor the user's selected chat model first.
@@ -15272,6 +15424,12 @@ ${transcriptSnippet
       }
     } else if (hasAttachments && (geminiClient || process.env.GEMINI_API_KEY)) {
       try {
+        const inlineImageParts = attachedImageUrls
+          .map((u) => {
+            const m = String(u || '').match(/^data:([^;]+);base64,(.+)$/);
+            return m ? { inlineData: { mimeType: m[1] || 'image/jpeg', data: m[2] } } : null;
+          })
+          .filter(Boolean) as Array<{ inlineData: { mimeType: string; data: string } }>;
         const t0 = Date.now();
         const { resp } = await generateGeminiContentWithFallback([
           {
@@ -15279,6 +15437,7 @@ ${transcriptSnippet
               {
                 text: `${effectiveSystemPrompt}\n\n${finalUserContent}`,
               },
+              ...inlineImageParts,
             ],
           },
         ]);
@@ -15286,7 +15445,7 @@ ${transcriptSnippet
         const candidateText = resp.text?.trim() || '';
         if (candidateText && !isMissingImageOrFileRefusal(candidateText)) {
           replyText = candidateText;
-          resolvedModelUsed = 'Gemini 3.8 Vision';
+          resolvedModelUsed = 'Kinich Vision';
           const meta = resp.usageMetadata;
           if (meta) {
             const pTok = meta.promptTokenCount || countMessagesInputTokens(openAiMessages);
@@ -15381,6 +15540,17 @@ ${transcriptSnippet
         replyText = 'Hello! How can I help you today? 👋';
       } else if (directVisionAnalyses.length > 0) {
         replyText = directVisionAnalyses.join('\n\n');
+        resolvedModelUsed = 'Kinich Vision';
+      } else if (attachedImageUrls.length > 0) {
+        const fallbackVisual = await inspectImageWithSharp(attachedImageUrls[0]);
+        const fallbackOcr = await extractImageOrPdfOcr(attachedImageUrls[0]);
+        replyText = buildDeterministicImageReport({
+          fileName: userAttachments[0]?.name || 'Uploaded Image',
+          userPrompt: userQuery,
+          visualSummary: fallbackVisual,
+          ocrText: fallbackOcr,
+        });
+        resolvedModelUsed = 'Kinich Vision';
       } else if (directGithubIntel) {
         const rc = directGithubIntel.repoCard;
         const cleanReadmeLines = (directGithubIntel.readmeText || '')

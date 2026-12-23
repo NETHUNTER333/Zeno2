@@ -282,7 +282,7 @@ export const ArxivEditorialReader: React.FC<{
 
   return (
     <div className={`h-full w-full flex flex-col overflow-hidden transition-colors duration-200 ${canvasBg}`}>
-      <div className={`shrink-0 h-12 px-3 sm:px-5 flex items-center justify-between gap-2 border-b backdrop-blur-md z-30 ${isNight ? 'bg-[#0E0E11]/90 border-white/[0.07] text-[#E6E3DC]' : 'bg-white/75 border-black/[0.07] text-[#1C1917]'}`}>
+      <div className={`shrink-0 h-12 px-3 sm:px-5 flex items-center justify-between gap-2 z-30 ${isNight ? 'bg-[#0E0E11] text-[#E6E3DC]' : 'bg-[#FBF9F5] text-[#1C1917]'}`}>
         <div className="flex items-center gap-2 min-w-0">
           <button type="button" onClick={onBack} className={`h-8 px-3 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap ${surfaceControl}`}>
             <ArrowLeft className="w-3 h-3" /><span>Study Space</span>

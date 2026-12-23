@@ -333,8 +333,9 @@ export interface AgentLlmCallResult {
 }
 
 const AGENT_GEMINI_MODELS = [
+  'gemini-helium',
   'gemini-4-hydrogen',
-  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
 ];
 
 const agentGeminiCooldownUntil = new Map<string, number>();

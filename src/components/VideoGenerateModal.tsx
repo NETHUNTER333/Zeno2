@@ -57,11 +57,7 @@ export const VideoGenerateModal: React.FC<VideoGenerateModalProps> = ({
       aria-modal="true"
       aria-label="Video Studio"
     >
-      <header
-        className={`h-13 px-4 sm:px-6 border-b flex items-center justify-between gap-4 shrink-0 ${bdr} ${
-          isDark ? 'bg-[#09090b]' : 'bg-white'
-        }`}
-      >
+      <header className="h-13 px-4 sm:px-6 bg-transparent flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"

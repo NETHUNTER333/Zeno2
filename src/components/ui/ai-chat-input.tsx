@@ -2,9 +2,29 @@
 
 import * as React from "react";
 import { useRef, useState, useEffect, useCallback } from "react";
-import { ChevronRight } from "lucide-react";
+import {
+  ArrowLeft,
+  Camera,
+  ChevronRight,
+  FileText,
+  FileUp,
+  Globe,
+  Image as ImageIcon,
+  Loader2,
+  RefreshCw,
+  ScanLine,
+  Search,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AgentOrchestrationMode } from "@/types";
+import { connectGoogleWorkspace } from "@/lib/auth";
+import { auth, getAuthHeaders } from "@/lib/firebase";
+import {
+  clearWorkspaceAccessToken,
+  hasWorkspaceAccessToken,
+  subscribeConnectorState,
+  wasWorkspaceAuthorizedBefore,
+} from "@/lib/workspaceToken";
 
 // ----------------------------------------------------------------------
 // Transition Physics
@@ -20,8 +40,18 @@ interface Attachment {
   file: File;
   url: string;
   name: string;
+  isImage: boolean;
+  ext: string;
   width?: number;
   height?: number;
+}
+
+interface DriveFileItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  webViewLink?: string;
+  modifiedTime?: string;
 }
 
 export interface PromptInputModelItem {
@@ -29,6 +59,7 @@ export interface PromptInputModelItem {
   name: string;
   icon: string;
   invertDark?: boolean;
+  supportsVision?: boolean;
 }
 
 export interface PromptInputAgentOption {
@@ -161,6 +192,9 @@ function AgentModeIcon({
 
 export function resolveModelIcon(nameOrId: string): { icon: string; invertDark: boolean } {
   const key = nameOrId.toLowerCase();
+  if (key.includes("vision")) {
+    return { icon: "/model-icons/vision.svg", invertDark: true };
+  }
   if (key.includes("deepseek")) {
     return { icon: "/model-icons/deepseek.svg", invertDark: false };
   }
@@ -313,8 +347,21 @@ function AgentTriggerIcon({
   return <AgentModeIcon mode={mode} className={className} />;
 }
 
+function DriveLogoIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 87.3 78" className={cn("size-4 shrink-0", className)} aria-hidden="true">
+      <path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da" />
+      <path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0-1.2 4.5h27.5z" fill="#00ac47" />
+      <path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335" />
+      <path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d" />
+      <path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc" />
+      <path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00" />
+    </svg>
+  );
+}
+
 // ----------------------------------------------------------------------
-// Attachment Thumbnail
+// Attachment Thumbnail (Images + Docs/PDFs/Drive Files)
 // ----------------------------------------------------------------------
 function AttachmentThumb({
   attachment,
@@ -331,6 +378,37 @@ function AttachmentThumb({
 }) {
   const [isHovered, setIsHovered] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
+
+  if (!attachment.isImage) {
+    return (
+      <div
+        style={{ animationDelay: `${index * 35}ms`, animationFillMode: "backwards" }}
+        className={cn(
+          "group relative h-12 min-w-[116px] max-w-[164px] shrink-0 overflow-hidden rounded-xl border border-border bg-card px-2.5 pr-7 flex items-center gap-2 outline-none",
+          "animate-in fade-in slide-in-from-top-3 zoom-in-90 duration-400"
+        )}
+      >
+        <div className="size-7 rounded-lg bg-[#FC4C01]/12 text-[#FC4C01] flex items-center justify-center shrink-0">
+          <FileText className="size-3.5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-[11px] font-medium text-foreground truncate">{attachment.name}</div>
+          <div className="text-[9.5px] font-semibold uppercase tracking-wide text-muted-foreground">
+            {attachment.ext || "FILE"}
+          </div>
+        </div>
+        <button
+          type="button"
+          onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+          onClick={(e) => { e.stopPropagation(); onRemove(attachment.id); }}
+          className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-muted text-foreground/75 hover:bg-accent hover:text-foreground cursor-pointer transition-colors"
+          aria-label={`Remove ${attachment.name}`}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    );
+  }
 
   return (
     <button
@@ -363,8 +441,8 @@ function AttachmentThumb({
           onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
           onClick={(e) => { e.stopPropagation(); onRemove(attachment.id); }}
           className={cn(
-            "m-1 flex size-4 items-center justify-center rounded-full bg-background/90 text-foreground/70 shadow-sm transition-all duration-200 ease-[cubic-bezier(0.175,0.885,0.32,1.275)] hover:bg-background hover:text-foreground hover:scale-110",
-            isHovered ? "opacity-100 scale-100" : "opacity-0 scale-50 pointer-events-none"
+            "m-1 flex size-4 items-center justify-center rounded-full bg-background/90 text-foreground/80 shadow-sm transition-all duration-200 ease-[cubic-bezier(0.175,0.885,0.32,1.275)] hover:bg-background hover:text-foreground hover:scale-110",
+            isHovered ? "opacity-100 scale-100" : "opacity-90 sm:opacity-0 sm:scale-50 sm:group-hover:opacity-100 sm:group-hover:scale-100"
           )}
           aria-label={`Remove ${attachment.name}`}
         >
@@ -489,6 +567,9 @@ export interface PromptInputProps {
   onSelectAgentMode?: (mode: AgentOrchestrationMode | null) => void;
   agentOptions?: PromptInputAgentOption[];
   onOpenSkillsConnectors?: () => void;
+  onOpenSnapSolve?: () => void;
+  onOpenUrlReader?: () => void;
+  onFilesAdded?: (files: File[]) => void;
   defaultValue?: string;
   value?: string;
   onChange?: (value: string) => void;
@@ -508,6 +589,9 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
       onSelectAgentMode,
       agentOptions = DEFAULT_AGENT_OPTIONS,
       onOpenSkillsConnectors,
+      onOpenSnapSolve,
+      onOpenUrlReader,
+      onFilesAdded,
       defaultValue = "",
       value: controlledValue,
       onChange,
@@ -522,6 +606,21 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
     const [internalAgentMode, setInternalAgentMode] = useState<AgentOrchestrationMode | null>(null);
     const [isModelSelectOpen, setIsModelSelectOpen] = useState(false);
     const [isAgentSelectOpen, setIsAgentSelectOpen] = useState(false);
+    const [isPlusMenuOpen, setIsPlusMenuOpen] = useState(false);
+    const [plusMenuView, setPlusMenuView] = useState<"menu" | "drive">("menu");
+    const [driveConnected, setDriveConnected] = useState(() => hasWorkspaceAccessToken());
+    const [driveConnecting, setDriveConnecting] = useState(false);
+    const [driveLoading, setDriveLoading] = useState(false);
+    const [attachingDriveFileId, setAttachingDriveFileId] = useState<string | null>(null);
+    const [driveQuery, setDriveQuery] = useState("");
+    const [driveFiles, setDriveFiles] = useState<DriveFileItem[]>([]);
+    const [driveError, setDriveError] = useState<string | null>(null);
+
+    useEffect(() => {
+      return subscribeConnectorState(() => {
+        setDriveConnected(hasWorkspaceAccessToken());
+      });
+    }, []);
 
     const [attachments, setAttachments] = useState<Attachment[]>([]);
     const [activeAttachment, setActiveAttachment] = useState<{ attachment: Attachment; rect: DOMRect } | null>(null);
@@ -571,9 +670,10 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const internalContainerRef = useRef<HTMLDivElement>(null);
-    const topFadeRef = useRef<HTMLDivElement>(null);
     const bottomFadeRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const cameraInputRef = useRef<HTMLInputElement>(null);
+    const docInputRef = useRef<HTMLInputElement>(null);
     const thumbRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
 
     // Sync value ref for audio callback closure
@@ -585,9 +685,6 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
       const el = textareaRef.current;
       if (!el) return;
       const { scrollTop, scrollHeight, clientHeight } = el;
-      if (topFadeRef.current) {
-        topFadeRef.current.style.opacity = Math.min(scrollTop / 20, 1).toString();
-      }
       if (bottomFadeRef.current) {
         const bottomScroll = scrollHeight - clientHeight - scrollTop;
         bottomFadeRef.current.style.opacity = Math.min(Math.max(bottomScroll - 16, 0) / 10, 1).toString();
@@ -807,17 +904,19 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
     }, [textareaHeight]);
 
     useEffect(() => {
-      if (!isModelSelectOpen && !isAgentSelectOpen) return;
+      if (!isModelSelectOpen && !isAgentSelectOpen && !isPlusMenuOpen) return;
       const handleOutsideClick = (e: MouseEvent) => {
         if (internalContainerRef.current && !internalContainerRef.current.contains(e.target as Node)) {
           setIsModelSelectOpen(false);
           setIsAgentSelectOpen(false);
+          setIsPlusMenuOpen(false);
         }
       };
       const handleEsc = (e: KeyboardEvent) => {
         if (e.key === "Escape") {
           setIsModelSelectOpen(false);
           setIsAgentSelectOpen(false);
+          setIsPlusMenuOpen(false);
         }
       };
       document.addEventListener("mousedown", handleOutsideClick);
@@ -826,15 +925,16 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
         document.removeEventListener("mousedown", handleOutsideClick);
         document.removeEventListener("keydown", handleEsc);
       };
-    }, [isModelSelectOpen, isAgentSelectOpen]);
+    }, [isModelSelectOpen, isAgentSelectOpen, isPlusMenuOpen]);
 
     const handleBlur = (e: React.FocusEvent<HTMLDivElement>) => {
       if (internalContainerRef.current && internalContainerRef.current.contains(e.relatedTarget as Node)) return;
-      if (value.trim() === "" && !hasAttachments && !isRecording) {
+      if (value.trim() === "" && !hasAttachments && !isRecording && !isPlusMenuOpen) {
         setIsSmoothResize(false);
         setExpanded(false);
         setIsModelSelectOpen(false);
         setIsAgentSelectOpen(false);
+        setIsPlusMenuOpen(false);
       }
     };
 
@@ -847,11 +947,14 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
         attachments: attachments.map((a) => a.file),
       });
       handleValueChange("");
-      attachments.forEach((a) => URL.revokeObjectURL(a.url));
+      attachments.forEach((a) => {
+        if (a.url) URL.revokeObjectURL(a.url);
+      });
       setAttachments([]);
       setExpanded(false);
       setIsModelSelectOpen(false);
       setIsAgentSelectOpen(false);
+      setIsPlusMenuOpen(false);
     };
 
     const handlePickModel = (modelId: string) => {
@@ -866,18 +969,170 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
       setIsAgentSelectOpen(false);
     };
 
-    const openFileChooser = (e: React.MouseEvent) => {
+    const loadDriveFiles = useCallback(async (searchQuery?: string) => {
+      if (!hasWorkspaceAccessToken()) {
+        setDriveConnected(false);
+        return;
+      }
+      setDriveConnected(true);
+      setDriveLoading(true);
+      setDriveError(null);
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch("/api/agents/connectors/workspace/preview", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            service: "drive",
+            query: (searchQuery ?? driveQuery).trim() || undefined,
+            maxResults: 10,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.status === 401) {
+          clearWorkspaceAccessToken();
+          setDriveConnected(false);
+          setDriveFiles([]);
+          setDriveError("Google Drive session expired. Tap Refresh to reload your files.");
+          return;
+        }
+        if (!res.ok || data?.ok === false) {
+          setDriveError(data?.error || "Could not load Google Drive files.");
+          setDriveFiles([]);
+        } else {
+          setDriveFiles(Array.isArray(data?.files) ? data.files : []);
+        }
+      } catch {
+        setDriveError("Network error loading Google Drive files.");
+      } finally {
+        setDriveLoading(false);
+      }
+    }, [driveQuery]);
+
+    const handleConnectDriveFromPopup = async () => {
+      setDriveConnecting(true);
+      setDriveError(null);
+      try {
+        const outcome = await connectGoogleWorkspace();
+        setDriveConnected(outcome.connected);
+        if (outcome.connected) {
+          await loadDriveFiles("");
+        } else if (outcome.error) {
+          setDriveError(outcome.error);
+        }
+      } catch {
+        setDriveError("Could not connect Google Drive.");
+      } finally {
+        setDriveConnecting(false);
+      }
+    };
+
+    const handleAttachDriveFile = async (item: DriveFileItem) => {
+      const room = Math.max(0, maxAttachments - attachments.length);
+      if (room <= 0) {
+        setIsPlusMenuOpen(false);
+        return;
+      }
+      if (!hasWorkspaceAccessToken()) {
+        setDriveConnected(false);
+        setDriveError("Google Drive session expired. Tap Refresh to reconnect.");
+        return;
+      }
+
+      setAttachingDriveFileId(item.id);
+      setDriveError(null);
+
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch("/api/agents/connectors/workspace/drive/file", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            fileId: item.id,
+            fileName: item.name,
+            mimeType: item.mimeType,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+
+        if (res.status === 401) {
+          clearWorkspaceAccessToken();
+          setDriveConnected(false);
+          setDriveError(data?.error || "Google Drive session expired. Tap Refresh to reconnect.");
+          return;
+        }
+        if (!res.ok || !data?.ok) {
+          setDriveError(data?.error || `Could not download "${item.name}" from Google Drive.`);
+          return;
+        }
+
+        const finalName = String(data.fileName || item.name || "drive-file").replace(/[\\/:*?"<>|]/g, "_");
+        const resolvedMime = String(data.mimeType || item.mimeType || "application/octet-stream");
+        let realFile: File;
+
+        if (data.isText && typeof data.textContent === "string") {
+          realFile = new File([data.textContent], finalName, { type: resolvedMime || "text/plain" });
+        } else if (typeof data.base64Data === "string" && data.base64Data.length > 0) {
+          const binaryStr = atob(data.base64Data);
+          const bytes = new Uint8Array(binaryStr.length);
+          for (let i = 0; i < binaryStr.length; i++) {
+            bytes[i] = binaryStr.charCodeAt(i);
+          }
+          realFile = new File([bytes], finalName, { type: resolvedMime });
+        } else {
+          setDriveError(`"${item.name}" returned empty content from Google Drive.`);
+          return;
+        }
+
+        if (!expanded) {
+          setIsSmoothResize(false);
+          setExpanded(true);
+        } else {
+          setIsSmoothResize(true);
+        }
+
+        const isImg =
+          resolvedMime.startsWith("image/") ||
+          /\.(png|jpg|jpeg|webp|gif|svg|bmp|ico|tiff)$/i.test(finalName);
+        const ext = (finalName.split(".").pop() || "DRIVE").toUpperCase().slice(0, 5);
+
+        if (isImg) {
+          const url = URL.createObjectURL(realFile);
+          const img = new Image();
+          img.onload = () => addAttachment(realFile, url, true, ext, img.naturalWidth, img.naturalHeight);
+          img.onerror = () => addAttachment(realFile, url, true, ext, 800, 600);
+          img.src = url;
+        } else {
+          addAttachment(realFile, "", false, ext);
+        }
+
+        onFilesAdded?.([realFile]);
+        setIsPlusMenuOpen(false);
+        setPlusMenuView("menu");
+      } catch {
+        setDriveError(`Network error downloading "${item.name}".`);
+      } finally {
+        setAttachingDriveFileId(null);
+      }
+    };
+
+    const togglePlusMenu = (e: React.MouseEvent) => {
       e.stopPropagation();
-      fileInputRef.current?.click();
+      setIsModelSelectOpen(false);
+      setIsAgentSelectOpen(false);
+      setPlusMenuView("menu");
+      setDriveConnected(hasWorkspaceAccessToken());
+      setIsPlusMenuOpen((prev) => !prev);
     };
 
     const handleFilesChosen = async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = Array.from(e.target.files ?? []).filter((f) => f.type.startsWith("image/"));
+      const files = Array.from(e.target.files ?? []);
       e.target.value = "";
 
       if (files.length === 0) return;
       const room = Math.max(0, maxAttachments - attachments.length);
       const accepted = files.slice(0, room);
+      if (accepted.length === 0) return;
 
       if (!expanded) {
         setIsSmoothResize(false);
@@ -886,25 +1141,42 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
         setIsSmoothResize(true);
       }
 
+      onFilesAdded?.(accepted);
+
       for (const file of accepted) {
-        const url = URL.createObjectURL(file);
-        const img = new Image();
-        img.onload = () => addAttachment(file, url, img.naturalWidth, img.naturalHeight);
-        img.onerror = () => addAttachment(file, url, 800, 600);
-        img.src = url;
+        const isImg =
+          file.type.startsWith("image/") ||
+          /\.(png|jpg|jpeg|webp|gif|svg|bmp|ico|tiff)$/i.test(file.name);
+        const ext = (file.name.split(".").pop() || "FILE").toUpperCase().slice(0, 5);
+        if (isImg) {
+          const url = URL.createObjectURL(file);
+          const img = new Image();
+          img.onload = () => addAttachment(file, url, true, ext, img.naturalWidth, img.naturalHeight);
+          img.onerror = () => addAttachment(file, url, true, ext, 800, 600);
+          img.src = url;
+        } else {
+          addAttachment(file, "", false, ext);
+        }
       }
     };
 
-    const addAttachment = (file: File, url: string, width: number, height: number) => {
+    const addAttachment = (
+      file: File,
+      url: string,
+      isImage: boolean,
+      ext: string,
+      width?: number,
+      height?: number
+    ) => {
       const id = `${file.name}-${file.lastModified}-${Math.random().toString(36).slice(2, 8)}`;
-      setAttachments((prev) => [...prev, { id, file, url, name: file.name, width, height }]);
+      setAttachments((prev) => [...prev, { id, file, url, name: file.name, isImage, ext, width, height }]);
     };
 
     const removeAttachment = (id: string) => {
       setIsSmoothResize(true);
       setAttachments((prev) => {
         const target = prev.find((a) => a.id === id);
-        if (target) URL.revokeObjectURL(target.url);
+        if (target?.url) URL.revokeObjectURL(target.url);
         return prev.filter((a) => a.id !== id);
       });
       thumbRefs.current.delete(id);
@@ -948,6 +1220,26 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
             ref={fileInputRef}
             type="file"
             accept="image/*"
+            multiple
+            onChange={handleFilesChosen}
+            className="hidden"
+            tabIndex={-1}
+            aria-hidden="true"
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleFilesChosen}
+            className="hidden"
+            tabIndex={-1}
+            aria-hidden="true"
+          />
+          <input
+            ref={docInputRef}
+            type="file"
+            accept=".pdf,.txt,.md,.markdown,.csv,.tsv,.json,.doc,.docx,.py,.ts,.tsx,.js,.jsx,.html,.css,.sql,.yaml,.yml,.xml,.mp3,.wav,.m4a,.mp4,.webm,image/*"
             multiple
             onChange={handleFilesChosen}
             className="hidden"
@@ -1054,10 +1346,6 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
               )}
             />
 
-            <div
-              ref={topFadeRef}
-              className="absolute left-4 right-12 top-0 z-[2] h-8 bg-gradient-to-b from-card via-card/90 to-transparent pointer-events-none"
-            />
             <div
               ref={bottomFadeRef}
               className="absolute left-4 right-12 z-[2] h-8 bg-gradient-to-t from-card via-card/90 to-transparent pointer-events-none"
@@ -1179,9 +1467,16 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                                 />
                                 <span className="truncate">{model.name}</span>
                               </span>
-                              {isSelected && (
-                                <span className="size-1.5 rounded-full bg-[#FC4C01] shrink-0" aria-hidden="true" />
-                              )}
+                              <span className="flex items-center gap-1.5 shrink-0">
+                                {model.supportsVision && (
+                                  <span className="text-[9.5px] font-semibold uppercase tracking-wide text-sky-500">
+                                    Vision
+                                  </span>
+                                )}
+                                {isSelected && (
+                                  <span className="size-1.5 rounded-full bg-[#FC4C01] shrink-0" aria-hidden="true" />
+                                )}
+                              </span>
                             </button>
                           );
                         })}
@@ -1317,19 +1612,323 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                 </div>
               </div>
 
-              {/* Right Utility Icon: Image Attach */}
-              <div className="ml-auto flex items-center shrink-0">
+              {/* Right Utility Icon: Interactive Add / Attach Popup (+ button) */}
+              <div className="relative ml-auto flex items-center shrink-0">
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={openFileChooser}
-                  disabled={attachments.length >= maxAttachments}
-                  className="flex size-7 items-center justify-center rounded-full text-foreground/55 transition-all duration-200 hover:bg-accent/70 hover:text-foreground outline-none focus-visible:outline-none cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
-                  aria-label="Attach image"
-                  title="Attach image"
+                  onClick={togglePlusMenu}
+                  className={cn(
+                    "flex size-7 items-center justify-center rounded-full text-foreground/65 transition-all duration-200 hover:bg-accent/70 hover:text-foreground outline-none focus-visible:outline-none cursor-pointer shrink-0",
+                    isPlusMenuOpen && "bg-accent text-foreground rotate-45"
+                  )}
+                  aria-label="Open tools and attachments menu"
+                  aria-expanded={isPlusMenuOpen}
+                  title="Snap & Solve, Gallery, Files & Drive"
                 >
                   <PlusIcon />
                 </button>
+
+                {/* Upward Popup Menu for Snap & Solve, Gallery, Camera, Files & Google Drive */}
+                <div
+                  style={{ transformOrigin: "bottom right" }}
+                  className={cn(
+                    "absolute bottom-full right-0 mb-2.5 z-50 w-60 sm:w-64 rounded-2xl border border-border bg-card p-1.5 shadow-2xl transition-all duration-200 cursor-default",
+                    isPlusMenuOpen
+                      ? "opacity-100 scale-100 translate-y-0 pointer-events-auto ease-[cubic-bezier(0.34,1.56,0.64,1)]"
+                      : "opacity-0 scale-95 translate-y-2 pointer-events-none"
+                  )}
+                  onMouseDown={(e) => e.stopPropagation()}
+                >
+                  {plusMenuView === "menu" ? (
+                    <div className="flex flex-col gap-0.5">
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsPlusMenuOpen(false);
+                          if (onOpenSnapSolve) {
+                            onOpenSnapSolve();
+                          } else {
+                            cameraInputRef.current?.click();
+                          }
+                        }}
+                        className="flex items-center gap-2.5 w-full rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-foreground hover:bg-accent transition-colors cursor-pointer active:scale-[0.98]"
+                      >
+                        <span className="size-7 rounded-lg bg-[#FC4C01]/14 text-[#FC4C01] flex items-center justify-center shrink-0">
+                          <ScanLine className="size-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block leading-tight">Snap &amp; Solve</span>
+                          <span className="block text-[10.5px] font-normal text-muted-foreground">
+                            Scan &amp; solve step-by-step
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsPlusMenuOpen(false);
+                          fileInputRef.current?.click();
+                        }}
+                        disabled={attachments.length >= maxAttachments}
+                        className="flex items-center gap-2.5 w-full rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 hover:bg-accent hover:text-foreground transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none active:scale-[0.98]"
+                      >
+                        <span className="size-7 rounded-lg bg-sky-500/12 text-sky-500 flex items-center justify-center shrink-0">
+                          <ImageIcon className="size-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block leading-tight font-semibold">Photo Gallery</span>
+                          <span className="block text-[10.5px] text-muted-foreground">
+                            Attach images from library
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsPlusMenuOpen(false);
+                          cameraInputRef.current?.click();
+                        }}
+                        disabled={attachments.length >= maxAttachments}
+                        className="flex items-center gap-2.5 w-full rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 hover:bg-accent hover:text-foreground transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none active:scale-[0.98]"
+                      >
+                        <span className="size-7 rounded-lg bg-emerald-500/12 text-emerald-500 flex items-center justify-center shrink-0">
+                          <Camera className="size-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block leading-tight font-semibold">Camera</span>
+                          <span className="block text-[10.5px] text-muted-foreground">
+                            Take a photo to ask
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsPlusMenuOpen(false);
+                          docInputRef.current?.click();
+                        }}
+                        disabled={attachments.length >= maxAttachments}
+                        className="flex items-center gap-2.5 w-full rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 hover:bg-accent hover:text-foreground transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none active:scale-[0.98]"
+                      >
+                        <span className="size-7 rounded-lg bg-violet-500/12 text-violet-500 flex items-center justify-center shrink-0">
+                          <FileUp className="size-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block leading-tight font-semibold">Upload Files &amp; PDFs</span>
+                          <span className="block text-[10.5px] text-muted-foreground">
+                            Docs, PDFs, code, CSV, audio
+                          </span>
+                        </span>
+                      </button>
+
+                      <div className="my-1 mx-1.5 border-t border-border/70" />
+
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPlusMenuView("drive");
+                          if (hasWorkspaceAccessToken()) {
+                            void loadDriveFiles();
+                          }
+                        }}
+                        className="flex items-center justify-between gap-2.5 w-full rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.98]"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span className="size-6 rounded-md bg-muted flex items-center justify-center shrink-0">
+                            <DriveLogoIcon />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block leading-tight font-semibold">Google Drive</span>
+                            <span className="block text-[10.5px] text-muted-foreground truncate">
+                              {driveConnected ? "Browse your files" : "Connect & attach files"}
+                            </span>
+                          </span>
+                        </span>
+                        <ChevronRight className="size-3 text-muted-foreground shrink-0" />
+                      </button>
+
+                      {onOpenUrlReader && (
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIsPlusMenuOpen(false);
+                            onOpenUrlReader();
+                          }}
+                          className="flex items-center gap-2.5 w-full rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.98]"
+                        >
+                          <span className="size-6 rounded-md bg-amber-500/12 text-amber-500 flex items-center justify-center shrink-0">
+                            <Globe className="size-3" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block leading-tight font-semibold">Web Page URL</span>
+                            <span className="block text-[10.5px] text-muted-foreground">
+                              Extract any link into context
+                            </span>
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5 p-1">
+                      <div className="flex items-center justify-between gap-2 pb-1 border-b border-border/70">
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPlusMenuView("menu");
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-foreground hover:text-foreground/80 cursor-pointer px-1 py-0.5 rounded-lg hover:bg-accent"
+                        >
+                          <ArrowLeft className="size-3.5" />
+                          <span>Google Drive</span>
+                        </button>
+                        {driveConnected && (
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void loadDriveFiles();
+                            }}
+                            disabled={driveLoading}
+                            className="size-6 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+                            aria-label="Refresh Drive files"
+                          >
+                            <RefreshCw className={cn("size-3", driveLoading && "animate-spin")} />
+                          </button>
+                        )}
+                      </div>
+
+                      {!driveConnected ? (
+                        <div className="py-2 px-1 flex flex-col gap-2 text-center">
+                          {(() => {
+                            const hasPriorDriveLink = wasWorkspaceAuthorizedBefore(auth?.currentUser?.uid);
+                            return (
+                              <>
+                                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                                  {hasPriorDriveLink
+                                    ? "Tap below to refresh your Google Drive access."
+                                    : "Connect Google Drive to browse and read your files in chat."}
+                                </p>
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleConnectDriveFromPopup();
+                                  }}
+                                  disabled={driveConnecting}
+                                  className="h-8 w-full rounded-xl bg-primary text-primary-foreground text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer disabled:opacity-50"
+                                >
+                                  {driveConnecting ? (
+                                    <>
+                                      <Loader2 className="size-3.5 animate-spin" />
+                                      <span>Connecting...</span>
+                                    </>
+                                  ) : (
+                                    <span>{hasPriorDriveLink ? "Refresh Google Drive" : "Connect Google Drive"}</span>
+                                  )}
+                                </button>
+                              </>
+                            );
+                          })()}
+                          {driveError && (
+                            <p className="text-[10.5px] text-red-500 leading-snug">{driveError}</p>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-1.5 px-2 h-8 rounded-xl border border-border bg-muted/50">
+                            <Search className="size-3.5 text-muted-foreground shrink-0" />
+                            <input
+                              type="text"
+                              value={driveQuery}
+                              onChange={(e) => setDriveQuery(e.target.value)}
+                              onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void loadDriveFiles(e.currentTarget.value);
+                                }
+                              }}
+                              placeholder="Search Drive files..."
+                              className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
+                            />
+                          </div>
+
+                          {driveError && (
+                            <div className="py-1 px-1.5 text-[11px] text-red-500 leading-snug">
+                              {driveError}
+                            </div>
+                          )}
+
+                          <div className="max-h-44 overflow-y-auto prompt-scrollbar flex flex-col gap-0.5">
+                            {driveLoading ? (
+                              <div className="py-4 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+                                <Loader2 className="size-3.5 animate-spin" />
+                                <span>Loading Drive...</span>
+                              </div>
+                            ) : driveFiles.length === 0 ? (
+                              <div className="py-3 text-center text-[11px] text-muted-foreground">
+                                No Drive files found.
+                              </div>
+                            ) : (
+                              driveFiles.map((f) => {
+                                const isAttaching = attachingDriveFileId === f.id;
+                                return (
+                                  <button
+                                    key={f.id}
+                                    type="button"
+                                    disabled={Boolean(attachingDriveFileId)}
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleAttachDriveFile(f);
+                                    }}
+                                    className="flex items-center gap-2 w-full rounded-xl px-2 py-1.5 text-left text-xs hover:bg-accent transition-colors cursor-pointer disabled:opacity-60"
+                                  >
+                                    {isAttaching ? (
+                                      <Loader2 className="size-3.5 animate-spin text-foreground shrink-0" />
+                                    ) : (
+                                      <FileText className="size-3.5 text-foreground/70 shrink-0" />
+                                    )}
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block truncate font-medium text-foreground">
+                                        {f.name}
+                                      </span>
+                                      <span className="block truncate text-[10px] text-muted-foreground">
+                                        {isAttaching
+                                          ? "Downloading file contents..."
+                                          : f.mimeType.replace("application/vnd.google-apps.", "Google ")}
+                                      </span>
+                                    </span>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 

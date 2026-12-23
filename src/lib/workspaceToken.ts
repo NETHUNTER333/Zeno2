@@ -29,6 +29,35 @@ function notifyListeners(): void {
   }
 }
 
+const WORKSPACE_LINKED_UID_KEY = 'kinich_workspace_linked_uid';
+
+export function markWorkspaceAuthorizedBefore(uid?: string | null): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(WORKSPACE_LINKED_UID_KEY, uid);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function wasWorkspaceAuthorizedBefore(uid?: string | null): boolean {
+  if (!uid || typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(WORKSPACE_LINKED_UID_KEY) === uid;
+  } catch {
+    return false;
+  }
+}
+
+export function clearWorkspaceAuthorizedHint(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(WORKSPACE_LINKED_UID_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function setWorkspaceAccessToken(token: string | null): void {
   cachedWorkspaceAccessToken = token && token.trim() ? token.trim() : null;
   notifyListeners();

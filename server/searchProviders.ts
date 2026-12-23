@@ -10,7 +10,11 @@ import { isAdultUrlOrDomain, isAdultQueryOrText } from './legalAndSafetyEngine';
 import { reportUpstreamProviderFailure } from './sentry';
 import { searchKeenable } from './keenableSearch';
 import { analyzeLocationIntent } from './locationContextService';
-export { searchKeenable };
+import {
+  extractUrlContent,
+  type ExtractedUrlPayload,
+} from './urlExtractor';
+export { searchKeenable, extractUrlContent, type ExtractedUrlPayload };
 
 export interface SearchResultItem {
   position: number;
@@ -2135,147 +2139,12 @@ export async function searchWebReliable(
 }
 
 /**
- * Safe URL content extractor with SSRF protection, bounded timeout, and honest attribution.
+ * Safe URL content extractor with SSRF protection, Readability DOM extraction,
+ * GitHub/arXiv/Wikipedia/HN specialists, and Turndown Markdown conversion.
  */
 export async function extractUrlSafely(
   rawUrl: string,
-  timeoutMs = 6_000
-): Promise<{
-  ok: boolean;
-  content: string;
-  provider: 'direct_http';
-  status?: number;
-  error?: string;
-}> {
-  const check = validateSafePublicUrl(rawUrl);
-  if (!check.valid || !check.url) {
-    return {
-      ok: false,
-      content: '',
-      provider: 'direct_http',
-      error: check.reason || 'Unsafe or invalid URL',
-    };
-  }
-
-  // Special handling for GitHub repository URLs (fetch repo metadata + raw README.md)
-  const ghMatch = check.url.href.match(/^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/|$)/i);
-  if (ghMatch && !check.url.pathname.includes('/blob/') && !check.url.pathname.includes('/issues/') && !check.url.pathname.includes('/pull/')) {
-    const owner = ghMatch[1];
-    const repo = ghMatch[2].replace(/\.git$/i, '');
-    try {
-      const [metaRes, readmeRes] = await Promise.allSettled([
-        fetch(`https://api.github.com/repos/${owner}/${repo}`, {
-          headers: { 'User-Agent': 'Kinich-Reader/1.0', Accept: 'application/vnd.github.v3+json' },
-          signal: AbortSignal.timeout(3500),
-        }),
-        fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
-          headers: { 'User-Agent': 'Kinich-Reader/1.0', Accept: 'application/vnd.github.v3.raw' },
-          signal: AbortSignal.timeout(4000),
-        }),
-      ]);
-
-      let headerMd = `# ${owner}/${repo}\n\n`;
-      if (metaRes.status === 'fulfilled' && metaRes.value.ok) {
-        const meta: any = await metaRes.value.json();
-        headerMd += `${meta.description ? `> ${meta.description}\n\n` : ''}`;
-        headerMd += `- **Stars**: ${meta.stargazers_count ?? 0} | **Forks**: ${meta.forks_count ?? 0} | **Language**: ${meta.language || 'N/A'}\n`;
-        if (Array.isArray(meta.topics) && meta.topics.length > 0) {
-          headerMd += `- **Topics**: ${meta.topics.join(', ')}\n`;
-        }
-        headerMd += `- **Repository URL**: ${meta.html_url || check.url.href}\n\n---\n\n`;
-      }
-
-      if (readmeRes.status === 'fulfilled' && readmeRes.value.ok) {
-        const readmeText = await readmeRes.value.text();
-        if (readmeText && readmeText.trim().length > 20) {
-          return {
-            ok: true,
-            content: `${headerMd}${readmeText.trim()}`.slice(0, 50_000),
-            provider: 'direct_http',
-            status: 200,
-          };
-        }
-      }
-    } catch {
-      // Fall through to standard HTTP extraction
-    }
-  }
-
-  try {
-    const resp = await fetch(check.url.href, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-
-    if (!resp.ok) {
-      return {
-        ok: false,
-        content: '',
-        provider: 'direct_http',
-        status: resp.status,
-        error: `Upstream returned HTTP ${resp.status}`,
-      };
-    }
-
-    const html = await resp.text();
-    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    const pageTitle = titleMatch ? decodeXmlEntities(titleMatch[1]) : '';
-    const metaDescMatch =
-      html.match(/<meta[^>]+(?:property=["']og:description["']|name=["']description["'])[^>]+content=["']([^"']+)["']/i) ||
-      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property=["']og:description["']|name=["']description["'])/i);
-    const metaDesc = metaDescMatch ? decodeXmlEntities(metaDescMatch[1]) : '';
-
-    const structuredMd = html
-      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-      .replace(/<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi, '')
-      .replace(/<svg\b[^<]*(?:(?!<\/svg>)<[^<]*)*<\/svg>/gi, '')
-      .replace(/<nav\b[\s\S]*?<\/nav>/gi, ' ')
-      .replace(/<header\b[\s\S]*?<\/header>/gi, ' ')
-      .replace(/<footer\b[\s\S]*?<\/footer>/gi, ' ')
-      .replace(/<aside\b[\s\S]*?<\/aside>/gi, ' ')
-      .replace(/<form\b[\s\S]*?<\/form>/gi, ' ')
-      .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '\n\n# $1\n\n')
-      .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '\n\n## $1\n\n')
-      .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, '\n\n### $1\n\n')
-      .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1')
-      .replace(/<(?:p|div|section|article|br|tr)[^>]*>/gi, '\n')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&amp;/gi, '&')
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
-      .replace(/&quot;/gi, '"')
-      .replace(/&#39;|&apos;/gi, "'")
-      .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-      .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
-      .replace(/[ \t]+/g, ' ')
-      .replace(/\n\s*\n\s*\n+/g, '\n\n')
-      .trim()
-      .slice(0, 50_000);
-
-    const metaLead = metaDesc && metaDesc.length > 40 ? `${metaDesc}\n\n` : '';
-    const finalContent = pageTitle && !structuredMd.startsWith('# ')
-      ? `# ${pageTitle}\n\n${metaLead}${structuredMd}`
-      : `${metaLead}${structuredMd}`;
-
-    return {
-      ok: true,
-      content: finalContent,
-      provider: 'direct_http',
-      status: resp.status,
-    };
-  } catch (err: any) {
-    return {
-      ok: false,
-      content: '',
-      provider: 'direct_http',
-      error: err?.message || 'Failed to fetch URL',
-    };
-  }
+  timeoutMs = 10_000
+): Promise<ExtractedUrlPayload> {
+  return extractUrlContent(rawUrl, timeoutMs);
 }

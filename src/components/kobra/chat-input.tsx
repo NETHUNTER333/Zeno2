@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { PromptInput, resolveModelIcon, type PromptInputModelItem } from '../ui/ai-chat-input';
-import { ModelOption, GROK_MODELS } from '../GrokModelPicker';
+import { ModelOption, GROK_MODELS, getBestModelForAttachments } from '../GrokModelPicker';
 import { SearchMode, ChatAttachment, ChatMessage, AgentOrchestrationMode } from '../../types';
 import { ChatHistoryItem, ChatHistoryMessageItem } from './chat-history';
 import { extractTextFromPdfFile } from '../../lib/pdfStudyEngine';
@@ -316,16 +316,19 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   agentMode = null,
   onSelectAgentMode,
   onOpenSkillsConnectors,
+  onOpenSnapSolve,
+  onOpenUrlReader,
 }) => {
   const modelItems = useMemo<PromptInputModelItem[]>(
     () =>
       GROK_MODELS.map((m) => {
-        const iconMeta = resolveModelIcon(m.name);
+        const iconMeta = resolveModelIcon(`${m.id} ${m.name}`);
         return {
           id: m.id,
           name: m.name,
           icon: iconMeta.icon,
           invertDark: iconMeta.invertDark,
+          supportsVision: m.supportsVision,
         };
       }),
     []
@@ -334,6 +337,14 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const handleSelectModelId = (modelId: string) => {
     const found = GROK_MODELS.find((m) => m.id === modelId);
     if (found) onSelectModel(found);
+  };
+
+  const handleFilesAdded = (files: File[]) => {
+    if (!files || files.length === 0) return;
+    const { model: bestModel, reason } = getBestModelForAttachments(files, selectedModel);
+    if (reason !== 'keep' && bestModel && bestModel.id !== selectedModel.id) {
+      onSelectModel(bestModel);
+    }
   };
 
   const handlePromptSubmit = async (
@@ -361,9 +372,12 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         models={modelItems}
         selectedModelId={selectedModel.id}
         onSelectModelId={handleSelectModelId}
+        onFilesAdded={handleFilesAdded}
         agentMode={agentMode}
         onSelectAgentMode={onSelectAgentMode}
         onOpenSkillsConnectors={onOpenSkillsConnectors}
+        onOpenSnapSolve={onOpenSnapSolve}
+        onOpenUrlReader={onOpenUrlReader ? () => onOpenUrlReader() : undefined}
         className="mx-auto"
       />
     </div>

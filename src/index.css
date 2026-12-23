@@ -4,6 +4,7 @@
 
 @theme {
   --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
   --font-mono: 'JetBrains Mono', monospace;
   --color-background: var(--bg-color);
   --color-foreground: var(--fg-color);
@@ -26,6 +27,7 @@
 @layer base {
   :root {
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
     --font-mono: 'JetBrains Mono', monospace;
     --bg-color: #ffffff;
     --fg-color: #09090b;
@@ -171,25 +173,16 @@ html.light .ultra-slim-scrollbar::-webkit-scrollbar-thumb:hover {
 
 .study-slim-x-scroll {
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(128, 128, 128, 0.38) transparent;
+  scrollbar-width: none;
+  scrollbar-color: transparent transparent;
 }
 .study-slim-x-scroll::-webkit-scrollbar {
-  height: 2px;
-  width: 2px;
+  display: none;
+  height: 0;
+  width: 0;
 }
 .study-slim-x-scroll::-webkit-scrollbar-track {
-  background: rgba(128, 128, 128, 0.1);
-  border-radius: 9999px;
-  margin: 0 4px;
-}
-html.dark .study-slim-x-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.34);
-  border-radius: 9999px;
-}
-html.light .study-slim-x-scroll::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.28);
-  border-radius: 9999px;
+  background: transparent;
 }
 
 .scrollbar-none,
@@ -252,6 +245,23 @@ html.light .study-slim-x-scroll::-webkit-scrollbar-thumb {
     font-size: 15.75px;
     line-height: 26.5px;
   }
+}
+
+.prose-editorial {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+  letter-spacing: -0.003em;
+}
+.prose-editorial h1,
+.prose-editorial h2,
+.prose-editorial h3,
+.prose-editorial h4 {
+  font-family: var(--font-sans);
+  letter-spacing: -0.02em;
+}
+.prose-editorial p,
+.prose-editorial li {
+  line-height: 1.72;
 }
 
 /* Static crisp rendering on generated message blocks (no re-mount fade/jump) */

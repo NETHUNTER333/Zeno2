@@ -27,6 +27,7 @@ import {
   listGoogleCalendarEvents,
   listGoogleTasks,
   queryFloviaWebData,
+  readGoogleDriveFileContent,
   runMindcaseApi,
   searchGoogleDriveFiles,
   searchMindcaseApis,
@@ -358,6 +359,7 @@ export const CORE_TOOL_ORDER = [
   'listGoogleTasks',
   'createGoogleTask',
   'searchDriveFiles',
+  'readDriveFile',
   'composioMcpListTools',
   'composioMcpExecuteTool',
   'mindcaseSearchApis',
@@ -495,6 +497,11 @@ export const CORE_TOOL_CATALOG: ToolCatalogEntry[] = [
     name: 'searchDriveFiles',
     category: 'workspace',
     description: 'Search study PDFs, Google Docs, and lecture slides in the user’s connected Google Drive.',
+  },
+  {
+    name: 'readDriveFile',
+    category: 'workspace',
+    description: 'Read the actual contents of a file in the user’s connected Google Drive (Google Docs, Sheets, Slides, JSON, TXT, CSV, Markdown, code).',
   },
   {
     name: 'composioMcpListTools',
@@ -974,13 +981,62 @@ export function createKinichCoreTools(ctx: ToolRuntimeContext) {
 
     searchDriveFiles: tool({
       description:
-        'Search the user’s connected Google Drive for study PDFs, lecture notes, Google Docs, and presentations.',
+        'Search the user’s connected Google Drive for study PDFs, lecture notes, Google Docs, JSON, CSV, and presentations.',
       inputSchema: z.object({
         query: z.string().max(140).optional().describe('Filename or keyword to search in Google Drive'),
         pageSize: z.number().int().min(1).max(20).optional().default(8),
       }),
       execute: async ({ query, pageSize }) => {
         return searchGoogleDriveFiles(ctx.workspaceAccessToken || '', { query, pageSize });
+      },
+    }),
+
+    readDriveFile: tool({
+      description:
+        'Download and read the actual contents of a Google Drive file by fileId or fileName (never summarize metadata only when the user asks what is inside a file).',
+      inputSchema: z.object({
+        fileId: z.string().max(200).optional().describe('Exact Google Drive file ID'),
+        fileName: z.string().max(200).optional().describe('Filename to look up in Google Drive if fileId is not known'),
+      }),
+      execute: async ({ fileId, fileName }) => {
+        let resolvedId = String(fileId || '').trim();
+        let resolvedName = fileName;
+        let resolvedMime: string | undefined;
+        if (!resolvedId && fileName) {
+          const found = await searchGoogleDriveFiles(ctx.workspaceAccessToken || '', {
+            query: fileName,
+            pageSize: 3,
+          });
+          if (!found.ok || !found.files.length) {
+            return {
+              ok: false,
+              error: found.error || `No Google Drive file matching "${fileName}" was found.`,
+            };
+          }
+          resolvedId = found.files[0].id;
+          resolvedName = found.files[0].name;
+          resolvedMime = found.files[0].mimeType;
+        }
+        if (!resolvedId) {
+          return { ok: false, error: 'Provide either fileId or fileName.' };
+        }
+        const content = await readGoogleDriveFileContent(ctx.workspaceAccessToken || '', {
+          fileId: resolvedId,
+          fileName: resolvedName,
+          mimeType: resolvedMime,
+        });
+        if (!content.ok) return content;
+        return {
+          ok: true,
+          fileId: content.fileId,
+          fileName: content.fileName,
+          mimeType: content.mimeType,
+          size: content.size,
+          isText: content.isText,
+          content: content.isText
+            ? (content.textContent || '').slice(0, 48000)
+            : `[Binary file (${content.mimeType}, ${content.size} bytes) downloaded cleanly.]`,
+        };
       },
     }),
 

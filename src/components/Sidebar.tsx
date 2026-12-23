@@ -3,35 +3,21 @@ import {
   Plus,
   Trash2,
   Search,
-  ChevronLeft,
-  Settings as SettingsIcon,
   Moon,
   Sun,
-  Check,
   Pencil,
   MoreHorizontal,
   Download,
   FileText,
   X,
-  BarChart2,
-  User,
-  Brain,
-  FolderOpen,
   ChevronRight,
   Pin,
-  BookOpen,
   Compass,
-  Bookmark,
-  Share2,
-  Zap,
-  Flame,
   Trophy,
-  MessageSquarePlus,
   Calendar as CalendarIcon,
   Shield,
   Gift,
   Award,
-  Layers,
   MessageSquare,
   Upload,
   Film,
@@ -185,7 +171,11 @@ const ThreadTrailingMenu: React.FC<{
               <button
                 type="button"
                 onClick={handleSaveTitle}
-                className="px-3 py-1 rounded-lg text-xs font-semibold bg-[#FC4C01] text-white cursor-pointer"
+                className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                  isDark
+                    ? 'bg-white text-black hover:bg-neutral-200'
+                    : 'bg-black text-white hover:bg-neutral-800'
+                }`}
               >
                 Save
               </button>
@@ -283,11 +273,11 @@ const ThreadTrailingMenu: React.FC<{
                 setShowMenu(false);
                 onDeleteThread(thread.id);
               }}
-              className={`w-full text-left px-3.5 py-2 text-xs flex items-center gap-2.5 transition-colors text-red-500 cursor-pointer ${
-                isDark ? 'hover:bg-[#2a2a2a]' : 'hover:bg-[#f0f0f0]'
+              className={`w-full text-left px-3.5 py-2 text-xs flex items-center gap-2.5 transition-colors cursor-pointer ${
+                isDark ? 'text-white/80 hover:text-white hover:bg-[#2a2a2a]' : 'text-black/80 hover:text-black hover:bg-[#f0f0f0]'
               }`}
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-3.5 h-3.5 opacity-80" />
               <span>Delete</span>
             </button>
           </div>
@@ -341,18 +331,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [evaluatedBadges, setEvaluatedBadges] = useState<EvaluatedBadge[]>(() =>
     UserAccountStore.getEvaluatedBadges(threads)
   );
-  const [showStreakPanel, setShowStreakPanel] = useState(false);
+  const [showStreakPanel] = useState(false);
   const [showStreakModal, setShowStreakModal] = useState(false);
   const [streakModalTab, setStreakModalTab] = useState<
     'calendar' | 'badges' | 'milestones' | 'protection'
   >('calendar');
-  const [isPlanPromoDismissed, setIsPlanPromoDismissed] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('kinich_plan_promo_dismissed') === '1';
-    } catch {
-      return false;
-    }
-  });
   const isDark = theme === 'dark';
 
   const openStreakCenter = (
@@ -563,7 +546,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items.push({
         id: 'action-new-chat',
         label: 'New Conversation',
-        icon: <Plus className="w-3.5 h-3.5 text-[#FC4C01]" />,
+        icon: <Plus className="w-3.5 h-3.5" />,
         onClick: () => {
           onNewChat();
           if (window.innerWidth < 768) onClose();
@@ -572,8 +555,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items.push({
         id: 'action-video-studio',
         label: 'Video Studio',
-        sublabel: 'Full 1–10 min chaptered study videos',
-        icon: <Film className="w-3.5 h-3.5 text-[#FC4C01]" />,
+        sublabel: 'Chaptered study videos',
+        icon: <Film className="w-3.5 h-3.5" />,
         onClick: () => {
           window.dispatchEvent(new CustomEvent('kinich-open-video-gen'));
           if (window.innerWidth < 768) onClose();
@@ -588,7 +571,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <img
               src="/hitaishi-assets/characters/n01/avatar.webp"
               alt="Hitaishi"
-              className="w-4 h-4 rounded-full object-cover shrink-0"
+              className="w-4 h-4 rounded-full object-cover shrink-0 grayscale contrast-110"
             />
           ),
           onClick: () => {
@@ -602,8 +585,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         items.push({
           id: 'action-discover',
           label: 'Kinich Discover',
-          sublabel: 'Live arXiv papers & connected GitHub repos',
-          icon: <Compass className="w-3.5 h-3.5 text-purple-500" />,
+          sublabel: 'Live papers & GitHub repos',
+          icon: <Compass className="w-3.5 h-3.5" />,
           onClick: () => {
             onOpenGrowthHub('discover');
             if (window.innerWidth < 768) onClose();
@@ -612,8 +595,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         items.push({
           id: 'action-passes',
           label: 'Referrals',
-          sublabel: 'Invite friends & unlock free rewards',
-          icon: <Trophy className="w-3.5 h-3.5 text-yellow-500" />,
+          sublabel: 'Invite friends for rewards',
+          icon: <Trophy className="w-3.5 h-3.5" />,
           onClick: () => {
             onOpenGrowthHub('passes');
             if (window.innerWidth < 768) onClose();
@@ -634,7 +617,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: `pin-${bm.id}`,
           label: bm.snippet,
           sublabel: bm.threadTitle,
-          icon: <Pin className="w-3 h-3 text-[#FC4C01] fill-current" />,
+          icon: <Pin className="w-3 h-3 fill-current" />,
           onClick: () => {
             if (onSelectPinnedMessage) {
               onSelectPinnedMessage(bm.threadId, bm.messageId, bm.snippet);
@@ -765,48 +748,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
         data-testid="compact-half-sidebar"
         className={`fixed md:static inset-y-0 left-0 z-50 w-[72vw] min-w-[264px] max-w-[308px] md:w-[252px] lg:w-[264px] xl:w-[276px] shrink-0 h-[100dvh] md:h-auto border-r backdrop-blur-2xl flex flex-col transition-transform md:transition-all duration-200 ease-in-out select-none ${
           isDark
-            ? 'bg-neutral-950/95 md:bg-neutral-950/85 border-white/[0.1] text-white'
-            : 'bg-white/95 md:bg-white/85 border-black/[0.08] text-[#000000]'
+            ? 'bg-[#09090b] border-white/[0.08] text-white'
+            : 'bg-white border-black/[0.08] text-[#000000]'
         } ${isOpen ? 'translate-x-0' : '-translate-x-full md:-ml-[252px] lg:-ml-[264px] xl:-ml-[276px]'}`}
       >
         <div
-          className={`px-2.5 py-2.5 border-b flex items-center justify-between gap-1.5 ${
-            isDark ? 'border-[#1a1a1a]' : 'border-[#e5e5e5]'
+          className={`px-3 py-2.5 border-b flex items-center justify-between gap-2 ${
+            isDark ? 'border-white/[0.07]' : 'border-black/[0.07]'
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              onClick={() => {
-                onNewChat();
-                if (window.innerWidth < 768) onClose();
-              }}
-              className="flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity shrink-0"
-            >
-              <GrokLogo size="sm" isDark={isDark} />
-            </button>
-
-            {/* Daily Streak & Badges Counter in Sidebar Header */}
-            <button
-              type="button"
-              onClick={() => setShowStreakPanel((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold font-mono tabular-nums transition-colors cursor-pointer ${
-                isDark
-                  ? showStreakPanel
-                    ? 'bg-white/[0.08] border-white/20 text-white'
-                    : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/10 text-neutral-200'
-                  : showStreakPanel
-                  ? 'bg-neutral-100 border-black/20 text-black'
-                  : 'bg-neutral-50 hover:bg-neutral-100 border-black/10 text-neutral-800'
-              }`}
-              title={`Daily Streak: ${dailyStreak.currentStreak}d · ${unlockedBadgesCount}/${evaluatedBadges.length} Badges Unlocked`}
-            >
-              <Flame className="w-3.5 h-3.5 text-[#FC4C01] fill-[#FC4C01]/20 shrink-0" />
-              <span>{dailyStreak.currentStreak}d</span>
-              <span className="opacity-40">·</span>
-              <Award className="w-3 h-3 text-[#FC4C01] shrink-0" />
-              <span>{unlockedBadgesCount}</span>
-            </button>
-          </div>
+          <button
+            onClick={() => {
+              onNewChat();
+              if (window.innerWidth < 768) onClose();
+            }}
+            className="flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity shrink-0"
+          >
+            <GrokLogo size="sm" isDark={isDark} monochrome />
+          </button>
 
           <div className="flex items-center gap-1 shrink-0">
             <button
@@ -816,8 +775,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                 isDark
-                  ? 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.06]'
-                  : 'text-[#52525b] hover:text-[#000000] hover:bg-black/[0.05]'
+                  ? 'text-white/55 hover:text-white hover:bg-white/[0.06]'
+                  : 'text-black/55 hover:text-black hover:bg-black/[0.05]'
               }`}
               title="New conversation"
               aria-label="New conversation"
@@ -839,8 +798,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={onClose}
               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                 isDark
-                  ? 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.06]'
-                  : 'text-[#52525b] hover:text-[#000000] hover:bg-black/[0.05]'
+                  ? 'text-white/55 hover:text-white hover:bg-white/[0.06]'
+                  : 'text-black/55 hover:text-black hover:bg-black/[0.05]'
               }`}
               title="Close sidebar"
               aria-label="Close sidebar"
@@ -869,21 +828,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div
             className={`mx-3 mt-2.5 p-3 rounded-xl border text-xs transition-all ${
               isDark
-                ? 'bg-[#0d0d0d] border-white/10 text-neutral-200'
+                ? 'bg-white/[0.03] border-white/10 text-neutral-200'
                 : 'bg-neutral-50 border-black/10 text-neutral-800'
             }`}
           >
             <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-1.5">
-                <Flame className="w-3.5 h-3.5 text-[#FC4C01] fill-[#FC4C01]/20" />
-                <span className="font-semibold tracking-tight">Daily Streak</span>
-              </div>
+              <span className="font-semibold tracking-tight">Daily Streak</span>
               <div className="flex items-center gap-2 font-mono tabular-nums text-[10px]">
                 <span className={isDark ? 'text-neutral-400' : 'text-neutral-500'}>
                   Best: {dailyStreak.longestStreak}d
                 </span>
                 <span className={isDark ? 'text-neutral-400' : 'text-neutral-500'}>·</span>
-                <span className="inline-flex items-center gap-0.5 text-[#FC4C01]">
+                <span className="inline-flex items-center gap-0.5 opacity-80">
                   <Shield className="w-3 h-3" />
                   <span>
                     {dailyStreak.streakFreezes}/{dailyStreak.maxStreakFreezes || 3}
@@ -919,7 +875,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div
                     className={`p-2 rounded-lg border transition-colors ${
                       isExceeded
-                        ? 'bg-[#FC4C01]/[0.07] border-[#FC4C01]/45'
+                        ? isDark
+                          ? 'bg-white/[0.05] border-white/25'
+                          : 'bg-black/[0.04] border-black/25'
                         : isDark
                         ? 'bg-white/[0.02] border-white/[0.06]'
                         : 'bg-white border-black/[0.06]'
@@ -932,7 +890,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         Daily Goal
                       </span>
                       {isExceeded && (
-                        <span className="text-[10px] font-medium text-[#FC4C01]">
+                        <span className="text-[10px] font-medium opacity-80">
                           Bonus
                         </span>
                       )}
@@ -941,7 +899,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <span>
                         {dailyStreak.todayInteractions} / {goalTarget}x
                       </span>
-                      <span className={`text-[10px] ${isMet ? 'text-[#FC4C01]' : 'opacity-60'}`}>
+                      <span className={`text-[10px] ${isMet ? 'opacity-90 font-semibold' : 'opacity-60'}`}>
                         {cappedPct}%
                       </span>
                     </div>
@@ -951,7 +909,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }`}
                     >
                       <div
-                        className="h-full bg-[#FC4C01] transition-all duration-300"
+                        className={`h-full transition-all duration-300 ${
+                          isDark ? 'bg-white' : 'bg-black'
+                        }`}
                         style={{ width: `${cappedPct}%` }}
                       />
                     </div>
@@ -973,7 +933,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span
                     className={`text-[9px] font-mono ${
                       day.isToday
-                        ? 'text-[#FC4C01] font-semibold'
+                        ? 'font-semibold opacity-100'
                         : isDark
                         ? 'text-neutral-500'
                         : 'text-neutral-400'
@@ -984,9 +944,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span
                     className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-mono tabular-nums border transition-colors ${
                       day.goalMet
-                        ? 'bg-[#FC4C01] border-[#FC4C01] text-white font-semibold'
+                        ? isDark
+                          ? 'bg-white border-white text-black font-semibold'
+                          : 'bg-black border-black text-white font-semibold'
                         : day.isActive
-                        ? 'bg-[#FC4C01]/15 border-[#FC4C01]/50 text-[#FC4C01]'
+                        ? isDark
+                          ? 'bg-white/15 border-white/40 text-white'
+                          : 'bg-black/10 border-black/40 text-black'
                         : day.isFrozen
                         ? isDark
                           ? 'bg-white/[0.06] border-white/25 text-neutral-300'
@@ -996,7 +960,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         : 'bg-white border-black/[0.06] text-neutral-300 group-hover:border-black/20'
                     }`}
                   >
-                    {day.goalMet ? '★' : day.isActive ? '✓' : day.isFrozen ? '🛡' : '·'}
+                    {day.goalMet ? '★' : day.isActive ? '✓' : day.isFrozen ? 'F' : '·'}
                   </span>
                 </button>
               ))}
@@ -1006,7 +970,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div
               className={`p-2 rounded-lg border mb-2.5 ${
                 nextStreakMilestone.canClaim
-                  ? 'bg-[#FC4C01]/10 border-[#FC4C01]/40'
+                  ? isDark
+                    ? 'bg-white/[0.06] border-white/25'
+                    : 'bg-black/[0.04] border-black/25'
                   : isDark
                   ? 'bg-white/[0.02] border-white/[0.06]'
                   : 'bg-white border-black/[0.06]'
@@ -1026,7 +992,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       className="inline-flex items-center gap-1"
                       title={`+${nextStreakMilestone.milestone.bonusMessages} Messages`}
                     >
-                      <MessageSquare className="w-3 h-3 text-[#FC4C01] shrink-0" />
+                      <MessageSquare className="w-3 h-3 opacity-75 shrink-0" />
                       <span>+{nextStreakMilestone.milestone.bonusMessages}</span>
                     </span>
                     <span className="opacity-30">|</span>
@@ -1034,7 +1000,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       className="inline-flex items-center gap-1"
                       title={`+${nextStreakMilestone.milestone.bonusUploads} Uploads`}
                     >
-                      <Upload className="w-3 h-3 text-[#FC4C01] shrink-0" />
+                      <Upload className="w-3 h-3 opacity-75 shrink-0" />
                       <span>+{nextStreakMilestone.milestone.bonusUploads}</span>
                     </span>
                     {nextStreakMilestone.milestone.bonusShields > 0 && (
@@ -1044,7 +1010,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           className="inline-flex items-center gap-1"
                           title={`+${nextStreakMilestone.milestone.bonusShields} Streak Shield`}
                         >
-                          <Shield className="w-3 h-3 text-[#FC4C01] shrink-0" />
+                          <Shield className="w-3 h-3 opacity-75 shrink-0" />
                           <span>+{nextStreakMilestone.milestone.bonusShields}</span>
                         </span>
                       </>
@@ -1057,13 +1023,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onClick={() =>
                       UserAccountStore.claimStreakMilestone(nextStreakMilestone.milestone.days)
                     }
-                    className="px-2 py-1 rounded-md bg-[#FC4C01] hover:bg-[#e04300] text-white text-[10px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    className={`px-2 py-1 rounded-md text-[10px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer ${
+                      isDark
+                        ? 'bg-white text-black hover:bg-neutral-200'
+                        : 'bg-black text-white hover:bg-neutral-800'
+                    }`}
                   >
                     <Gift className="w-3 h-3" />
                     <span>Claim</span>
                   </button>
                 ) : (
-                  <span className="text-[10px] font-mono tabular-nums text-[#FC4C01] font-semibold shrink-0">
+                  <span className="text-[10px] font-mono tabular-nums opacity-80 font-semibold shrink-0">
                     {dailyStreak.currentStreak}/{nextStreakMilestone.milestone.days}d
                   </span>
                 )}
@@ -1082,7 +1052,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <Award className="w-3.5 h-3.5 text-[#FC4C01] shrink-0" />
+                  <Award className="w-3.5 h-3.5 opacity-75 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-[10.5px] font-semibold truncate">
                       Badge: {featuredBadge.title}
@@ -1092,7 +1062,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         isDark ? 'text-neutral-400' : 'text-neutral-500'
                       }`}
                     >
-                      {unlockedBadgesCount}/{evaluatedBadges.length} unlocked · Click to view vault
+                      {unlockedBadgesCount}/{evaluatedBadges.length} unlocked
                     </div>
                   </div>
                 </div>
@@ -1111,7 +1081,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     : 'border-black/10 hover:bg-black/[0.04] text-neutral-800'
                 }`}
               >
-                <CalendarIcon className="w-3 h-3 text-[#FC4C01] shrink-0" />
+                <CalendarIcon className="w-3 h-3 opacity-75 shrink-0" />
                 <span className="truncate">Cal</span>
               </button>
               <button
@@ -1123,7 +1093,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     : 'border-black/10 hover:bg-black/[0.04] text-neutral-800'
                 }`}
               >
-                <Award className="w-3 h-3 text-[#FC4C01] shrink-0" />
+                <Award className="w-3 h-3 opacity-75 shrink-0" />
                 <span className="truncate">Badges</span>
               </button>
               <button
@@ -1135,7 +1105,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     : 'border-black/10 hover:bg-black/[0.04] text-neutral-800'
                 }`}
               >
-                <Trophy className="w-3 h-3 text-[#FC4C01] shrink-0" />
+                <Trophy className="w-3 h-3 opacity-75 shrink-0" />
                 <span className="truncate">Goals</span>
               </button>
               <button
@@ -1147,7 +1117,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     : 'border-black/10 hover:bg-black/[0.04] text-neutral-800'
                 }`}
               >
-                <Shield className="w-3 h-3 text-[#FC4C01] shrink-0" />
+                <Shield className="w-3 h-3 opacity-75 shrink-0" />
                 <span className="truncate">Shield</span>
               </button>
             </div>
@@ -1159,7 +1129,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="relative">
             <Search
               className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
-                isDark ? 'text-[#666666]' : 'text-[#8a8a8a]'
+                isDark ? 'text-white/35' : 'text-black/40'
               }`}
             />
             <input
@@ -1171,8 +1141,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               placeholder="Search messages & chats..."
               className={`w-full border rounded-xl pl-8 pr-7 py-2 text-xs focus:outline-none transition-colors ${
                 isDark
-                  ? 'bg-[#0a0a0a] border-[#1f1f1f] text-white placeholder-[#666666] focus:border-[#3a3a3a]'
-                  : 'bg-[#ffffff] border-[#e5e5e5] text-[#000000] placeholder-[#8a8a8a] focus:border-[#999999]'
+                  ? 'bg-white/[0.03] border-white/[0.08] text-white placeholder-white/35 focus:border-white/25'
+                  : 'bg-black/[0.03] border-black/[0.08] text-black placeholder-black/40 focus:border-black/25'
               }`}
             />
             {searchTerm && (
@@ -1181,8 +1151,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => setSearchTerm('')}
                 className={`absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded-full transition-colors cursor-pointer ${
                   isDark
-                    ? 'text-[#737373] hover:text-white hover:bg-[#1f1f1f]'
-                    : 'text-[#8a8a8a] hover:text-black hover:bg-[#efefef]'
+                    ? 'text-white/50 hover:text-white hover:bg-white/[0.08]'
+                    : 'text-black/50 hover:text-black hover:bg-black/[0.06]'
                 }`}
                 title="Clear search"
                 aria-label="Clear search"
@@ -1198,13 +1168,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <BounceSidebar
             items={bounceItems}
             value={activeBounceIndex}
-            dotColor="#FC4C01"
+            dotColor={isDark ? '#ffffff' : '#0a0a0a'}
           />
 
           {filteredThreads.length === 0 && (
             <div
               className={`px-3 py-6 text-center text-xs ${
-                isDark ? 'text-[#666666]' : 'text-[#a3a3a3]'
+                isDark ? 'text-white/35' : 'text-black/40'
               }`}
             >
               {threads.length === 0
@@ -1214,14 +1184,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Permanent Pricing & Quota Pill in Sidebar (collapses when mobile keyboard is open) */}
+        {/* Lightweight Single-Row Plan & Quota Strip */}
         <div
-          className={`px-2 pt-1.5 pb-2 shrink-0 ${
+          className={`px-3 py-2 border-t shrink-0 ${
+            isDark ? 'border-white/[0.07]' : 'border-black/[0.07]'
+          } ${
             isSearchFocused ? 'hidden md:block' : 'block'
           } [@media(max-height:520px)]:hidden md:[@media(max-height:520px)]:block`}
         >
           {(() => {
-            const planCheck: any = UserAccountStore.getNormalizedPlan(userSub.plan);
+            const planCheck = UserAccountStore.getNormalizedPlan(userSub.plan);
+            const planLabel =
+              planCheck === 'fire'
+                ? 'Fire · $9/mo'
+                : planCheck === 'spark'
+                ? 'Spark'
+                : 'Upgrade plan';
             return (
               <button
                 type="button"
@@ -1237,56 +1215,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }
                   if (window.innerWidth < 768) onClose();
                 }}
-                className={`relative w-full p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
                   isDark
-                    ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/15 text-white'
-                    : 'bg-white hover:bg-neutral-50 border-black/10 text-[#18181b] shadow-2xs'
+                    ? 'hover:bg-white/[0.05] text-white/85'
+                    : 'hover:bg-black/[0.04] text-black/85'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1.5 mb-1">
-                  <span className="font-semibold text-[11px] tracking-tight flex items-center gap-1 truncate">
-                    <Zap className="w-3 h-3 text-[#FC4C01] fill-[#FC4C01]/20 shrink-0" />
-                    <span className="truncate">
-                      {planCheck === 'fire'
-                        ? 'Fire ($9/mo)'
-                        : 'Fire - $9/mo'}
-                    </span>
-                  </span>
-                  <span
-                    className={`text-[9.5px] px-2 py-0.5 rounded-full font-semibold shrink-0 ${
-                      isDark
-                        ? 'bg-white text-[#18181b]'
-                        : 'bg-[#18181b] text-white'
-                    }`}
-                  >
-                    {planCheck === 'fire'
-                      ? 'Active'
-                      : planCheck === 'spark'
-                      ? 'Pro'
-                      : 'Upgrade'}
-                  </span>
-                </div>
-                <div
-                  className={`flex items-center justify-between text-[10px] font-mono ${
-                    isDark ? 'text-neutral-400' : 'text-neutral-500'
+                <span className="text-[11.5px] font-medium tracking-tight truncate">
+                  {planLabel}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 text-[10.5px] font-mono tabular-nums shrink-0 ${
+                    isDark ? 'text-white/45' : 'text-black/45'
                   }`}
                 >
                   <span>
-                    Up: {usageQuota.filesUploaded}/{usageQuota.fileUploadLimit}
+                    {usageQuota.messagesUsed}/{usageQuota.messageLimit} msgs
                   </span>
-                  <span>
-                    Msgs: {usageQuota.messagesUsed}/{usageQuota.messageLimit}
-                  </span>
-                </div>
+                  <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+                </span>
               </button>
             );
           })()}
         </div>
 
-        {/* User Account, Streak Status & Unified Profile Backend Row */}
+        {/* User Account & Theme Row */}
         <div
           className={`p-2 border-t flex items-center justify-between gap-1.5 text-xs ${
-            isDark ? 'border-[#242424] text-[#8a8a8a]' : 'border-[#e5e5e5] text-[#6b6b6b]'
+            isDark ? 'border-white/[0.07] text-white/55' : 'border-black/[0.07] text-black/55'
           }`}
         >
           <button
@@ -1308,7 +1264,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               if (window.innerWidth < 768) onClose();
             }}
             className={`flex items-center gap-2.5 min-w-0 flex-1 px-2 py-1.5 rounded-lg transition-colors cursor-pointer text-left ${
-              isDark ? 'hover:text-white hover:bg-[#181818]' : 'hover:text-[#0d0d0d] hover:bg-[#f2f2f2]'
+              isDark ? 'hover:text-white hover:bg-white/[0.05]' : 'hover:text-black hover:bg-black/[0.04]'
             }`}
             title={
               UserAccountStore.isGuest()
@@ -1320,7 +1276,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold shrink-0 border ${
                 isDark
                   ? 'bg-white/[0.06] border-white/15 text-white'
-                  : 'bg-neutral-100 border-black/15 text-neutral-900'
+                  : 'bg-black/[0.04] border-black/15 text-black'
               }`}
             >
               {(userProfile.displayName || 'U').slice(0, 1).toUpperCase()}
@@ -1328,17 +1284,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="min-w-0 flex-1">
               <div
                 className={`truncate font-medium text-xs ${
-                  isDark ? 'text-neutral-200' : 'text-neutral-900'
+                  isDark ? 'text-white/90' : 'text-black/90'
                 }`}
               >
                 {userProfile.displayName || 'User'}
               </div>
               {UserAccountStore.isGuest() ? (
                 <div
-                  className="text-[10px] text-[#FC4C01] font-medium truncate hover:underline"
+                  className={`text-[10.5px] font-medium truncate hover:underline ${
+                    isDark ? 'text-white/60 hover:text-white' : 'text-black/60 hover:text-black'
+                  }`}
                   title="Sign in to save your history & keep your research"
                 >
-                  Sign in to keep this →
+                  Sign in to sync →
                 </div>
               ) : (
                 <div
@@ -1346,14 +1304,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     e.stopPropagation();
                     openStreakCenter('badges');
                   }}
-                  className="flex items-center gap-1 text-[10px] font-mono tabular-nums opacity-85 hover:opacity-100 hover:text-[#FC4C01] transition-colors"
+                  className={`text-[10.5px] font-mono tabular-nums truncate transition-colors ${
+                    isDark ? 'text-white/45 hover:text-white/80' : 'text-black/45 hover:text-black/80'
+                  }`}
                   title="Open Streak Calendar, Achievement Badges & Reminder Settings"
                 >
-                  <Flame className="w-2.5 h-2.5 text-[#FC4C01] fill-[#FC4C01]/20 shrink-0" />
-                  <span>
-                    {dailyStreak.currentStreak}d · {unlockedBadgesCount} badges
-                    {featuredBadge ? ` · ${featuredBadge.title}` : ''}
-                  </span>
+                  {dailyStreak.currentStreak}d streak · {unlockedBadgesCount} badges
                 </div>
               )}
             </div>
@@ -1363,7 +1319,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               onClick={onToggleTheme}
               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                isDark ? 'hover:text-white hover:bg-[#222222]' : 'hover:text-[#0d0d0d] hover:bg-[#eaeaea]'
+                isDark ? 'hover:text-white hover:bg-white/[0.06]' : 'hover:text-black hover:bg-black/[0.05]'
               }`}
               title={`Switch to ${isDark ? 'Light' : 'Dark'} mode`}
               aria-label="Toggle theme"

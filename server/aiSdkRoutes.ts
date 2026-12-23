@@ -26,6 +26,7 @@ import {
   listGoogleTasks,
   loadInstalledAgentSkills,
   MINDCASE_API_BASE,
+  readGoogleDriveFileContent,
   searchGoogleDriveFiles,
   searchMindcaseApis,
   setAgentSkillEnabled,
@@ -81,7 +82,13 @@ const COMPOSIO_TEST_SCHEMA = z.object({
 const WORKSPACE_PREVIEW_SCHEMA = z.object({
   service: z.enum(['calendar', 'gmail', 'tasks', 'drive']),
   query: z.string().max(160).optional(),
-  maxResults: z.number().int().min(1).max(15).optional().default(6),
+  maxResults: z.number().int().min(1).max(15).optional().default(10),
+});
+
+const DRIVE_FILE_DOWNLOAD_SCHEMA = z.object({
+  fileId: z.string().trim().min(1, 'fileId is required').max(200),
+  fileName: z.string().max(260).optional(),
+  mimeType: z.string().max(160).optional(),
 });
 
 function extractWorkspaceToken(req: Request): string {
@@ -294,7 +301,36 @@ export function registerAiSdkAgentRoutes(app: Express): void {
       return res.status(out.ok ? 200 : 502).json(out);
     }
     const out = await searchGoogleDriveFiles(token, { pageSize: maxResults, query });
-    return res.status(out.ok ? 200 : 502).json(out);
+    const errStatus = out.statusCode === 401 ? 401 : 502;
+    return res.status(out.ok ? 200 : errStatus).json(out);
+  });
+
+  // POST /api/agents/connectors/workspace/drive/file — Download or export real Google Drive file contents
+  app.post('/api/agents/connectors/workspace/drive/file', async (req: Request, res: Response) => {
+    const parsed = DRIVE_FILE_DOWNLOAD_SCHEMA.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid Drive file download request.',
+      });
+    }
+    const token = extractWorkspaceToken(req);
+    if (!token) {
+      return res.status(401).json({
+        ok: false,
+        error: 'Google Drive session is not connected. Reconnect Google Drive to download file contents.',
+      });
+    }
+
+    const out = await readGoogleDriveFileContent(token, parsed.data);
+    if (!out.ok) {
+      const status =
+        out.statusCode === 401 || out.statusCode === 404 || out.statusCode === 413 || out.statusCode === 415
+          ? out.statusCode
+          : 502;
+      return res.status(status).json(out);
+    }
+    return res.json(out);
   });
 
   // POST /api/agents/orchestrate — Execute multi-agent Vercel AI SDK tool calling (SSE streaming or JSON)

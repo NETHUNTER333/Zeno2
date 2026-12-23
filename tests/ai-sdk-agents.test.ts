@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { MockLanguageModelV3 } from 'ai/test';
@@ -475,5 +475,89 @@ describe('Vercel AI SDK Tool Calling, Open-Standard Agent Skills, Composio MCP &
 
     const explicitAnatomy = matchSkillsForPrompt('Explain how a turbojet engine works', ['anatomy']);
     expect(explicitAnatomy.matchedSkills.some((s) => s.id === 'anatomy')).toBe(true);
+    expect(regRes.body.tools.map((t: any) => t.name)).toContain('readDriveFile');
+  });
+
+  it('downloads real JSON and exported Google Doc contents from Drive (never metadata stubs)', async () => {
+    const app = express();
+    app.use(express.json());
+    registerAiSdkAgentRoutes(app);
+
+    // 1. Missing token returns 401
+    const unauthRes = await request(app)
+      .post('/api/agents/connectors/workspace/drive/file')
+      .send({ fileId: 'file_123' });
+    expect(unauthRes.status).toBe(401);
+
+    // 2. Real JSON file download returns full textContent
+    const sampleJson = JSON.stringify([{ prompt: 'Explain ATP', completion: 'Energy currency of the cell' }]);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
+      const url = String(input);
+      if (url.includes('files/file_json') && url.includes('alt=media')) {
+        return new Response(sampleJson, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('files/file_json') && url.includes('fields=')) {
+        return new Response(
+          JSON.stringify({
+            id: 'file_json',
+            name: 'mixed_training_data.json',
+            mimeType: 'application/json',
+            size: String(sampleJson.length),
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('files/file_gdoc?fields=')) {
+        return new Response(
+          JSON.stringify({
+            id: 'file_gdoc',
+            name: 'Physics Notes',
+            mimeType: 'application/vnd.google-apps.document',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('files/file_gdoc/export')) {
+        return new Response('Newton second law: F = ma', {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain' },
+        });
+      }
+      return new Response(JSON.stringify({ error: { message: 'Invalid Credentials' } }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const jsonRes = await request(app)
+        .post('/api/agents/connectors/workspace/drive/file')
+        .set('X-Workspace-Access-Token', 'ya29.valid')
+        .send({ fileId: 'file_json' });
+      expect(jsonRes.status).toBe(200);
+      expect(jsonRes.body.ok).toBe(true);
+      expect(jsonRes.body.fileName).toBe('mixed_training_data.json');
+      expect(jsonRes.body.isText).toBe(true);
+      expect(jsonRes.body.textContent).toBe(sampleJson);
+
+      const gdocRes = await request(app)
+        .post('/api/agents/connectors/workspace/drive/file')
+        .set('X-Workspace-Access-Token', 'ya29.valid')
+        .send({ fileId: 'file_gdoc' });
+      expect(gdocRes.status).toBe(200);
+      expect(gdocRes.body.fileName).toBe('Physics Notes.txt');
+      expect(gdocRes.body.textContent).toContain('Newton second law');
+
+      const expiredRes = await request(app)
+        .post('/api/agents/connectors/workspace/drive/file')
+        .set('X-Workspace-Access-Token', 'ya29.expired')
+        .send({ fileId: 'file_expired' });
+      expect(expiredRes.status).toBe(401);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

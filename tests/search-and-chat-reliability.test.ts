@@ -268,6 +268,374 @@ describe('Phase 5 & 6 — Search Provider Reliability, SSRF Protection, and Chat
     expect(resolvedTopic.toLowerCase()).toContain('application');
     expect(resolvedTopic.toLowerCase()).toContain('2027');
   });
+
+  it('extracts clean Readability Markdown, headings, tables, code blocks, and links while stripping nav/footer/script noise', async () => {
+    global.fetch = vi.fn(async () => {
+      const html = `<!doctype html>
+        <html>
+          <head>
+            <title>Understanding Transformers - Tech Journal</title>
+            <meta name="author" content="Ada Lovelace" />
+            <meta property="og:site_name" content="Tech Journal" />
+            <meta property="og:description" content="Deep architecture walkthrough of self-attention layers." />
+          </head>
+          <body>
+            <nav><a href="/login">Sign In</a><a href="/pricing">Pricing</a></nav>
+            <article>
+              <h1>Understanding Transformers</h1>
+              <p>Self-attention computes pairwise token weights across a sequence cleanly and in parallel.</p>
+              <h2>Attention Math</h2>
+              <p>Scaled dot-product attention uses queries, keys, and values with dimension scaling.</p>
+              <pre><code class="language-python">def attn(q, k, v):\n    return q @ k.T</code></pre>
+              <table>
+                <tr><th>Layer</th><th>Role</th></tr>
+                <tr><td>MHA</td><td>Context mixing</td></tr>
+              </table>
+              <p>Read the <a href="/docs/attention">attention reference</a> for proofs.</p>
+            </article>
+            <footer>Copyright 2026 Cookie Preferences</footer>
+            <script>window.__tracking = true;</script>
+          </body>
+        </html>`;
+      return new Response(html, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    }) as any;
+
+    const res = await request(app)
+      .post('/api/treg/extract')
+      .send({ url: 'https://techjournal.example.com/transformers' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.title).toContain('Understanding Transformers');
+    expect(res.body.author).toBe('Ada Lovelace');
+    expect(res.body.siteName).toBe('Tech Journal');
+    expect(res.body.sourceType).toBe('article');
+    expect(res.body.markdown).toContain('## Attention Math');
+    expect(res.body.markdown).toContain('```python');
+    expect(res.body.markdown).toContain('| Layer | Role |');
+    expect(res.body.markdown).toContain('https://techjournal.example.com/docs/attention');
+    expect(res.body.markdown).not.toContain('Cookie Preferences');
+    expect(res.body.markdown).not.toContain('window.__tracking');
+    expect(res.body.headings.some((h: any) => h.text === 'Attention Math')).toBe(true);
+    expect(res.body.codeBlocksCount).toBe(1);
+    expect(res.body.wordCount).toBeGreaterThan(10);
+  });
+
+  it('extracts GitHub repository metadata, language breakdown, file tree, and README via /api/treg/extract', async () => {
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u === 'https://api.github.com/repos/karpathy/nanoGPT') {
+        return new Response(
+          JSON.stringify({
+            full_name: 'karpathy/nanoGPT',
+            description: 'The simplest, fastest repository for training/finetuning medium-sized GPTs.',
+            stargazers_count: 39000,
+            forks_count: 6500,
+            language: 'Python',
+            license: { spdx_id: 'MIT' },
+            topics: ['gpt', 'llm', 'pytorch'],
+            default_branch: 'master',
+            html_url: 'https://github.com/karpathy/nanoGPT',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u === 'https://api.github.com/repos/karpathy/nanoGPT/readme') {
+        return new Response('# nanoGPT\n\nTrain GPT-2 in 2 hours.\n\n## install\n\n```bash\npip install torch\n```', {
+          status: 200,
+        });
+      }
+      if (u.startsWith('https://api.github.com/repos/karpathy/nanoGPT/contents')) {
+        return new Response(
+          JSON.stringify([
+            { name: 'config', type: 'dir', html_url: 'https://github.com/karpathy/nanoGPT/tree/master/config' },
+            { name: 'model.py', type: 'file', html_url: 'https://github.com/karpathy/nanoGPT/blob/master/model.py' },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u === 'https://api.github.com/repos/karpathy/nanoGPT/languages') {
+        return new Response(JSON.stringify({ Python: 98000, Shell: 2000 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    }) as any;
+
+    const res = await request(app)
+      .post('/api/treg/extract')
+      .send({ url: 'https://github.com/karpathy/nanoGPT' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.sourceType).toBe('github_repo');
+    expect(res.body.provider).toBe('github_api');
+    expect(res.body.stats?.stars).toBe(39000);
+    expect(res.body.stats?.fileTree).toContain('📄 model.py');
+    expect(res.body.stats?.languages?.[0]?.name).toBe('Python');
+    expect(res.body.markdown).toContain('Train GPT-2 in 2 hours.');
+  });
+
+  it('allows arXiv URLs (including /pdf/) and extracts paper metadata and abstract cleanly', async () => {
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.includes('export.arxiv.org/api/query')) {
+        return new Response(
+          `<?xml version="1.0" encoding="UTF-8"?>
+           <feed xmlns="http://www.w3.org/2005/Atom">
+             <entry>
+               <title>Attention Is All You Need</title>
+               <summary>We propose a new simple network architecture, the Transformer.</summary>
+               <published>2017-06-12T17:57:34Z</published>
+               <author><name>Ashish Vaswani</name></author>
+               <category term="cs.CL"/>
+             </entry>
+           </feed>`,
+          { status: 200, headers: { 'Content-Type': 'application/xml' } }
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as any;
+
+    const res = await request(app)
+      .post('/api/treg/extract')
+      .send({ url: 'https://arxiv.org/pdf/1706.03762.pdf' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.sourceType).toBe('arxiv');
+    expect(res.body.provider).toBe('arxiv_api');
+    expect(res.body.title).toBe('Attention Is All You Need');
+    expect(res.body.stats?.arxivId).toBe('1706.03762');
+    expect(res.body.markdown).toContain('Ashish Vaswani');
+  });
+
+  it('extracts YouTube video metadata, description, and timestamped captions via /api/treg/extract', async () => {
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.includes('youtube.com/oembed')) {
+        return new Response(
+          JSON.stringify({
+            title: 'But what is a neural network?',
+            author_name: '3Blue1Brown',
+            thumbnail_url: 'https://i.ytimg.com/vi/aircAruvnKk/hqdefault.jpg',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u === 'https://www.youtube.com/watch?v=aircAruvnKk') {
+        const playerJson = JSON.stringify({
+          videoDetails: {
+            videoId: 'aircAruvnKk',
+            title: 'But what is a neural network?',
+            author: '3Blue1Brown',
+            lengthSeconds: '1153',
+            viewCount: '18500000',
+            shortDescription: 'Chapters and visual intuition behind deep learning.',
+          },
+          captions: {
+            playerCaptionsTracklistRenderer: {
+              captionTracks: [
+                {
+                  languageCode: 'en',
+                  baseUrl: 'https://www.youtube.com/api/timedtext?v=aircAruvnKk&lang=en',
+                },
+              ],
+            },
+          },
+        });
+        return new Response(
+          `<html><script>var ytInitialPlayerResponse = ${playerJson};</script></html>`,
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        );
+      }
+      if (u.startsWith('https://www.youtube.com/api/timedtext')) {
+        return new Response(
+          JSON.stringify({
+            events: [
+              { tStartMs: 2000, segs: [{ utf8: 'This is the number three.' }] },
+              { tStartMs: 12000, segs: [{ utf8: 'Imagine each neuron holds a number between zero and one.' }] },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as any;
+
+    const res = await request(app)
+      .post('/api/treg/extract')
+      .send({ url: 'https://www.youtube.com/watch?v=aircAruvnKk' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.sourceType).toBe('youtube');
+    expect(res.body.title).toContain('neural network');
+    expect(res.body.author).toBe('3Blue1Brown');
+    expect(res.body.stats?.videoId).toBe('aircAruvnKk');
+    expect(res.body.stats?.durationSec).toBe(1153);
+    expect(res.body.markdown).toContain('## Description');
+    expect(res.body.markdown).toContain('## Transcript');
+    expect(res.body.markdown).toContain('neuron holds a number');
+  });
+
+  it('extracts X / Twitter posts, quoted posts, and engagement stats via /api/treg/extract', async () => {
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.includes('api.fxtwitter.com/karpathy/status/1234567890')) {
+        return new Response(
+          JSON.stringify({
+            tweet: {
+              id: '1234567890',
+              url: 'https://x.com/karpathy/status/1234567890',
+              text: 'Training small language models cleanly on a single GPU.',
+              created_at: '2026-01-10T12:00:00Z',
+              likes: 4200,
+              retweets: 650,
+              replies: 180,
+              views: 310000,
+              author: { name: 'Andrej Karpathy', screen_name: 'karpathy' },
+              quote: {
+                author: { screen_name: 'openai' },
+                text: 'Scaling laws research update.',
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as any;
+
+    const res = await request(app)
+      .post('/api/treg/extract')
+      .send({ url: 'https://x.com/karpathy/status/1234567890' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.sourceType).toBe('social_x');
+    expect(res.body.provider).toBe('fxtwitter_api');
+    expect(res.body.stats?.likes).toBe(4200);
+    expect(res.body.markdown).toContain('Training small language models cleanly');
+    expect(res.body.markdown).toContain('Quoted @openai');
+  });
+
+  it('extracts Reddit threads with top comments and Bluesky posts via /api/treg/extract', async () => {
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.includes('reddit.com/r/MachineLearning/comments/abc123/test_post.json')) {
+        return new Response(
+          JSON.stringify([
+            {
+              data: {
+                children: [
+                  {
+                    data: {
+                      subreddit: 'MachineLearning',
+                      title: '[R] Fast Attention Kernels',
+                      author: 'researcher1',
+                      selftext: 'We benchmarked tiled FlashAttention kernels across Hopper GPUs.',
+                      score: 842,
+                      num_comments: 54,
+                      permalink: '/r/MachineLearning/comments/abc123/test_post/',
+                    },
+                  },
+                ],
+              },
+            },
+            {
+              data: {
+                children: [
+                  {
+                    kind: 't1',
+                    data: {
+                      author: 'kernel_dev',
+                      body: 'Great speedup on long-context workloads!',
+                      ups: 120,
+                    },
+                  },
+                ],
+              },
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.includes('public.api.bsky.app/xrpc/app.bsky.feed.getPostThread')) {
+        return new Response(
+          JSON.stringify({
+            thread: {
+              post: {
+                author: { displayName: 'Bluesky Dev', handle: 'dev.bsky.social' },
+                record: { text: 'Open protocols make social feeds extractable!', createdAt: '2026-02-01T10:00:00Z' },
+                likeCount: 95,
+                repostCount: 18,
+                replyCount: 4,
+              },
+              replies: [],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as any;
+
+    const redditRes = await request(app)
+      .post('/api/treg/extract')
+      .send({ url: 'https://www.reddit.com/r/MachineLearning/comments/abc123/test_post/' });
+    expect(redditRes.status).toBe(200);
+    expect(redditRes.body.success).toBe(true);
+    expect(redditRes.body.sourceType).toBe('social_reddit');
+    expect(redditRes.body.stats?.subreddit).toBe('MachineLearning');
+    expect(redditRes.body.markdown).toContain('tiled FlashAttention kernels');
+    expect(redditRes.body.markdown).toContain('kernel_dev');
+
+    const bskyRes = await request(app)
+      .post('/api/treg/extract')
+      .send({ url: 'https://bsky.app/profile/dev.bsky.social/post/3kabcdef' });
+    expect(bskyRes.status).toBe(200);
+    expect(bskyRes.body.success).toBe(true);
+    expect(bskyRes.body.sourceType).toBe('social_bluesky');
+    expect(bskyRes.body.markdown).toContain('Open protocols make social feeds extractable!');
+  });
+
+  it('extracts Next.js SPA __NEXT_DATA__ hydration copy and VideoObject JSON-LD metadata for JS-rendered sites', async () => {
+    global.fetch = vi.fn(async () => {
+      const html = `<!doctype html>
+        <html>
+          <head>
+            <title>Product Launch Keynote</title>
+            <meta property="og:video" content="https://cdn.example.com/keynote.mp4" />
+            <script type="application/ld+json">
+              {"@type":"VideoObject","name":"Product Launch Keynote","description":"Live architecture walkthrough.","duration":"PT12M30S"}
+            </script>
+          </head>
+          <body>
+            <div id="__next"></div>
+            <script id="__NEXT_DATA__" type="application/json">
+              {"props":{"pageProps":{"story":{"summary":"Our new inference engine cuts tail latency by 45% across distributed GPU clusters."}}}}
+            </script>
+          </body>
+        </html>`;
+      return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html' } });
+    }) as any;
+
+    const res = await request(app)
+      .post('/api/treg/extract')
+      .send({ url: 'https://videoplatform.example.com/watch/keynote' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.sourceType).toBe('video');
+    expect(res.body.stats?.durationSec).toBe(750);
+    expect(res.body.markdown).toContain('cuts tail latency by 45%');
+    expect(res.body.markdown).toContain('https://cdn.example.com/keynote.mp4');
+  });
 });
 
 

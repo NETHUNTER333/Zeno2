@@ -51,31 +51,35 @@ test.describe('Study Workspace Layout Consistency & Video Studio Regression Suit
     );
     expect(overflowPx).toBeLessThanOrEqual(2);
 
-    const addBtn = page.getByRole('button', { name: /Add/i }).first();
-    const labsBtn = page.getByRole('button', { name: /Labs/i }).first();
-    const videoBtn = page.getByRole('button', { name: /Video Studio/i }).first();
+    const addBtn = page.getByTestId('study-home-add-dropdown');
+    const snapBtn = page.getByTestId('study-home-snap-solve-btn');
+    const labsBtn = page.getByTestId('study-home-labs-dropdown');
+    const videoBtn = page.getByTestId('study-home-video-studio-btn');
 
-    if (await addBtn.isVisible().catch(() => false)) {
-      const addBox = await addBtn.boundingBox();
+    if (await labsBtn.isVisible().catch(() => false)) {
+      const snapBox = await snapBtn.boundingBox();
       const labsBox = await labsBtn.boundingBox();
       const videoBox = await videoBtn.boundingBox();
-      if (addBox && labsBox && videoBox) {
-        expect(Math.abs(addBox.height - labsBox.height)).toBeLessThanOrEqual(2);
-        expect(Math.abs(addBox.height - videoBox.height)).toBeLessThanOrEqual(2);
+      if (snapBox && labsBox && videoBox) {
+        expect(Math.abs(snapBox.height - labsBox.height)).toBeLessThanOrEqual(2);
+        expect(Math.abs(labsBox.height - videoBox.height)).toBeLessThanOrEqual(2);
       }
 
-      await addBtn.click();
-      const addMenu = page.getByTestId('study-home-add-menu');
-      if (await addMenu.isVisible().catch(() => false)) {
-        const box = await addMenu.boundingBox();
-        expect(box).not.toBeNull();
-        if (box) {
-          expect(box.x).toBeGreaterThanOrEqual(0);
-          expect(box.x + box.width).toBeLessThanOrEqual(390);
+      if (await addBtn.isVisible().catch(() => false)) {
+        await addBtn.click();
+        const addMenu = page.getByTestId('study-home-add-menu');
+        if (await addMenu.isVisible().catch(() => false)) {
+          const box = await addMenu.boundingBox();
+          expect(box).not.toBeNull();
+          if (box) {
+            expect(box.x).toBeGreaterThanOrEqual(0);
+            expect(box.x + box.width).toBeLessThanOrEqual(390);
+          }
+          await page.keyboard.press('Escape').catch(() => {});
         }
       }
 
-      await labsBtn.click();
+      await labsBtn.click({ force: true });
       const labsMenu = page.getByTestId('study-home-labs-menu');
       if (await labsMenu.isVisible().catch(() => false)) {
         const box = await labsMenu.boundingBox();

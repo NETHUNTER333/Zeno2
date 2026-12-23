@@ -12,6 +12,7 @@ import {
 } from '../lib/modelPromptDefaults';
 import {
   GROK_MODELS,
+  getDefaultVisionModel,
   getModelRequiredTier,
   type ModelOption,
 } from './GrokModelPicker';
@@ -477,7 +478,7 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
           </div>
           <div className="min-w-[220px] w-full sm:w-auto">
             <DropdownSelect
-              value={personalization.defaultVisionModelId || 'zro-deepseek-v4.1-flash'}
+              value={personalization.defaultVisionModelId || getDefaultVisionModel().id}
               onChange={(modelId) => handleSelectDefaultVisionModel(modelId)}
               ariaLabel="Default Vision Model"
               isDark={isDark}

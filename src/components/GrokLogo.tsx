@@ -5,6 +5,7 @@ interface GrokLogoProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
   isDark?: boolean;
   showText?: boolean;
+  monochrome?: boolean;
 }
 
 export const GrokLogo: React.FC<GrokLogoProps> = ({
@@ -12,6 +13,7 @@ export const GrokLogo: React.FC<GrokLogoProps> = ({
   size = 'md',
   isDark = true,
   showText = true,
+  monochrome = false,
 }) => {
   const iconSize =
     size === 'sm'
@@ -24,7 +26,7 @@ export const GrokLogo: React.FC<GrokLogoProps> = ({
 
   const textSize =
     size === 'sm'
-      ? 'text-lg'
+      ? 'text-[15px]'
       : size === 'lg'
       ? 'text-3xl'
       : size === 'xl'
@@ -38,21 +40,25 @@ export const GrokLogo: React.FC<GrokLogoProps> = ({
       } ${className}`}
     >
       <div
-        className={`${iconSize} relative overflow-hidden shrink-0 isolate bg-[#140c06] border ${
-          isDark
-            ? 'border-white/15 shadow-sm'
-            : 'border-black/15 shadow-[0_2px_8px_rgba(20,12,6,0.14)]'
+        className={`${iconSize} relative overflow-hidden shrink-0 isolate border ${
+          monochrome
+            ? isDark
+              ? 'bg-neutral-900 border-white/15'
+              : 'bg-neutral-100 border-black/15'
+            : isDark
+            ? 'bg-[#140c06] border-white/15 shadow-sm'
+            : 'bg-[#140c06] border-black/15 shadow-[0_2px_8px_rgba(20,12,6,0.14)]'
         }`}
       >
         <img
           src="/assets/aistudio/kinich-icon-1024_544040c6.png"
           alt="Kinich Logo"
-          className="w-full h-full object-cover block"
+          className={`w-full h-full object-cover block ${monochrome ? 'grayscale contrast-125' : ''}`}
         />
       </div>
 
       {showText && (
-        <span className={`${textSize} font-bold tracking-tight font-sans`}>
+        <span className={`${textSize} font-semibold tracking-tight font-sans`}>
           Kinich
         </span>
       )}

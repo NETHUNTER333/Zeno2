@@ -653,7 +653,10 @@ const SERVER_FREE_MODELS = new Set<string>([
   // Active unlimited Kinich defaults
   'kinich-omni',
   'kinich-swift',
+  'kinich-vision',
+  'gemini-helium',
   'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
   // Verified live $0.00 free models (provider-anonymous Kinich IDs + backend IDs)
   'kinich-vision-1m',
@@ -733,7 +736,10 @@ const SERVER_FREE_MODELS = new Set<string>([
 const SERVER_UNLIMITED_MODELS = new Set<string>([
   'kinich-omni',
   'kinich-swift',
+  'kinich-vision',
+  'gemini-helium',
   'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
   'fgw-qwen3-8-omni-flash-free',
   'fgw/qwen3-8-omni-flash:free',
@@ -762,6 +768,24 @@ const SERVER_UNLIMITED_MODELS = new Set<string>([
   'deepseek-v4.1-flash-free',
   'beat-hy4-flash-free',
   'hy4-flash-free',
+  'beat-gemini-3.8-flash-free',
+  'gemini-3.8-flash-free',
+  'beat-qwen3.8-max',
+  'qwen3.8-max',
+  'beat-kimi-k3.1-pro',
+  'kimi-k3.1-pro',
+  'fgw-nemotron-3.5-super-vl-free',
+  'fgw/nemotron-3.5-super-vl:free',
+  'nemotron-3.5-super-vl:free',
+  'fgw-glm-4.6v-flash-free',
+  'fgw/glm-4.6v-flash:free',
+  'glm-4.6v-flash:free',
+  'intern-deepseek-v4-flash-vision',
+  'intern/deepseek-v4-flash-vision',
+  'deepseek-v4-flash-vision',
+  'itera-qwen3.8-27b',
+  'itera/qwen/qwen3.8-27b',
+  'qwen/qwen3.8-27b',
 ]);
 
 export function isServerUnlimitedModel(rawModel: string | undefined): boolean {
