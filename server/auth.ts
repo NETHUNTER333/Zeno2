@@ -143,6 +143,8 @@ export const OPTIONAL_AUTH_API_ROUTES = [
   '/agentmemory/consolidate',
   '/sandbox/runtime',
   '/sandbox/smolvm/probe',
+  '/auth/x',
+  '/x',
 ] as const;
 
 export const PUBLIC_API_ROUTES = [

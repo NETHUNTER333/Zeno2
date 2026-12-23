@@ -487,10 +487,40 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
     }
   }, [initialUrl]);
 
+  const unwrapClientRedirectUrl = (raw: string): string => {
+    try {
+      let cur = new URL(raw);
+      for (let i = 0; i < 3; i++) {
+        const host = cur.hostname.toLowerCase().replace(/^www\./, '');
+        const p = cur.pathname.toLowerCase();
+        let next = '';
+        if ((host === 'google.com' || /^google\.[a-z.]{2,6}$/.test(host)) && p === '/url') {
+          next = cur.searchParams.get('url') || cur.searchParams.get('q') || '';
+        } else if (host === 'duckduckgo.com' && p.startsWith('/l/')) {
+          next = cur.searchParams.get('uddg') || '';
+        } else if ((host === 'l.facebook.com' || host === 'lm.facebook.com') && p === '/l.php') {
+          next = cur.searchParams.get('u') || '';
+        } else if (host === 'out.reddit.com') {
+          next = cur.searchParams.get('url') || '';
+        } else if (host === 'youtube.com' && p === '/redirect') {
+          next = cur.searchParams.get('q') || '';
+        }
+        if (!next) break;
+        const decoded = /^https?:\/\//i.test(next) ? next : decodeURIComponent(next);
+        if (!/^https?:\/\//i.test(decoded)) break;
+        cur = new URL(decoded);
+      }
+      return cur.href;
+    } catch {
+      return raw;
+    }
+  };
+
   const fetchUrlContent = async (targetUrl: string) => {
     const cleanUrl = targetUrl.trim();
     if (!cleanUrl) return;
-    const normalizedUrl = /^https?:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`;
+    const rawNormalized = /^https?:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`;
+    const normalizedUrl = unwrapClientRedirectUrl(rawNormalized);
     setUrlInput(normalizedUrl);
     setActiveUrl(normalizedUrl);
     setLoading(true);
@@ -1794,7 +1824,7 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                     </>
                   )}
                   <span>·</span>
-                  <span className="tabular-nums">{wordCount.toLocaleString()} words</span>
+                  <span className="tabular-nums">{wordCount.toLocaleString()} {wordCount === 1 ? 'word' : 'words'}</span>
                   <span>·</span>
                   <span className="tabular-nums">{readTimeMin} min read</span>
                   {codeBlocksCount > 0 && (

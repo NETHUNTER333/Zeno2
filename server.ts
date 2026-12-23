@@ -86,6 +86,7 @@ import { createMonidFreeToolsRouter } from './server/monidFreeToolsRoutes';
 import { createAgentSwarmRouter } from './server/agentSwarmRoutes';
 import { matchSkillsForPrompt } from './server/agentSkillsAndMcp';
 import { createSocialAndMediaRouter } from './server/socialAndMediaRoutes';
+import { createXOAuthRouter } from './server/xOAuthRoutes';
 import { createHitaishiCollabRouter } from './server/hitaishiCollabRoutes';
 import { createSavedItemsRouter, searchSavedBookmarksForAgent } from './server/savedItemsRoutes';
 import {
@@ -4525,6 +4526,7 @@ registerStudyMediaRoutes(app);
 app.use(createMonidFreeToolsRouter());
 app.use(createAgentSwarmRouter());
 app.use(createSocialAndMediaRouter());
+app.use(createXOAuthRouter());
 app.use(createHitaishiCollabRouter());
 app.use(createSavedItemsRouter());
 app.use(createAgentMemoryRouter());

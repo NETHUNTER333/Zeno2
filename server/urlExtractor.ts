@@ -112,6 +112,7 @@ export interface ExtractedUrlPayload {
     | 'bsky_api'
     | 'oembed_api'
     | 'pdfjs'
+    | 'europepmc_api'
     | 'treg_extract';
   status?: number;
   error?: string;
@@ -2489,12 +2490,308 @@ async function tryTregExtractFallback(
 }
 
 // ============================================================================
+// REDIRECT WRAPPER UNWRAPPER & PUBMED / PMC SPECIALIST EXTRACTOR
+// ============================================================================
+
+export function unwrapRedirectWrapperUrl(parsedUrl: URL): URL {
+  let current = parsedUrl;
+  for (let hop = 0; hop < 3; hop++) {
+    const host = current.hostname.toLowerCase().replace(/^www\./, '');
+    const path = current.pathname.toLowerCase();
+    let candidate = '';
+
+    if (
+      (host === 'google.com' || /^google\.[a-z.]{2,6}$/.test(host)) &&
+      path === '/url'
+    ) {
+      candidate = current.searchParams.get('url') || current.searchParams.get('q') || '';
+    } else if (host === 'duckduckgo.com' && path.startsWith('/l/')) {
+      candidate = current.searchParams.get('uddg') || '';
+    } else if (
+      (host === 'l.facebook.com' || host === 'lm.facebook.com') &&
+      path === '/l.php'
+    ) {
+      candidate = current.searchParams.get('u') || '';
+    } else if (host === 'l.instagram.com') {
+      candidate = current.searchParams.get('u') || '';
+    } else if (host === 'linkedin.com' && path.startsWith('/redir/')) {
+      candidate = current.searchParams.get('url') || '';
+    } else if (host === 'out.reddit.com') {
+      candidate = current.searchParams.get('url') || '';
+    } else if (host === 'youtube.com' && path === '/redirect') {
+      candidate = current.searchParams.get('q') || '';
+    } else if (host.endsWith('.safelinks.protection.outlook.com')) {
+      candidate = current.searchParams.get('url') || '';
+    } else if (host === 'amp.google.com' && path.startsWith('/amp/s/')) {
+      candidate = `https://${current.pathname.slice('/amp/s/'.length)}${current.search}`;
+    }
+
+    if (!candidate) break;
+    let decoded = candidate.trim();
+    if (!/^https?:\/\//i.test(decoded)) {
+      try {
+        decoded = decodeURIComponent(decoded);
+      } catch {
+        break;
+      }
+    }
+    const safe = validateSafePublicUrl(decoded);
+    if (!safe.valid || !safe.url || safe.url.href === current.href) break;
+    current = safe.url;
+  }
+  return current;
+}
+
+export function extractClientSideRedirectUrl(rawHtml: string, baseUrl: string): URL | null {
+  if (!rawHtml) return null;
+  const snippet = rawHtml.slice(0, 12_000);
+
+  // <meta http-equiv="refresh" content="0;url=https://..."> (attribute order independent)
+  const metaMatches = snippet.match(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi) || [];
+  for (const tag of metaMatches) {
+    const contentMatch = tag.match(/content\s*=\s*["']([^"']+)["']/i);
+    const urlMatch = contentMatch?.[1]?.match(/url\s*=\s*['"]?([^'";\s>]+)/i);
+    if (urlMatch?.[1]) {
+      try {
+        const resolved = new URL(urlMatch[1].replace(/&amp;/g, '&'), baseUrl).href;
+        const safe = validateSafePublicUrl(resolved);
+        if (safe.valid && safe.url && safe.url.href !== baseUrl) return safe.url;
+      } catch {}
+    }
+  }
+
+  // Google redirect shim / simple JS redirects (var redirectUrl='...', location.replace('...'))
+  const jsPatterns = [
+    /var\s+redirectUrl\s*=\s*['"](https?:\/\/[^'"]+)['"]/i,
+    /window\.location(?:\.replace|\.assign)?\s*\(\s*['"](https?:\/\/[^'"]+)['"]\s*\)/i,
+    /location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i,
+  ];
+  for (const pattern of jsPatterns) {
+    const m = snippet.match(pattern);
+    if (m?.[1]) {
+      const cleaned = m[1].replace(/\\u003d/gi, '=').replace(/\\u0026/gi, '&').replace(/\\\//g, '/');
+      const safe = validateSafePublicUrl(cleaned);
+      if (safe.valid && safe.url && safe.url.href !== baseUrl) return safe.url;
+    }
+  }
+
+  return null;
+}
+
+function cleanXmlText(raw: string): string {
+  return String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseEuropePmcFullTextXml(xml: string): string {
+  try {
+    const dom = new JSDOM(xml, { contentType: 'text/xml' });
+    const body = dom.window.document.querySelector('body');
+    if (!body) return '';
+    const sections = Array.from(body.querySelectorAll(':scope > sec'));
+    const parts: string[] = [];
+
+    const renderSec = (sec: Element, depth: number) => {
+      const titleEl = sec.querySelector(':scope > title');
+      const heading = cleanXmlText(titleEl?.textContent || '');
+      if (heading) {
+        parts.push(`${'#'.repeat(Math.min(4, Math.max(2, depth)))} ${heading}`);
+      }
+      for (const child of Array.from(sec.children)) {
+        const tag = child.tagName.toLowerCase();
+        if (tag === 'p') {
+          const text = cleanXmlText(child.textContent || '');
+          if (text) parts.push(text);
+        } else if (tag === 'sec') {
+          renderSec(child, depth + 1);
+        } else if (tag === 'list') {
+          const items = Array.from(child.querySelectorAll(':scope > list-item'))
+            .map((li) => `- ${cleanXmlText(li.textContent || '')}`)
+            .filter((s) => s.length > 2);
+          if (items.length > 0) parts.push(items.join('\n'));
+        }
+      }
+    };
+
+    if (sections.length > 0) {
+      for (const sec of sections) renderSec(sec, 2);
+    } else {
+      const paras = Array.from(body.querySelectorAll('p'))
+        .map((p) => cleanXmlText(p.textContent || ''))
+        .filter(Boolean);
+      parts.push(...paras);
+    }
+    return parts.join('\n\n').slice(0, 60_000);
+  } catch {
+    return '';
+  }
+}
+
+function formatEuropePmcAbstract(raw: string): string {
+  if (!raw) return '';
+  // Convert inline HTML headings/tags often returned in Europe PMC abstractText into clean Markdown
+  const spaced = raw
+    .replace(/<h([1-6])[^>]*>/gi, '\n\n### ')
+    .replace(/<\/h[1-6]>/gi, '\n\n')
+    .replace(/<b>\s*([^<:]{2,48}):?\s*<\/b>/gi, '\n\n**$1:** ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return spaced;
+}
+
+async function extractPmcOrPubmedUrl(
+  parsedUrl: URL,
+  timeoutMs: number
+): Promise<ExtractedUrlPayload | null> {
+  const pmcMatch = parsedUrl.href.match(
+    /^https?:\/\/(?:www\.)?(?:pmc\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov\/pmc|europepmc\.org)\/articles?\/(?:PMC\/)?(PMC\d+)/i
+  );
+  const pubmedMatch = parsedUrl.href.match(
+    /^https?:\/\/(?:www\.)?pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/?/i
+  );
+
+  const pmcid = pmcMatch?.[1]?.toUpperCase() || '';
+  const pmid = pubmedMatch?.[1] || '';
+  if (!pmcid && !pmid) return null;
+
+  const query = pmcid ? `PMCID:${pmcid}` : `EXT_ID:${pmid} AND SRC:MED`;
+  const searchUrl = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&format=json&resultType=core`;
+
+  const [metaRes, xmlRes] = await Promise.allSettled([
+    fetch(searchUrl, {
+      headers: { 'User-Agent': 'Kinich-Reader/2.0', Accept: 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs),
+    }),
+    pmcid
+      ? fetch(`https://www.ebi.ac.uk/europepmc/webservices/rest/${encodeURIComponent(pmcid)}/fullTextXML`, {
+          headers: { 'User-Agent': 'Kinich-Reader/2.0', Accept: 'application/xml' },
+          signal: AbortSignal.timeout(Math.min(7000, timeoutMs)),
+        })
+      : Promise.reject(new Error('no pmcid')),
+  ]);
+
+  let item: Record<string, any> | null = null;
+  if (metaRes.status === 'fulfilled' && metaRes.value.ok) {
+    const json = (await metaRes.value.json().catch(() => null)) as any;
+    item = json?.resultList?.result?.[0] || null;
+  }
+
+  let fullTextMd = '';
+  if (xmlRes.status === 'fulfilled' && xmlRes.value.ok) {
+    const xml = await xmlRes.value.text();
+    if (xml && xml.includes('<body')) {
+      fullTextMd = parseEuropePmcFullTextXml(xml);
+    }
+  }
+
+  if (!item && !fullTextMd) return null;
+
+  const title = cleanXmlText(item?.title || pmcid || `PubMed ${pmid}`);
+  const authors: string[] = Array.isArray(item?.authorList?.author)
+    ? item.authorList.author
+        .map((a: any) => cleanXmlText(a?.fullName || [a?.firstName, a?.lastName].filter(Boolean).join(' ')))
+        .filter(Boolean)
+    : item?.authorString
+    ? [String(item.authorString)]
+    : [];
+
+  const journalTitle = cleanXmlText(
+    item?.journalInfo?.journal?.title || item?.journalInfo?.journal?.medlineAbbreviation || ''
+  );
+  const pubDate = cleanXmlText(
+    item?.firstPublicationDate || item?.journalInfo?.dateOfPublication || item?.pubYear || ''
+  );
+  const doi = cleanXmlText(item?.doi || '');
+  const resolvedPmcid = cleanXmlText(item?.pmcid || pmcid);
+  const resolvedPmid = cleanXmlText(item?.pmid || pmid);
+  const abstractMd = formatEuropePmcAbstract(String(item?.abstractText || ''));
+
+  const links: ExtractedLink[] = [];
+  const rawFullTextUrls: any[] = Array.isArray(item?.fullTextUrlList?.fullTextUrl)
+    ? item.fullTextUrlList.fullTextUrl
+    : [];
+  const seenLinkUrls = new Set<string>();
+  for (const u of rawFullTextUrls) {
+    const href = typeof u?.url === 'string' ? u.url.trim() : '';
+    if (!href || seenLinkUrls.has(href) || !validateSafePublicUrl(href).valid) continue;
+    seenLinkUrls.add(href);
+    const label = [u.site, u.documentStyle?.toUpperCase(), u.availability].filter(Boolean).join(' · ');
+    links.push({ text: label || href, url: href });
+  }
+  const pdfLink = rawFullTextUrls.find((u) => u?.documentStyle === 'pdf' && u?.url)?.url || '';
+
+  let md = `# ${title}\n\n`;
+  if (authors.length > 0) md += `**Authors**: ${authors.join(', ')}\n\n`;
+  const metaParts: string[] = [];
+  if (journalTitle) metaParts.push(`**Journal**: ${journalTitle}`);
+  if (pubDate) metaParts.push(`**Published**: ${pubDate}`);
+  if (resolvedPmcid) metaParts.push(`**PMCID**: \`${resolvedPmcid}\``);
+  if (resolvedPmid) metaParts.push(`**PMID**: \`${resolvedPmid}\``);
+  if (doi) metaParts.push(`**DOI**: [${doi}](https://doi.org/${encodeURIComponent(doi)})`);
+  if (metaParts.length > 0) md += `${metaParts.join(' · ')}\n\n`;
+
+  const actionLinks: string[] = [];
+  if (pdfLink && validateSafePublicUrl(pdfLink).valid) actionLinks.push(`[Free PDF](${pdfLink})`);
+  if (resolvedPmcid) actionLinks.push(`[Europe PMC](https://europepmc.org/article/PMC/${resolvedPmcid.replace(/^PMC/i, '')})`);
+  if (doi) actionLinks.push(`[Publisher DOI](https://doi.org/${doi})`);
+  if (actionLinks.length > 0) md += `${actionLinks.join(' · ')}\n\n`;
+  md += `---\n\n`;
+
+  if (abstractMd) {
+    md += `## Abstract\n\n${abstractMd}\n\n`;
+  }
+  if (fullTextMd && fullTextMd.length > 200) {
+    md += `## Full Article\n\n${fullTextMd}\n`;
+  } else if (resolvedPmcid) {
+    md += `> Note: The publisher restricts automated XML full-text download for this article. The complete metadata, structured abstract, and direct PDF/publisher links are shown above.\n`;
+  }
+
+  md = md.slice(0, 75_000);
+  const outline = extractMarkdownOutline(md);
+  const canonicalUrl = resolvedPmcid
+    ? `https://pmc.ncbi.nlm.nih.gov/articles/${resolvedPmcid}/`
+    : `https://pubmed.ncbi.nlm.nih.gov/${resolvedPmid}/`;
+
+  return {
+    ok: true,
+    url: canonicalUrl,
+    canonicalUrl,
+    title,
+    description: abstractMd.replace(/\*\*/g, '').slice(0, 320),
+    author: authors.slice(0, 5).join(', '),
+    siteName: resolvedPmcid ? 'PubMed Central (via Europe PMC)' : 'PubMed (via Europe PMC)',
+    publishedTime: pubDate,
+    sourceType: 'article',
+    content: md,
+    plainText: stripMarkdownToPlainText(md),
+    ...outline,
+    links,
+    stats: {
+      authors,
+      categories: journalTitle ? [journalTitle] : undefined,
+    },
+    provider: 'europepmc_api',
+    status: 200,
+  };
+}
+
+// ============================================================================
 // MAIN UNIVERSAL EXTRACTOR ORCHESTRATOR
 // ============================================================================
 
 export async function extractUrlContent(
   rawUrl: string,
-  timeoutMs = 10_000
+  timeoutMs = 10_000,
+  redirectDepth = 0
 ): Promise<ExtractedUrlPayload> {
   const check = validateSafePublicUrl(rawUrl);
   if (!check.valid || !check.url) {
@@ -2508,10 +2805,10 @@ export async function extractUrlContent(
     };
   }
 
-  const parsedUrl = check.url;
+  const parsedUrl = unwrapRedirectWrapperUrl(check.url);
 
   try {
-    // 1. Domain & platform specialists (YouTube, Videos, X, Reddit, Bluesky, Mastodon, GitHub, arXiv, Wikipedia, HN)
+    // 1. Domain & platform specialists (YouTube, Videos, X, Reddit, Bluesky, Mastodon, GitHub, arXiv, PMC/PubMed, Wikipedia, HN)
     const specialistTryOrder = [
       () => extractYouTubeUrl(parsedUrl, timeoutMs),
       () => extractXPostUrl(parsedUrl, timeoutMs),
@@ -2520,6 +2817,7 @@ export async function extractUrlContent(
       () => extractVideoPlatformUrl(parsedUrl, timeoutMs),
       () => extractGithubUrl(parsedUrl, timeoutMs),
       () => extractArxivUrl(parsedUrl, timeoutMs),
+      () => extractPmcOrPubmedUrl(parsedUrl, timeoutMs),
       () => extractWikipediaUrl(parsedUrl, timeoutMs),
       () => extractHackerNewsUrl(parsedUrl, timeoutMs),
       () => extractMastodonUrl(parsedUrl, timeoutMs),
@@ -2562,7 +2860,8 @@ export async function extractUrlContent(
           (await extractXPostUrl(redirTarget, timeoutMs).catch(() => null)) ||
           (await extractRedditUrl(redirTarget, timeoutMs).catch(() => null)) ||
           (await extractBlueskyUrl(redirTarget, timeoutMs).catch(() => null)) ||
-          (await extractVideoPlatformUrl(redirTarget, timeoutMs).catch(() => null));
+          (await extractVideoPlatformUrl(redirTarget, timeoutMs).catch(() => null)) ||
+          (await extractPmcOrPubmedUrl(redirTarget, timeoutMs).catch(() => null));
         if (redirectedSpecialist) return redirectedSpecialist;
       }
     }
@@ -2608,6 +2907,14 @@ export async function extractUrlContent(
     // Read response text safely bounded
     const bytes = await readResponseBytesCapped(resp, MAX_HTML_BYTES);
     const rawBody = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+
+    // 3b. Follow client-side meta-refresh or simple JS redirects (e.g. Google /url, t.co, interstitial pages)
+    if (redirectDepth < 2 && contentType.includes('text/html') && rawBody.length < 40_000) {
+      const clientRedirect = extractClientSideRedirectUrl(rawBody, finalUrl);
+      if (clientRedirect) {
+        return extractUrlContent(clientRedirect.href, timeoutMs, redirectDepth + 1);
+      }
+    }
 
     // 4. JSON payload
     if (contentType.includes('application/json') || parsedUrl.pathname.endsWith('.json')) {
