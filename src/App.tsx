@@ -40,7 +40,6 @@ import {
   ModelOption,
   getDefaultVisionModel,
   getPreferredDefaultModel,
-  GrokModelPicker,
   getModelRequiredTier,
 } from './components/GrokModelPicker';
 import { Sidebar, ChatThread } from './components/Sidebar';
@@ -3523,6 +3522,12 @@ export default function App() {
                 limitReason: null,
               })
             }
+            onOpenHitaishi={() => {
+              if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/hitaishi')) {
+                window.history.pushState({}, '', '/hitaishi');
+              }
+              setCurrentView('hitaishi');
+            }}
             onSelectPinnedMessage={(threadId, messageId, snippet) => {
               handleSelectThread(threadId);
               setTimeout(() => {
@@ -3679,40 +3684,14 @@ export default function App() {
                   </svg>
                 </button>
 
-                {/* Dynamic Island Model Selector */}
-                <div className="pointer-events-auto flex items-center justify-center gap-2">
-                  <GrokModelPicker
-                    selectedModelId={selectedModel.id}
-                    onSelectModel={setSelectedModel}
-                    onOpenPricing={(highlightPlan, reason) =>
-                      setPricingModalState({
-                        isOpen: true,
-                        highlightPlan: highlightPlan || 'spark',
-                        limitReason: reason || null,
-                      })
-                    }
-                    isDark={isDark}
-                    dropdownDirection="down"
-                    variant="header"
-                  />
-                </div>
-
-                {/* Top Right Controls: Instant Snap & Solve + Study Studio + New Chat Button */}
-                <div className="flex items-center gap-1.5 pointer-events-auto">
-                  <button
-                    type="button"
-                    onClick={() => setIsSnapSolveOpen(true)}
-                    className={`pointer-events-auto size-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
-                      isDark
-                        ? 'bg-[#09090b] hover:bg-white/[0.08] border-white/[0.14] text-white'
-                        : 'bg-white hover:bg-black/[0.05] border-black/[0.1] text-[#000000]'
-                    }`}
-                    title="Instant Camera Snap & Solve"
-                    aria-label="Instant Camera Snap and Solve"
-                    data-testid="chat-snap-solve-btn"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                  </button>
+                {/* Top Right Controls: Unified Study & New Chat Pill Group */}
+                <div
+                  className={`pointer-events-auto h-7 p-0.5 rounded-full border inline-flex items-center transition-colors ${
+                    isDark
+                      ? 'bg-[#09090b]/90 border-white/[0.12] backdrop-blur-md'
+                      : 'bg-white/90 border-black/[0.10] shadow-[0_1px_3px_rgba(0,0,0,0.04)] backdrop-blur-md'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => {
@@ -3733,22 +3712,28 @@ export default function App() {
                       }
                       setCurrentView('study');
                     }}
-                    className={`pointer-events-auto flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11px] font-semibold tracking-tight transition-colors cursor-pointer whitespace-nowrap active:scale-95 ${
+                    className={`h-full px-2.5 rounded-full inline-flex items-center text-[11px] font-medium tracking-[-0.01em] transition-colors cursor-pointer whitespace-nowrap active:scale-[0.98] ${
                       isDark
-                        ? 'bg-[#09090b] hover:bg-white/[0.08] border-white/[0.14] text-white'
-                        : 'bg-white hover:bg-black/[0.05] border-black/[0.1] text-[#0d0d0d]'
+                        ? 'text-neutral-200 hover:text-white hover:bg-white/[0.08]'
+                        : 'text-neutral-800 hover:text-black hover:bg-black/[0.05]'
                     }`}
                     title="Open Study Space"
                   >
                     <span>Study</span>
                   </button>
+                  <span
+                    className={`w-px h-3 mx-0.5 shrink-0 ${
+                      isDark ? 'bg-white/[0.12]' : 'bg-black/[0.10]'
+                    }`}
+                    aria-hidden="true"
+                  />
                   <button
                     type="button"
                     onClick={handleNewChat}
-                    className={`pointer-events-auto size-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
+                    className={`h-full w-6.5 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer active:scale-[0.98] ${
                       isDark
-                        ? 'bg-[#09090b] hover:bg-white/[0.08] border-white/[0.14] text-white'
-                        : 'bg-white hover:bg-black/[0.05] border-black/[0.1] text-[#000000]'
+                        ? 'text-neutral-200 hover:text-white hover:bg-white/[0.08]'
+                        : 'text-neutral-800 hover:text-black hover:bg-black/[0.05]'
                     }`}
                     title="New chat"
                     aria-label="New chat"
@@ -3760,7 +3745,7 @@ export default function App() {
                       strokeWidth="1.9"
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      className="w-3.5 h-3.5"
+                      className="w-3 h-3"
                     >
                       <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
                       <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" />
@@ -3839,55 +3824,7 @@ export default function App() {
                         </div>
                       </div>
                     )}
-                    {/* Attached Hitaishi Bar on top of Prompt Input Bar */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/hitaishi')) {
-                          window.history.pushState({}, '', '/hitaishi');
-                        }
-                        setCurrentView('hitaishi');
-                      }}
-                      className={`w-[calc(100%-16px)] sm:w-[calc(100%-24px)] -mb-3 pb-4.5 pt-2.5 px-3.5 rounded-t-[20px] border border-b-0 flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer group ${
-                        isDark
-                          ? 'bg-[#15161b] hover:bg-[#1c1e26] border-white/[0.1] text-white'
-                          : 'bg-[#f4f3ee] hover:bg-[#eae8e0] border-black/[0.08] text-[#111827]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="flex items-center -space-x-2 shrink-0">
-                          <img
-                            src="/assets/aistudio/Screenshot_2026_1123_112035_23a228ec.jpg"
-                            alt="x402"
-                            className="w-6 h-6 rounded-full object-cover ring-2 ring-white dark:ring-zinc-900 shrink-0"
-                          />
-                          <img
-                            src="/hitaishi-assets/characters/n01/avatar.webp"
-                            alt="Ruri"
-                            className="w-6 h-6 rounded-full object-cover ring-2 ring-white dark:ring-zinc-900 shrink-0"
-                          />
-                          <img
-                            src="/hitaishi-assets/characters/d03/avatar.webp"
-                            alt="Nana"
-                            className="w-6 h-6 rounded-full object-cover ring-2 ring-white dark:ring-zinc-900 shrink-0"
-                          />
-                        </div>
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="inline-flex items-center gap-1.5 text-[13px] font-bold tracking-tight shrink-0">
-                            Hitaishi
-                          </span>
-                        </div>
-                      </div>
-                      <span
-                        className={`text-xs font-semibold ${
-                          isDark ? 'text-zinc-400 group-hover:text-white' : 'text-zinc-500 group-hover:text-zinc-900'
-                        }`}
-                      >
-                        Hitaishi Stage
-                      </span>
-                    </button>
-
-                    {/* ChatInput (@kobra/chat-input with @kobra/chat-history & upward model selector) */}
+                    {/* ChatInput with integrated top Agent bar */}
                     <div className="w-full relative z-10">
                       <ChatInput
                         onSend={handleSend}
@@ -3911,6 +3848,8 @@ export default function App() {
                         agentMode={agentMode}
                         onSelectAgentMode={(mode) => setAgentMode(mode)}
                         onOpenSkillsConnectors={() => setIsSkillsConnectorsOpen(true)}
+                        showAgentBar
+                        onOpenSnapSolve={() => setIsSnapSolveOpen(true)}
                         onOpenDeepResearch={(topic) => {
                           UserAccountStore.recordDeepResearchRun();
                           setDeepResearchState({
@@ -3936,7 +3875,7 @@ export default function App() {
 
                     {/* Minimalist disclaimer */}
                     <div
-                      className={`mt-2 flex items-center justify-center text-[10px] ${
+                      className={`mt-2.5 flex items-center justify-center text-[10px] ${
                         isDark ? 'text-[#666666]' : 'text-[#8a8a8a]'
                       }`}
                     >
@@ -4075,54 +4014,6 @@ export default function App() {
                           </div>
                         </div>
                       )}
-                      {/* Attached Hitaishi Bar on top of Floating Prompt Input Bar */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/hitaishi')) {
-                            window.history.pushState({}, '', '/hitaishi');
-                          }
-                          setCurrentView('hitaishi');
-                        }}
-                        className={`w-[calc(100%-16px)] sm:w-[calc(100%-24px)] -mb-3 pb-4.5 pt-2 px-3.5 rounded-t-[20px] border border-b-0 flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer group ${
-                          isDark
-                            ? 'bg-[#15161b]/95 hover:bg-[#1c1e26] border-white/[0.1] text-white backdrop-blur-md'
-                            : 'bg-[#f4f3ee]/95 hover:bg-[#eae8e0] border-black/[0.08] text-[#111827] backdrop-blur-md'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="flex items-center -space-x-2 shrink-0">
-                            <img
-                              src="/assets/aistudio/Screenshot_2026_1123_112035_23a228ec.jpg"
-                              alt="x402"
-                              className="w-5 h-5 rounded-full object-cover ring-2 ring-white dark:ring-zinc-900 shrink-0"
-                            />
-                            <img
-                              src="/hitaishi-assets/characters/n01/avatar.webp"
-                              alt="Ruri"
-                              className="w-5 h-5 rounded-full object-cover ring-2 ring-white dark:ring-zinc-900 shrink-0"
-                            />
-                            <img
-                              src="/hitaishi-assets/characters/d03/avatar.webp"
-                              alt="Nana"
-                              className="w-5 h-5 rounded-full object-cover ring-2 ring-white dark:ring-zinc-900 shrink-0"
-                            />
-                          </div>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-tight shrink-0">
-                              Hitaishi
-                            </span>
-                          </div>
-                        </div>
-                        <span
-                          className={`text-xs font-semibold ${
-                            isDark ? 'text-zinc-400 group-hover:text-white' : 'text-zinc-500 group-hover:text-zinc-900'
-                          }`}
-                        >
-                          Hitaishi Stage
-                        </span>
-                      </button>
-
                       <div className="w-full relative z-10">
                         <ChatInput
                         onSend={handleSend}
@@ -4145,6 +4036,8 @@ export default function App() {
                         agentMode={agentMode}
                         onSelectAgentMode={(mode) => setAgentMode(mode)}
                         onOpenSkillsConnectors={() => setIsSkillsConnectorsOpen(true)}
+                        showAgentBar
+                        onOpenSnapSolve={() => setIsSnapSolveOpen(true)}
                         onOpenDeepResearch={(topic) => {
                           UserAccountStore.recordDeepResearchRun();
                           setDeepResearchState({
@@ -4169,7 +4062,7 @@ export default function App() {
                       </div>
 
                       <div
-                        className={`mt-1.5 flex items-center justify-center text-[10px] pointer-events-auto ${
+                        className={`mt-2.5 flex items-center justify-center text-[10px] pointer-events-auto ${
                           isDark ? 'text-[#666666]' : 'text-[#8a8a8a]'
                         }`}
                       >

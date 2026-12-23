@@ -49,6 +49,7 @@ import { ChatMessage as ChatMessageType, YouTubeVideoInfo, FinanceQuote, Knowled
 import { normalizeMathDelimiters, KATEX_PLUGIN_OPTIONS } from './MathMarkdown';
 import { GrokTimingTooltip } from './GrokTimingTooltip';
 import { GenerativeUiViewer } from './GenerativeUiViewer';
+import { AnatomyDiagramCard } from './AnatomyDiagramCard';
 import { ArxivPaperCard } from './ArxivPaperCard';
 import { GithubRepoCard } from './GithubRepoCard';
 import { PersonaWikiCard } from './PersonaWikiCard';
@@ -1432,14 +1433,7 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                 className?.includes('language-svg') ||
                 (trimmed.startsWith('<svg') && trimmed.endsWith('</svg>'))
               ) {
-                return (
-                  <div
-                    className={`my-4 p-4 rounded-2xl border overflow-x-auto ${
-                      isDark ? 'bg-[#0a0a0a] border-[#1f1f1f]' : 'bg-[#ffffff] border-[#e5e5e5]'
-                    }`}
-                    dangerouslySetInnerHTML={{ __html: trimmed }}
-                  />
-                );
+                return <AnatomyDiagramCard svg={trimmed} isDark={isDark} />;
               }
 
               const isGenUi =

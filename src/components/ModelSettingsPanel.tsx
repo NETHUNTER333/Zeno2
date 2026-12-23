@@ -1,6 +1,5 @@
 import React, { useState, useMemo } from 'react';
 import {
-  ChevronDown,
   RotateCcw,
   Save,
 } from 'lucide-react';
@@ -18,6 +17,7 @@ import {
 } from './GrokModelPicker';
 import { AgentSwarmControls } from './AgentSwarmControls';
 import { RangeSlider } from './ui/RangeSlider';
+import { DropdownSelect } from './ui/dropdown-select';
 import { mapSwarmEffortToReasoning } from '../lib/agentSwarmConfig';
 import type { ResponseLength, ResponseStyle, UserPersonalization } from '../types';
 
@@ -475,26 +475,21 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
               Used when attaching images or diagrams while a text-only model is active.
             </p>
           </div>
-          <div className="relative min-w-[220px]">
-            <select
+          <div className="min-w-[220px] w-full sm:w-auto">
+            <DropdownSelect
               value={personalization.defaultVisionModelId || 'zro-deepseek-v4.1-flash'}
-              onChange={(e) => handleSelectDefaultVisionModel(e.target.value)}
-              aria-label="Default Vision Model"
-              className={`w-full h-10 pl-3.5 pr-9 rounded-xl border text-xs font-medium outline-none appearance-none cursor-pointer transition-colors ${fieldClass}`}
-            >
-              {visionModels.map((vm) => {
+              onChange={(modelId) => handleSelectDefaultVisionModel(modelId)}
+              ariaLabel="Default Vision Model"
+              isDark={isDark}
+              options={visionModels.map((vm) => {
                 const tier = getModelRequiredTier(vm);
                 const unlocked = UserAccountStore.canUseModel(tier);
-                return (
-                  <option key={vm.id} value={vm.id}>
-                    {vm.name} ({vm.contextLength || '1M'})
-                    {!unlocked ? ' — Upgrade required' : ''}
-                  </option>
-                );
+                return {
+                  value: vm.id,
+                  label: vm.name,
+                  hint: `${vm.contextLength || '1M'}${!unlocked ? ' · Upgrade required' : ''}`,
+                };
               })}
-            </select>
-            <ChevronDown
-              className={`pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 ${mutedText}`}
             />
           </div>
         </div>

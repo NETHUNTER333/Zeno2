@@ -78,6 +78,7 @@ import { fetchMonidYouTubeTranscript } from './server/monidYouTubeTranscript';
 import { createYouTubeTranscriptRouter } from './server/youtubeTranscriptRoutes';
 import { createMonidFreeToolsRouter } from './server/monidFreeToolsRoutes';
 import { createAgentSwarmRouter } from './server/agentSwarmRoutes';
+import { matchSkillsForPrompt } from './server/agentSkillsAndMcp';
 import { createSocialAndMediaRouter } from './server/socialAndMediaRoutes';
 import { createHitaishiCollabRouter } from './server/hitaishiCollabRoutes';
 import { createSavedItemsRouter, searchSavedBookmarksForAgent } from './server/savedItemsRoutes';
@@ -14715,6 +14716,18 @@ ${transcriptSnippet
       } catch {}
     }
 
+    const chatSkillMatch = !isCasualOrGreeting
+      ? matchSkillsForPrompt(userQuery)
+      : { matchedSkills: [], combinedInstructions: '', recommendedTools: [] };
+    const chatAnatomySkillActive = chatSkillMatch.matchedSkills.some((s) => s.id === 'anatomy');
+    if (chatSkillMatch.combinedInstructions) {
+      pinnedDirective += `\n\n[ACTIVE BACKEND SKILLS]:\n${chatSkillMatch.combinedInstructions}${
+        chatAnatomySkillActive
+          ? '\n- Render your crisp 4-tone 30° isometric diagram directly inside a ```svg-render fenced block (or ```generative-ui if interactive sliders/controls are requested).'
+          : ''
+      }`;
+    }
+
     const hasYouTubeContext = Boolean(directYoutubeVideo || youtubeVideos.length > 0);
     const hasXContext = xPosts.length > 0;
 
@@ -15528,7 +15541,7 @@ ${transcriptSnippet
         `${coreTopic} ${userQuery}`
       );
       const explicitlyWantsGenUi =
-        /\b(generative\s*ui|interactive\s*simulat|simulator|interactive\s*visualizer|interactive\s*module|interactive\s*component)\b/i.test(
+        /\b(generative\s*ui|interactive\s*simulat|simulator|interactive\s*visualizer|interactive\s*module|interactive\s*component|interactive\s*diagram)\b/i.test(
           userQuery
         );
 
@@ -15558,7 +15571,7 @@ ${transcriptSnippet
             org: TREG_ORG,
           });
         }
-      } else if (hasGenUiFence) {
+      } else if (hasGenUiFence && !chatAnatomySkillActive) {
         replyText = replyText
           .replace(/```(?:html:generative-ui|generative-ui|open-generative-ui|a2ui)[\s\S]*?```/gi, '')
           .trim();

@@ -42,140 +42,150 @@ export const CURATED_SKILL_CATALOG: AgentSkillCatalogItem[] = [
     id: 'anatomy',
     name: 'anatomy',
     description:
-      'Create detailed, interactive four-tone isometric SVG, WebGL shader, and 3D illustrations of real-world machines, algorithms, and complex systems (wheresryan22/anatomy).',
+      'Generate crisp 4-tone 30° isometric SVG cutaways, technical schematics, and interactive mechanical/biological figures (wheresryan22/anatomy).',
     repository: 'wheresryan22/anatomy',
-    version: '1.0.0',
+    version: '1.2.0',
     triggers: [
       'anatomy',
       'isometric',
       'cutaway',
+      'cross section',
+      'cross-section',
+      'exploded view',
       'diagram',
-      'illustration',
-      'technical drawing',
+      'schematic',
       'svg diagram',
+      'technical drawing',
       'machine diagram',
       'token bucket',
+      'dial indicator',
       'interactive diagram',
-      'a4 poster',
-      'exploded view',
+      'architecture diagram',
+      'block diagram',
+      'circuit diagram',
+      'internal structure',
     ],
-    recommendedTools: ['analyzeCodeComplexity', 'searchKnowledgeBase'],
+    recommendedTools: ['webSearch', 'scholarlySearch', 'calculateMath', 'readVault'],
     installCommand: 'npx skills add wheresryan22/anatomy -g',
-    instructions: `## Anatomy Isometric Technical Illustration Skill (wheresryan22/anatomy)
-1. Installed locally at \`.agents/skills/anatomy/SKILL.md\` with full kit (\`iso-kit.mjs\`, \`iso-kit.ts\`, \`lathe.mjs\`, \`tube.mjs\`, \`gl.mjs\`, \`turn.mjs\`, \`audit.mjs\`, \`iso.css\`) and all 10 reference manuals.
-2. Output formats: core 4-tone isometric SVG (painter's order, light theme first, dark supported), SVG + WebGL shader sandwich (fire, caustics, glow, steam, water), optional 3D turning mode (beta), and A4/Letter printable PDF sheets (\`scripts/print.mjs\`).
-3. Truth-first modeling: bind every moving needle, fluid level, valve, or part directly to a live mechanical state model with eased motion, keyboard focus, reduced-motion support, and clean numeric readouts.
-4. Always verify geometry contacts and line endings with zero loose vectors or hard shader cut-offs.`,
+    instructions: `## Anatomy 4-Tone Isometric Illustration Skill (wheresryan22/anatomy)
+1. **30° Isometric & 4-Tone Shading**: Construct every 3D plane along true 30° isometric axes using distinct 4-tone directional shading (brightest top face, medium left face, deepest shadow right face, crisp ink outline stroke \`#18181b\` or \`#090a0d\`).
+2. **Inline Rendering Format**:
+   - By default, output one clean, self-contained \`\`\`svg-render block containing a well-proportioned \`<svg viewBox="0 0 720 420" xmlns="http://www.w3.org/2000/svg" aria-label="Descriptive Diagram Title">...</svg>\`.
+   - If the user asks for an **interactive**, **animated**, or **live simulation** (sliders, flow rate, valve state, play/pause, live gauge), output an \`\`\`generative-ui block with self-contained HTML/CSS/JS + inline isometric SVG controls bound directly to live mechanical state.
+3. **Typography & Callouts**: Add crisp straight leader lines, small anchor dots at part centers, concise readable labels (\`font-size="11"\`–\`"13"\`, generous spacing, zero overlapping text), and a clean bottom/corner legend.
+4. **Accompanying Breakdown**: Pair the diagram with a concise bulleted breakdown explaining each labeled component and how the mechanism operates.`,
   },
   {
-    id: 'frontend-design',
-    name: 'frontend-design',
+    id: 'academic-deep-research',
+    name: 'academic-deep-research',
     description:
-      'Production-grade frontend design constitution from anthropics/skills for typography, hierarchy, and anti-AI-slop UI craftsmanship.',
-    repository: 'anthropics/skills',
-    version: '1.2.0',
-    triggers: ['frontend', 'ui design', 'layout', 'typography', 'component design', 'landing page'],
-    recommendedTools: ['searchKnowledgeBase', 'analyzeCodeComplexity'],
-    installCommand: 'npx skills add anthropics/skills --skill frontend-design',
-    instructions: `## Anthropics Frontend Design Skill
-1. Enforce clear typographic hierarchy, high-contrast surfaces, and purposeful spacing.
-2. Avoid generic AI gradients, floating decorative blobs, and redundant badge clutter.
-3. Prefer accessible keyboard focus rings, responsive grid discipline, and crisp micro-interactions.`,
-  },
-  {
-    id: 'anti-ui-slop',
-    name: 'anti-ui-slop',
-    description:
-      'Uizze open-standard skill for auditing and eliminating generic AI UI patterns across React/Tailwind interfaces.',
-    repository: 'uizze/uizze',
+      'Multi-hop academic literature synthesis across arXiv, PubMed, Semantic Scholar, and live web sources with inline citations.',
+    repository: 'kinich-ai/backend-skills',
     version: '1.1.0',
-    triggers: ['deslop', 'ui slop', 'anti-ui-slop', 'polish ui', 'clean interface'],
-    recommendedTools: ['analyzeCodeComplexity'],
-    installCommand: 'npx skills add uizze/uizze --skill anti-ui-slop',
-    instructions: `## Uizze Anti-UI-Slop Audit Playbook
-1. Remove stacked pill badges, low-contrast muted text, and decorative cards with no actionable data.
-2. Align controls to a strict 4px/8px spatial rhythm with scannable data density.
-3. Verify empty states, loading skeletons, and mobile viewport breakpoints.`,
+    triggers: ['research', 'paper', 'arxiv', 'pubmed', 'citation', 'literature review', 'evidence', 'compare', 'analyze'],
+    recommendedTools: ['webSearch', 'scholarlySearch', 'floviaWebData', 'extractWebPage'],
+    installCommand: 'kinich://skills/academic-deep-research',
+    instructions: `## Academic Deep Research
+1. Search peer-reviewed papers and primary web sources first, cross-referencing dates, metrics, and methodologies.
+2. Cite verifiable primary sources inline using [1], [2] notation and clearly separate verified facts from synthesis.`,
   },
   {
-    id: 'elastic-rag-search',
-    name: 'elastic-rag-search',
+    id: 'stem-exam-mastery',
+    name: 'stem-exam-mastery',
     description:
-      'Elastic agent skill for hybrid lexical + semantic search retrieval, query decomposition, and citation synthesis.',
-    repository: 'elastic/agent-skills',
-    version: '1.0.4',
-    triggers: ['hybrid search', 'rag', 'elastic', 'retrieval', 'vector search', 'index query'],
-    recommendedTools: ['searchKnowledgeBase', 'fetchArxivPapers', 'fetchWikipediaSummary'],
-    installCommand: 'npx skills add elastic/agent-skills --skill elastic-rag-search',
-    instructions: `## Elastic Hybrid Retrieval & RAG Skill
-1. Decompose broad user queries into 2-3 high-signal keyword + semantic sub-queries.
-2. Cross-check retrieved passages for factual overlap and cite primary identifiers (DOI, ArXiv ID, URL).
-3. Clearly separate verified evidence from inferred conclusions.`,
-  },
-  {
-    id: 'composio-workspace-automation',
-    name: 'composio-workspace-automation',
-    description:
-      'Composio MCP automation skill for orchestrating external SaaS tools (GitHub, Notion, Linear, Slack, Calendar, Gmail).',
-    repository: 'composiohq/agent-skills',
-    version: '1.3.0',
-    triggers: ['composio', 'mcp', 'slack', 'notion', 'linear', 'github issue', 'automate workflow'],
-    recommendedTools: [
-      'composioMcpListTools',
-      'composioMcpExecuteTool',
-      'listCalendarEvents',
-      'listGmailMessages',
-      'listGoogleTasks',
-    ],
-    installCommand: 'npx skills add composiohq/agent-skills --skill composio-workspace-automation',
-    instructions: `## Composio MCP & Workspace Automation Skill
-1. Discover available MCP tools via \`composioMcpListTools\` before invoking external SaaS actions.
-2. Validate all parameters carefully and never execute destructive external mutations without explicit user approval.
-3. Summarize tool outputs into structured action items and status updates.`,
+      'Step-by-step physics, math, chemistry, and engineering derivation checking with deterministic calculation tools.',
+    repository: 'kinich-ai/backend-skills',
+    version: '1.1.0',
+    triggers: ['physics', 'derivation', 'calculus', 'chemistry', 'equation', 'math', 'exam', 'solve', 'formula', 'theorem'],
+    recommendedTools: ['calculateMath', 'readVault'],
+    installCommand: 'kinich://skills/stem-exam-mastery',
+    instructions: `## STEM Derivation & Formula Mastery
+1. Show every algebraic or physical derivation step clearly with SI units and boundary assumptions.
+2. Verify numeric results using calculateMath before stating final answers.`,
   },
   {
     id: 'socratic-feynman-tutor',
     name: 'socratic-feynman-tutor',
     description:
-      'Active-recall Feynman tutoring skill that diagnoses misconceptions and builds spaced-repetition study artifacts.',
-    repository: 'kinich-ai/agent-skills',
-    version: '1.0.0',
-    triggers: ['feynman', 'teach me', 'socratic', 'eli5', 'active recall', 'study plan', 'flashcard'],
+      'Active-recall Feynman tutoring that clarifies tough concepts, spots misconceptions, and builds flashcards and study plans.',
+    repository: 'kinich-ai/backend-skills',
+    version: '1.1.0',
+    triggers: ['feynman', 'teach me', 'socratic', 'eli5', 'active recall', 'study plan', 'flashcard', 'quiz', 'learn', 'practice'],
     recommendedTools: ['generateStudyFlashcards', 'buildPracticeQuiz', 'calculateSpacedRepetitionSchedule'],
-    installCommand: 'npx skills add kinich-ai/agent-skills --skill socratic-feynman-tutor',
-    instructions: `## Socratic Feynman Tutor Skill
-1. Explain complex concepts using an intuitive real-world analogy first, then layer in formal mathematical or scientific rigor.
-2. Identify the single most common student misconception and contrast it explicitly.
-3. Conclude with active-recall flashcards or a spaced-repetition review schedule.`,
+    installCommand: 'kinich://skills/socratic-feynman-tutor',
+    instructions: `## Socratic Feynman Tutor
+1. Explain complex topics using an intuitive analogy first, then build to formal rigor.
+2. Highlight the most common misconception explicitly and offer active-recall questions or flashcards.`,
+  },
+  {
+    id: 'workspace-calendar-gmail',
+    name: 'workspace-calendar-gmail',
+    description:
+      'Read Google Calendar events, Gmail threads, Google Tasks, and Drive files with confirmation before any write action.',
+    repository: 'kinich-ai/backend-skills',
+    version: '1.1.0',
+    triggers: ['calendar', 'gmail', 'email', 'tasks', 'google drive', 'schedule', 'inbox', 'meeting'],
+    recommendedTools: ['listCalendarEvents', 'createCalendarEvent', 'listGmailMessages', 'createGmailDraft', 'listGoogleTasks', 'searchDriveFiles'],
+    installCommand: 'kinich://skills/workspace-calendar-gmail',
+    instructions: `## Google Workspace Assistant
+1. Inspect Workspace read tools first to ground schedules, emails, and tasks in real account data.
+2. Always confirm with the user before creating calendar events, drafts, or tasks.`,
   },
   {
     id: 'mindcase',
     name: 'mindcase',
     description:
-      'Structured web data workflow powered by Flovia MCP by default (Exa + X live data), with Mindcase (260+ APIs) as automatic fallback.',
-    repository: 'mindcase/skills',
+      'Structured live web, entity, and X/social data powered by Flovia by default, with Mindcase APIs as automatic fallback.',
+    repository: 'kinich-ai/backend-skills',
     version: '1.1.0',
-    triggers: [
-      'flovia',
-      'mindcase',
-      'linkedin',
-      'google maps',
-      'lead list',
-      'enrichment',
-      'amazon',
-      'instagram',
-      'tiktok',
-      'yelp',
-      'zillow',
-      'structured web data',
-      'scrape',
-    ],
+    triggers: ['flovia', 'mindcase', 'linkedin', 'google maps', 'lead list', 'enrichment', 'structured web data', 'scrape', 'company', 'market'],
     recommendedTools: ['floviaWebData', 'mindcaseSearchApis', 'mindcaseGetSchema', 'mindcaseRunApi'],
-    installCommand: 'https://mindcase.co/skills.md',
-    instructions: `## Structured Web Data (Flovia Default + Mindcase Fallback)
-1. Use \`floviaWebData\` (Flovia MCP Exa + X) as the DEFAULT primary engine for live web data, entity research, and social signals.
-2. Only use Mindcase (\`mindcaseSearchApis\` -> \`mindcaseGetSchema\` -> \`mindcaseRunApi\`) as a secondary fallback when Flovia returns insufficient structured rows or the user explicitly requests a Mindcase API schema.
-3. If Mindcase returns 404, 402 Payment Required, or lacks a key, it automatically falls back to Flovia.`,
+    installCommand: 'kinich://skills/mindcase',
+    instructions: `## Live Web & Social Data
+1. Use floviaWebData as the primary engine for live web entities, market intelligence, and X signals.
+2. Fall back to Mindcase schema discovery and execution only when structured API rows are needed.`,
+  },
+  {
+    id: 'composio-mcp-integrations',
+    name: 'composio-mcp-integrations',
+    description:
+      'Discover and invoke connected SaaS workflows (GitHub, Notion, Linear, Slack) through Composio MCP.',
+    repository: 'kinich-ai/backend-skills',
+    version: '1.1.0',
+    triggers: ['composio', 'mcp', 'slack', 'notion', 'linear', 'github', 'automate', 'workflow'],
+    recommendedTools: ['composioMcpListTools', 'composioMcpExecuteTool'],
+    installCommand: 'kinich://skills/composio-mcp-integrations',
+    instructions: `## Workflow Automation (MCP)
+1. Discover available MCP tools via composioMcpListTools before invoking external SaaS actions.
+2. Never run destructive external mutations without explicit user confirmation.`,
+  },
+  {
+    id: 'claim-fact-verifier',
+    name: 'claim-fact-verifier',
+    description:
+      'Cross-verify dates, statistics, quotes, and technical claims against independent primary sources before finalizing answers.',
+    repository: 'kinich-ai/backend-skills',
+    version: '1.0.0',
+    triggers: ['verify', 'fact check', 'true or false', 'accurate', 'source check', 'date', 'statistic'],
+    recommendedTools: ['webSearch', 'extractWebPage', 'scholarlySearch'],
+    installCommand: 'kinich://skills/claim-fact-verifier',
+    instructions: `## Claim & Fact Verification
+1. Verify numerical figures, dates, and quoted claims across at least two independent primary sources.
+2. Flag uncertain or conflicting claims explicitly instead of guessing.`,
+  },
+  {
+    id: 'study-note-synthesizer',
+    name: 'study-note-synthesizer',
+    description:
+      'Distill uploaded PDFs, lecture notes, and transcripts into clean structured summaries, key formulas, and exam takeaways.',
+    repository: 'kinich-ai/backend-skills',
+    version: '1.0.0',
+    triggers: ['summarize', 'pdf', 'notes', 'lecture', 'transcript', 'outline', 'takeaways', 'cheat sheet'],
+    recommendedTools: ['readVault', 'generateStudyFlashcards'],
+    installCommand: 'kinich://skills/study-note-synthesizer',
+    instructions: `## Notes & PDF Synthesis
+1. Organize dense documents into clear sections: core thesis, key definitions, formulas, and high-yield takeaways.
+2. Preserve exact terminology and equations from source material.`,
   },
 ];
 
@@ -275,88 +285,125 @@ export function parseSkillMarkdownFile(markdownContent: string, fallbackId: stri
 
 const BUILTIN_DEFAULT_SKILLS: Omit<AgentSkillDefinition, 'enabled'>[] = [
   {
+    id: 'anatomy',
+    name: 'anatomy',
+    description:
+      'Generate crisp 4-tone 30° isometric SVG cutaways, technical schematics, and interactive mechanical/biological figures (wheresryan22/anatomy).',
+    version: '1.2.0',
+    repository: 'wheresryan22/anatomy',
+    triggers: [
+      'anatomy',
+      'isometric',
+      'cutaway',
+      'cross section',
+      'cross-section',
+      'exploded view',
+      'diagram',
+      'schematic',
+      'svg diagram',
+      'technical drawing',
+      'machine diagram',
+      'token bucket',
+      'dial indicator',
+      'interactive diagram',
+      'architecture diagram',
+      'block diagram',
+      'circuit diagram',
+      'internal structure',
+    ],
+    recommendedTools: ['webSearch', 'scholarlySearch', 'calculateMath', 'readVault'],
+    instructions: `## Anatomy 4-Tone Isometric Illustration Skill (wheresryan22/anatomy)
+1. **30° Isometric & 4-Tone Shading**: Render mechanical, electronic, architectural, and anatomical subjects on 30° isometric axes with 4-tone directional shading (bright top face, mid left face, shaded right face, crisp ink outline).
+2. **Inline Rendering Format**:
+   - Output a self-contained \`\`\`svg-render block with \`<svg viewBox="0 0 720 420" xmlns="http://www.w3.org/2000/svg" aria-label="Descriptive Title">...</svg>\`.
+   - When the user asks for an interactive simulation, live controls, sliders, or moving mechanisms, output an \`\`\`generative-ui block with self-contained HTML/SVG + interactive controls.
+3. **Zero Overlap Callouts**: Use clean leader lines, small anchor dots, readable labels, and a clear legend paired with a concise component explanation.`,
+    source: 'disk',
+    installCommand: 'npx skills add wheresryan22/anatomy -g',
+  },
+  {
     id: 'academic-deep-research',
     name: 'academic-deep-research',
     description:
       'Multi-hop academic literature synthesis across arXiv, PubMed, Semantic Scholar, and live web sources with inline citations.',
-    version: '1.0.0',
-    repository: 'kinich-ai/agent-skills',
-    triggers: ['research', 'paper', 'arxiv', 'pubmed', 'citation', 'literature review', 'evidence'],
+    version: '1.1.0',
+    repository: 'kinich-ai/backend-skills',
+    triggers: ['research', 'paper', 'arxiv', 'pubmed', 'citation', 'literature review', 'evidence', 'compare', 'analyze'],
     recommendedTools: ['webSearch', 'scholarlySearch', 'floviaWebData', 'extractWebPage'],
     instructions:
       '## Academic Deep Research\nSynthesize peer-reviewed papers and primary web sources with inline [1], [2] citations and verified claims.',
     source: 'disk',
-    installCommand: 'npx skills add kinich-ai/agent-skills --skill academic-deep-research',
+    installCommand: 'kinich://skills/academic-deep-research',
   },
   {
-    id: 'mindcase',
-    name: 'mindcase',
+    id: 'stem-exam-mastery',
+    name: 'stem-exam-mastery',
     description:
-      'Structured web data workflow using Flovia by default for live web and X signals, with Mindcase (260+ APIs) as automatic fallback.',
+      'Step-by-step physics, math, chemistry, and engineering derivation checking with deterministic formula verification.',
     version: '1.1.0',
-    repository: 'mindcase/skills',
-    triggers: ['flovia', 'mindcase', 'linkedin', 'google maps', 'lead list', 'enrichment', 'structured web data', 'scrape'],
-    recommendedTools: ['floviaWebData', 'mindcaseSearchApis', 'mindcaseGetSchema', 'mindcaseRunApi'],
+    repository: 'kinich-ai/backend-skills',
+    triggers: ['physics', 'derivation', 'calculus', 'chemistry', 'equation', 'math', 'exam', 'solve', 'formula', 'theorem'],
+    recommendedTools: ['calculateMath', 'readVault'],
     instructions:
-      '## Structured Web Data (Flovia Default + Mindcase Fallback)\nPrefer floviaWebData first; fall back to Mindcase APIs when needed or requested.',
+      '## STEM Derivation & Formula Mastery\nVerify numerical steps with calculateMath and explain units and edge cases clearly.',
     source: 'disk',
-    installCommand: 'https://mindcase.co/skills.md',
+    installCommand: 'kinich://skills/stem-exam-mastery',
+  },
+  {
+    id: 'socratic-feynman-tutor',
+    name: 'socratic-feynman-tutor',
+    description:
+      'Active-recall Feynman tutoring that clarifies concepts, spots misconceptions, and builds flashcards and study plans.',
+    version: '1.1.0',
+    repository: 'kinich-ai/backend-skills',
+    triggers: ['feynman', 'teach me', 'socratic', 'eli5', 'active recall', 'study plan', 'flashcard', 'quiz', 'learn', 'practice'],
+    recommendedTools: ['generateStudyFlashcards', 'buildPracticeQuiz', 'calculateSpacedRepetitionSchedule'],
+    instructions:
+      '## Socratic Feynman Tutor\nExplain complex concepts with clear intuition first, address common misconceptions, and reinforce with active recall.',
+    source: 'disk',
+    installCommand: 'kinich://skills/socratic-feynman-tutor',
   },
   {
     id: 'workspace-calendar-gmail',
     name: 'workspace-calendar-gmail',
     description:
       'Read Google Calendar events, Gmail messages, Google Tasks, and Drive files with confirmation required before any write action.',
-    version: '1.0.0',
-    repository: 'kinich-ai/agent-skills',
-    triggers: ['calendar', 'gmail', 'email', 'tasks', 'google drive', 'schedule', 'inbox'],
+    version: '1.1.0',
+    repository: 'kinich-ai/backend-skills',
+    triggers: ['calendar', 'gmail', 'email', 'tasks', 'google drive', 'schedule', 'inbox', 'meeting'],
     recommendedTools: ['listCalendarEvents', 'createCalendarEvent', 'listGmailMessages', 'createGmailDraft', 'listGoogleTasks', 'searchDriveFiles'],
     instructions:
       '## workspace-calendar-gmail\nInspect Workspace read tools first and always require user approval before creating events, drafts, or tasks.',
     source: 'disk',
-    installCommand: 'npx skills add kinich-ai/agent-skills --skill workspace-calendar-gmail',
+    installCommand: 'kinich://skills/workspace-calendar-gmail',
+  },
+  {
+    id: 'mindcase',
+    name: 'mindcase',
+    description:
+      'Structured web data workflow using Flovia by default for live web and X signals, with Mindcase APIs as automatic fallback.',
+    version: '1.1.0',
+    repository: 'kinich-ai/backend-skills',
+    triggers: ['flovia', 'mindcase', 'linkedin', 'google maps', 'lead list', 'enrichment', 'structured web data', 'scrape', 'company', 'market'],
+    recommendedTools: ['floviaWebData', 'mindcaseSearchApis', 'mindcaseGetSchema', 'mindcaseRunApi'],
+    instructions:
+      '## Structured Web Data (Flovia Default + Mindcase Fallback)\nPrefer floviaWebData first; fall back to Mindcase APIs when needed or requested.',
+    source: 'disk',
+    installCommand: 'kinich://skills/mindcase',
   },
   {
     id: 'composio-mcp-integrations',
     name: 'composio-mcp-integrations',
     description:
       'Discover and invoke remote MCP tools for GitHub, Notion, Linear, Slack, and external SaaS workflows.',
-    version: '1.0.0',
-    repository: 'composiohq/agent-skills',
-    triggers: ['composio', 'mcp', 'slack', 'notion', 'linear', 'github', 'automate'],
+    version: '1.1.0',
+    repository: 'kinich-ai/backend-skills',
+    triggers: ['composio', 'mcp', 'slack', 'notion', 'linear', 'github', 'automate', 'workflow'],
     recommendedTools: ['composioMcpListTools', 'composioMcpExecuteTool'],
     instructions:
       '## Composio MCP Integrations\nDiscover available MCP tools first and summarize external action results clearly.',
     source: 'disk',
-    installCommand: 'npx skills add composiohq/agent-skills --skill composio-mcp-integrations',
-  },
-  {
-    id: 'stem-exam-mastery',
-    name: 'stem-exam-mastery',
-    description:
-      'Step-by-step physics, math, and engineering derivation checking with deterministic formula verification.',
-    version: '1.0.0',
-    repository: 'kinich-ai/agent-skills',
-    triggers: ['physics', 'derivation', 'calculus', 'chemistry', 'equation', 'math', 'exam', 'solve'],
-    recommendedTools: ['calculateMath', 'readVault'],
-    instructions:
-      '## STEM Derivation & Formula Mastery\nVerify numerical steps with calculateMath and explain units and edge cases clearly.',
-    source: 'disk',
-    installCommand: 'npx skills add kinich-ai/agent-skills --skill stem-exam-mastery',
-  },
-  {
-    id: 'anti-ui-slop-audit',
-    name: 'anti-ui-slop-audit',
-    description:
-      'Audit React and Tailwind interfaces for typographic hierarchy, contrast, mobile ergonomics, and visual restraint.',
-    version: '1.0.0',
-    repository: 'uizze/uizze',
-    triggers: ['ui audit', 'deslop', 'ui slop', 'polish ui', 'layout', 'design review'],
-    recommendedTools: ['readVault'],
-    instructions:
-      '## Anti-UI-Slop Audit\nEliminate chip walls, clipped tabs, and visual clutter in favor of clean hierarchy and whitespace.',
-    source: 'disk',
-    installCommand: 'npx skills add uizze/uizze --skill anti-ui-slop-audit',
+    installCommand: 'kinich://skills/composio-mcp-integrations',
   },
 ];
 

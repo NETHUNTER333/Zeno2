@@ -1418,8 +1418,13 @@ export async function runMultiAgentOrchestration(
       ? ` Respond in ${input.preferredLanguage}.`
       : '';
 
+  const anatomySkillActive = skillMatch.matchedSkills.some((s) => s.id === 'anatomy');
+  const anatomyDirective = anatomySkillActive
+    ? '\n\n[ANATOMY DIAGRAM RULE]: Include a complete, self-contained 4-tone 30° isometric ```svg-render block (or ```generative-ui interactive module if sliders/animation were asked). Preserve every ```svg-render or ```generative-ui block verbatim in your final output without truncating or summarizing it.'
+    : '';
+
   const skillInstructionBlock = skillMatch.combinedInstructions
-    ? `\n\n--- ACTIVE OPEN-STANDARD AGENT SKILLS (SKILL.md) ---\n${skillMatch.combinedInstructions}\n--- END AGENT SKILLS ---`
+    ? `\n\n--- ACTIVE OPEN-STANDARD AGENT SKILLS (SKILL.md) ---\n${skillMatch.combinedInstructions}${anatomyDirective}\n--- END AGENT SKILLS ---`
     : '';
 
   // Helper to run an internal specialist agent and record its handoff trace
@@ -1443,9 +1448,9 @@ export async function runMultiAgentOrchestration(
     emit('agent_handoff', { ...handoff });
 
     const specialistInstructions: Record<Exclude<InternalAgentId, 'supervisor'>, string> = {
-      researcher: `You are Kinich's Researcher Agent. Write a crisp, publication-grade Markdown response directly answering the user's question (220–380 words). Structure it cleanly: a 2-sentence overview, followed by 3–5 scannable bullet points with bold lead-ins and inline citations [1], [2], and a 1-sentence takeaway. Never paste raw scraped dumps or meta-commentary.${langDirective}${skillInstructionBlock}`,
+      researcher: `You are Kinich's Researcher Agent. Write a crisp, publication-grade Markdown response directly answering the user's question (220–380 words${anatomySkillActive ? ', plus full ```svg-render / ```generative-ui diagram when illustrating' : ''}). Structure it cleanly: a 2-sentence overview, followed by 3–5 scannable bullet points with bold lead-ins and inline citations [1], [2], and a 1-sentence takeaway. Never paste raw scraped dumps or meta-commentary.${langDirective}${skillInstructionBlock}`,
       sage: `You are Sage, Kinich's Knowledge Vault Agent. Inspect existing notes and summarize the most relevant points cleanly in concise Markdown (under 240 words). Only call writeVault when explicitly asked to save a note.${langDirective}${skillInstructionBlock}`,
-      study_coach: `You are Kinich's Study Coach Agent. Produce a clear, structured, high-impact study response (under 380 words) with exact math checks, active-recall drills, or a focused schedule as requested.${langDirective}${skillInstructionBlock}`,
+      study_coach: `You are Kinich's Study Coach Agent. Produce a clear, structured, high-impact study response (under 380 words${anatomySkillActive ? ', plus full ```svg-render / ```generative-ui diagram when illustrating' : ''}) with exact math checks, active-recall drills, or a focused schedule as requested.${langDirective}${skillInstructionBlock}`,
       workspace_connector: `You are Kinich's Data & Workspace Agent. Use Flovia (default) for live structured web/social data and Mindcase only as secondary fallback. Present findings cleanly in structured Markdown with inline citations [1], [2] and zero raw JSON dumps.${langDirective}${skillInstructionBlock}`,
       verifier: `You are Kinich's Verifier Agent. Audit the draft against the gathered sources in 1–2 concise sentences. Start with "CONFIDENCE: HIGH" (or MEDIUM/LOW) followed by a short verification note.${langDirective}`,
     };
@@ -1505,7 +1510,7 @@ export async function runMultiAgentOrchestration(
         return {
           agent: 'researcher',
           sourcesGathered: runtimeCtx.collectedSources.length,
-          brief: brief.slice(0, 3200),
+          brief: brief.slice(0, anatomySkillActive ? 14000 : 3200),
         };
       },
     }),
@@ -1535,7 +1540,7 @@ export async function runMultiAgentOrchestration(
         return {
           agent: 'study_coach',
           artifactsCreated: runtimeCtx.collectedArtifacts.length,
-          brief: brief.slice(0, 2400),
+          brief: brief.slice(0, anatomySkillActive ? 14000 : 2400),
         };
       },
     }),

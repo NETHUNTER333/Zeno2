@@ -110,21 +110,13 @@ export function registerAiSdkAgentRoutes(app: Express): void {
     });
   });
 
-  // GET /api/agents/skills — List installed open-standard SKILL.md packages (.agents/skills/*) and curated catalog
+  // GET /api/agents/skills — List active backend skills and optional Kinich add-ons
   app.get('/api/agents/skills', (_req: Request, res: Response) => {
     const installed = loadInstalledAgentSkills();
     return res.json({
       ok: true,
       installed,
       catalog: CURATED_SKILL_CATALOG,
-      cliExamples: [
-        'npx skills find',
-        'npx skills add anthropics/skills --list',
-        'npx skills add anthropics/skills --skill frontend-design',
-        'npx skills add uizze/uizze --skill anti-ui-slop',
-        'npx skills add elastic/agent-skills',
-        'npx skills list',
-      ],
     });
   });
 

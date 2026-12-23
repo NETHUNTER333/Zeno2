@@ -1,9 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
   Loader2,
-  Plus,
   RefreshCw,
   Search,
   X,
@@ -18,8 +15,8 @@ import {
 } from '../lib/workspaceToken';
 import { MonidFreeToolsPanel } from './MonidFreeToolsPanel';
 import { AgentSwarmControls } from './AgentSwarmControls';
-import { AnatomyStudioPanel } from './AnatomyStudioPanel';
 import { AgentRuntimePanel } from './AgentRuntimePanel';
+import { AnatomyStudioPanel } from './AnatomyStudioPanel';
 
 export interface AgentSkillItem {
   id: string;
@@ -44,31 +41,21 @@ interface AgentSkillsConnectorsModalProps {
   onRunAgentPrompt?: (prompt: string) => void;
 }
 
-type ModalTab = 'skills' | 'anatomy' | 'tools' | 'runtime' | 'workspace' | 'mcp';
+type ModalTab = 'skills' | 'tools' | 'runtime' | 'workspace' | 'mcp';
 type DataProvider = 'flovia' | 'mindcase' | 'composio';
 type WorkspaceService = 'calendar' | 'gmail' | 'tasks' | 'drive';
 
 const SKILL_TITLE_MAP: Record<string, string> = {
-  anatomy: 'Anatomy Isometric Studio',
-  'academic-deep-research': 'Academic Research',
-  mindcase: 'Web Data (Flovia + Mindcase)',
-  'workspace-calendar-gmail': 'Google Workspace',
-  'composio-mcp-integrations': 'Composio Automation',
+  anatomy: 'Anatomy Isometric Diagrams',
+  'academic-deep-research': 'Deep Research & Citations',
   'stem-exam-mastery': 'STEM & Math Verification',
-  'anti-ui-slop-audit': 'Interface Polish Audit',
-  'frontend-design': 'Frontend Design',
-  'anti-ui-slop': 'UI Cleanliness Audit',
-  'elastic-rag-search': 'Hybrid Search & RAG',
-  'composio-workspace-automation': 'Workflow Automation',
-  'socratic-feynman-tutor': 'Socratic Explainer',
+  'socratic-feynman-tutor': 'Study & Active Recall',
+  'workspace-calendar-gmail': 'Google Workspace',
+  mindcase: 'Live Web & Social Data',
+  'composio-mcp-integrations': 'Workflow Automation (MCP)',
+  'claim-fact-verifier': 'Claim & Fact Verification',
+  'study-note-synthesizer': 'Notes & PDF Synthesis',
 };
-
-const QUICK_PRESETS = [
-  { label: 'Frontend Design', cmd: 'npx skills add anthropics/skills --skill frontend-design' },
-  { label: 'Hybrid Search', cmd: 'npx skills add elastic/agent-skills --skill elastic-rag-search' },
-  { label: 'Mindcase Web Data', cmd: 'https://mindcase.co/skills.md' },
-  { label: 'Workflow Automation', cmd: 'npx skills add composiohq/agent-skills --skill composio-workspace-automation' },
-];
 
 const WORKSPACE_SERVICES: Array<{
   id: WorkspaceService;
@@ -146,10 +133,9 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
   const [installedSkills, setInstalledSkills] = useState<AgentSkillItem[]>([]);
   const [catalogSkills, setCatalogSkills] = useState<AgentSkillItem[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
-  const [cliInput, setCliInput] = useState('');
-  const [showPresets, setShowPresets] = useState(false);
   const [installingSkill, setInstallingSkill] = useState(false);
   const [skillNotice, setSkillNotice] = useState<string | null>(null);
+  const [showAnatomyStudio, setShowAnatomyStudio] = useState(false);
 
   // Google Workspace state
   const [workspaceConnected, setWorkspaceConnected] = useState<boolean>(() =>
@@ -246,9 +232,7 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
       const data = await res.json();
       if (data?.ok) {
         setInstalledSkills(Array.isArray(data.installed) ? data.installed : []);
-        setCliInput('');
-        setShowPresets(false);
-        setSkillNotice(`Added ${data.skill ? formatSkillTitle(data.skill) : 'skill'}.`);
+        setSkillNotice(`Enabled ${data.skill ? formatSkillTitle(data.skill) : 'skill'} in backend.`);
       } else {
         setSkillNotice(data?.error || 'Could not add skill.');
       }
@@ -412,7 +396,7 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
         aria-modal="true"
         aria-label="Skills and Connectors"
         onClick={(e) => e.stopPropagation()}
-        className={`w-full sm:max-w-xl max-h-[88dvh] rounded-t-3xl sm:rounded-2xl border flex flex-col overflow-hidden shadow-2xl ${shellSurface}`}
+        className={`w-full sm:max-w-md max-h-[76dvh] sm:max-h-[80dvh] rounded-t-3xl sm:rounded-2xl border flex flex-col overflow-hidden shadow-2xl animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200 ${shellSurface}`}
       >
         {/* Mobile sheet handle */}
         <div className="sm:hidden flex justify-center pt-2.5 pb-1 shrink-0">
@@ -445,14 +429,13 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
         <div className="px-5 pb-3.5 shrink-0">
           <div
             role="tablist"
-            className={`grid grid-cols-6 gap-1 p-1 rounded-xl ${
+            className={`grid grid-cols-5 gap-1 p-1 rounded-xl ${
               isDark ? 'bg-white/[0.06]' : 'bg-neutral-100'
             }`}
           >
             {(
               [
                 { id: 'skills' as const, label: installedSkills.length > 0 ? `Skills·${enabledCount}` : 'Skills' },
-                { id: 'anatomy' as const, label: 'Anatomy' },
                 { id: 'tools' as const, label: 'Tools' },
                 { id: 'runtime' as const, label: 'Memory' },
                 { id: 'workspace' as const, label: 'Drive' },
@@ -497,141 +480,119 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
                 <AgentSwarmControls isDark={isDark} compact />
               </div>
 
-              {/* Compact Add Skill Bar */}
-              <div className="space-y-2">
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={cliInput}
-                    onChange={(e) => setCliInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleInstallSkill(cliInput);
-                    }}
-                    placeholder="Add skill repo, CLI command, or URL"
-                    className={`flex-1 min-w-0 h-11 px-3.5 rounded-xl border text-xs outline-none transition-colors ${inputClass}`}
-                  />
-                  <button
-                    type="button"
-                    disabled={installingSkill || !cliInput.trim()}
-                    onClick={() => handleInstallSkill(cliInput)}
-                    className={`h-11 px-4 rounded-xl text-xs font-medium flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-default ${primaryBtn}`}
-                  >
-                    {installingSkill ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Plus className="w-3.5 h-3.5" />
-                    )}
-                    <span>Add</span>
-                  </button>
-                </div>
-
+              {/* Active Backend Skills List (Auto-matched in backend on every chat/agent turn) */}
+              <section className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowPresets((v) => !v)}
-                    className={`inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors ${mutedText} hover:opacity-100`}
-                  >
-                    <span>Quick presets</span>
-                    {showPresets ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                  </button>
-                  {skillNotice && (
-                    <span className="text-xs font-medium text-emerald-500 truncate">{skillNotice}</span>
-                  )}
-                </div>
-
-                {showPresets && (
-                  <div className={`rounded-xl border divide-y overflow-hidden ${subtleSurface} ${dividerClass}`}>
-                    {QUICK_PRESETS.map((preset) => (
-                      <button
-                        key={preset.cmd}
-                        type="button"
-                        onClick={() => void handleInstallSkill(preset.cmd)}
-                        className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left text-xs transition-colors cursor-pointer ${
-                          isDark ? 'hover:bg-white/[0.05]' : 'hover:bg-neutral-100/80'
-                        }`}
-                      >
-                        <span className="font-medium truncate">{preset.label}</span>
-                        <span className={`shrink-0 ${mutedText}`}>Install</span>
-                      </button>
-                    ))}
+                  <div>
+                    <h3 className="text-[13px] font-semibold leading-snug">
+                      Backend Skills
+                    </h3>
+                    <p className={`text-xs mt-0.5 ${mutedText}`}>
+                      Active capabilities auto-apply in the backend when relevant · {enabledCount}/{installedSkills.length} enabled
+                    </p>
                   </div>
-                )}
-              </div>
-
-              {/* Installed Skills List */}
-              <section className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className={`text-xs font-medium ${mutedText}`}>
-                    Installed · {enabledCount} of {installedSkills.length} active
-                  </h3>
-                  {skillsLoading && <Loader2 className="w-3.5 h-3.5 animate-spin opacity-60" />}
+                  {skillsLoading && <Loader2 className="w-3.5 h-3.5 animate-spin opacity-60 shrink-0" />}
                 </div>
+
+                {skillNotice && (
+                  <p className="text-xs font-medium text-emerald-500">{skillNotice}</p>
+                )}
 
                 {installedSkills.length === 0 && !skillsLoading ? (
                   <div className={`p-4 rounded-xl border text-xs text-center ${subtleSurface} ${mutedText}`}>
-                    No skills installed yet. Add one above or pick from the catalog below.
+                    No backend skills loaded yet.
                   </div>
                 ) : (
                   <div className={`rounded-2xl border divide-y overflow-hidden ${subtleSurface} ${dividerClass}`}>
                     {installedSkills.map((skill) => (
-                      <div key={skill.id} className="px-4 py-3.5 flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm font-medium leading-snug truncate">
-                            {formatSkillTitle(skill)}
+                      <div key={skill.id} className="px-4 py-3.5 space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium leading-snug truncate">
+                              {formatSkillTitle(skill)}
+                            </div>
+                            <p className={`text-xs leading-relaxed mt-0.5 line-clamp-2 ${mutedText}`}>
+                              {skill.description}
+                            </p>
                           </div>
-                          <p className={`text-xs leading-relaxed mt-0.5 line-clamp-2 ${mutedText}`}>
-                            {skill.description}
-                          </p>
-                        </div>
 
-                        <div className="flex items-center gap-2.5 shrink-0 pt-0.5">
-                          {onRunAgentPrompt && (
+                          <div className="flex items-center gap-2 shrink-0 pt-0.5">
+                            {skill.id === 'anatomy' && (
+                              <button
+                                type="button"
+                                onClick={() => setShowAnatomyStudio((v) => !v)}
+                                className={`h-7 px-2.5 rounded-lg border text-[11px] font-medium whitespace-nowrap outline-none focus-visible:outline-none transition-colors cursor-pointer ${
+                                  showAnatomyStudio ? primaryBtn : secondaryBtn
+                                }`}
+                              >
+                                {showAnatomyStudio ? 'Hide' : 'Studio'}
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => {
-                                onRunAgentPrompt(
-                                  `/skill:${skill.id} Use ${formatSkillTitle(skill)} to help me with: `
-                                );
-                                onClose();
-                              }}
-                              className={`h-8 px-3 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${secondaryBtn}`}
-                            >
-                              Use
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={skill.enabled}
-                            aria-label={`Toggle ${formatSkillTitle(skill)}`}
-                            onClick={() => void handleToggleSkill(skill.id, !skill.enabled)}
-                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
-                              skill.enabled
-                                ? isDark
-                                  ? 'bg-emerald-500'
-                                  : 'bg-neutral-900'
-                                : isDark
-                                ? 'bg-white/15'
-                                : 'bg-neutral-300'
-                            }`}
-                          >
-                            <span
-                              className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
-                                skill.enabled ? 'translate-x-6' : 'translate-x-1'
+                              role="switch"
+                              aria-checked={skill.enabled}
+                              aria-label={`Toggle ${formatSkillTitle(skill)}`}
+                              onClick={() => void handleToggleSkill(skill.id, !skill.enabled)}
+                              className={`relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full outline-none focus-visible:outline-none transition-colors duration-200 cursor-pointer ${
+                                skill.enabled
+                                  ? isDark
+                                    ? 'bg-white'
+                                    : 'bg-neutral-950'
+                                  : isDark
+                                  ? 'bg-white/[0.14]'
+                                  : 'bg-black/[0.14]'
                               }`}
-                            />
-                          </button>
+                            >
+                              <span
+                                className={`pointer-events-none block h-4 w-4 rounded-full transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                                  skill.enabled
+                                    ? isDark
+                                      ? 'translate-x-[21px] bg-neutral-950'
+                                      : 'translate-x-[21px] bg-white'
+                                    : isDark
+                                    ? 'translate-x-[3px] bg-neutral-400'
+                                    : 'translate-x-[3px] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.18)]'
+                                }`}
+                              />
+                            </button>
+                          </div>
                         </div>
+
+                        {skill.id === 'anatomy' && showAnatomyStudio && (
+                          <div className={`pt-3 border-t space-y-3 ${dividerClass}`}>
+                            <AnatomyStudioPanel isDark={isDark} />
+                            {onRunAgentPrompt && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                <span className={`text-[11px] ${mutedText}`}>
+                                  Try in Chat or Agents:
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onRunAgentPrompt(
+                                      'Create a crisp 4-tone isometric cutaway diagram of a turbojet engine with labeled stages and a clear breakdown.'
+                                    );
+                                    onClose();
+                                  }}
+                                  className={`h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap outline-none focus-visible:outline-none transition-colors cursor-pointer ${primaryBtn}`}
+                                >
+                                  Sample Isometric Cutaway
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
                 )}
               </section>
 
-              {/* Catalog (Uninstalled Only) */}
+              {/* Optional Backend Add-ons */}
               {uninstalledCatalog.length > 0 && (
                 <section className="space-y-2">
-                  <h3 className={`text-xs font-medium ${mutedText}`}>Available to add</h3>
+                  <h3 className={`text-xs font-medium ${mutedText}`}>Optional capabilities</h3>
                   <div className={`rounded-2xl border divide-y overflow-hidden ${subtleSurface} ${dividerClass}`}>
                     {uninstalledCatalog.map((item) => (
                       <div key={item.id} className="px-4 py-3 flex items-center justify-between gap-3">
@@ -643,7 +604,7 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
                           type="button"
                           disabled={installingSkill}
                           onClick={() => void handleInstallSkill(item.installCommand, item.id)}
-                          className={`h-8 px-3 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${secondaryBtn}`}
+                          className={`h-8 px-3 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 outline-none focus-visible:outline-none transition-colors cursor-pointer ${secondaryBtn}`}
                         >
                           Add
                         </button>
@@ -1042,8 +1003,6 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
               )}
             </>
           )}
-          {/* TAB: ANATOMY ISOMETRIC STUDIO */}
-          {activeTab === 'anatomy' && <AnatomyStudioPanel isDark={isDark} />}
           {/* TAB: MONID FREE TOOLS */}
           {activeTab === 'tools' && <MonidFreeToolsPanel isDark={isDark} compact />}
           {/* TAB: AGENTMEMORY & SMOLVM RUNTIME */}

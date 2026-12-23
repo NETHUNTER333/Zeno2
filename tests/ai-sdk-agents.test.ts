@@ -75,20 +75,27 @@ describe('Vercel AI SDK Tool Calling, Open-Standard Agent Skills, Composio MCP &
     const skillIds = installed.map((s) => s.id);
     expect(skillIds).toEqual(
       expect.arrayContaining([
+        'anatomy',
         'academic-deep-research',
         'workspace-calendar-gmail',
         'composio-mcp-integrations',
         'stem-exam-mastery',
-        'anti-ui-slop-audit',
+        'socratic-feynman-tutor',
+        'mindcase',
       ])
     );
 
-    // Install via CLI syntax: npx skills add anthropics/skills --skill frontend-design
+    const anatomyMatch = matchSkillsForPrompt('Create an isometric cutaway diagram of a token bucket');
+    expect(anatomyMatch.matchedSkills.some((s) => s.id === 'anatomy')).toBe(true);
+    expect(anatomyMatch.combinedInstructions).toContain('svg-render');
+
+    // Enable optional backend catalog skill: claim-fact-verifier
     const newlyInstalled = installAgentSkill({
-      commandOrRepo: 'npx skills add anthropics/skills --skill frontend-design',
+      commandOrRepo: 'kinich://skills/claim-fact-verifier',
+      skillName: 'claim-fact-verifier',
     });
-    expect(newlyInstalled.id).toBe('frontend-design');
-    expect(newlyInstalled.repository).toBe('anthropics/skills');
+    expect(newlyInstalled.id).toBe('claim-fact-verifier');
+    expect(newlyInstalled.repository).toBe('kinich-ai/backend-skills');
 
     // Match skills for a prompt mentioning calendar & gmail
     const match = matchSkillsForPrompt('Check my google calendar and gmail inbox for tomorrow exam');
@@ -96,9 +103,9 @@ describe('Vercel AI SDK Tool Calling, Open-Standard Agent Skills, Composio MCP &
     expect(match.combinedInstructions).toContain('workspace-calendar-gmail');
 
     // Toggle skill off and back on
-    const disabled = setAgentSkillEnabled('frontend-design', false);
+    const disabled = setAgentSkillEnabled('claim-fact-verifier', false);
     expect(disabled?.enabled).toBe(false);
-    const reEnabled = setAgentSkillEnabled('frontend-design', true);
+    const reEnabled = setAgentSkillEnabled('claim-fact-verifier', true);
     expect(reEnabled?.enabled).toBe(true);
   });
 
@@ -447,10 +454,10 @@ describe('Vercel AI SDK Tool Calling, Open-Standard Agent Skills, Composio MCP &
 
     const installRes = await request(app)
       .post('/api/agents/skills/install')
-      .send({ commandOrRepo: 'npx skills add uizze/uizze --skill anti-ui-slop' });
+      .send({ commandOrRepo: 'kinich://skills/study-note-synthesizer', skillName: 'study-note-synthesizer' });
     expect(installRes.status).toBe(200);
     expect(installRes.body.ok).toBe(true);
-    expect(installRes.body.skill.id).toBe('anti-ui-slop');
+    expect(installRes.body.skill.id).toBe('study-note-synthesizer');
 
     const statusRes = await request(app)
       .get('/api/agents/connectors/status')

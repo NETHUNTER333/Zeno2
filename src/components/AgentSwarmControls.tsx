@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, RotateCcw } from 'lucide-react';
+import { Clock, RotateCcw } from 'lucide-react';
 import {
   AGENT_SWARM_PRESETS,
   DEFAULT_AGENT_SWARM_CONFIG,
@@ -12,6 +12,7 @@ import {
 import { apiFetch } from '../lib/apiBase';
 import { getAuthHeaders } from '../lib/firebase';
 import { RangeSlider } from './ui/RangeSlider';
+import { DropdownSelect } from './ui/dropdown-select';
 
 interface AgentSwarmControlsProps {
   isDark: boolean;
@@ -114,9 +115,6 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
   const muted = isDark ? 'text-neutral-400' : 'text-neutral-500';
   const subtleText = isDark ? 'text-neutral-500' : 'text-neutral-400';
   const divider = isDark ? 'border-white/[0.07]' : 'border-black/[0.07]';
-  const selectTone = isDark
-    ? 'bg-white/[0.04] text-neutral-100 border-transparent hover:bg-white/[0.07] focus:border-white/25'
-    : 'bg-black/[0.04] text-neutral-950 border-transparent hover:bg-black/[0.06] focus:border-black/25';
 
   const renderToggle = (
     label: string,
@@ -135,8 +133,8 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
         aria-checked={checked}
         aria-label={label}
         onClick={onToggle}
-        className={`relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
-          isDark ? 'focus-visible:outline-white/40' : 'focus-visible:outline-black/40'
+        className={`relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer outline-none focus-visible:outline-none focus-visible:ring-2 ${
+          isDark ? 'focus-visible:ring-white/30' : 'focus-visible:ring-black/25'
         } ${
           checked
             ? isDark
@@ -184,7 +182,7 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
         <button
           type="button"
           onClick={() => commit(DEFAULT_AGENT_SWARM_CONFIG, 'Swarm controls reset')}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 outline-none focus-visible:outline-none transition-colors cursor-pointer ${
             isDark
               ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
               : 'text-neutral-500 hover:text-neutral-950 hover:bg-black/[0.05]'
@@ -211,7 +209,7 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
               type="button"
               aria-pressed={active}
               onClick={() => applyPreset(preset.id)}
-              className={`py-2.5 px-3 rounded-lg text-center transition-all duration-150 cursor-pointer min-w-0 ${
+              className={`py-2.5 px-3 rounded-lg text-center outline-none focus-visible:outline-none transition-all duration-150 cursor-pointer min-w-0 ${
                 active
                   ? activeTab
                   : `${muted} ${isDark ? 'hover:text-neutral-200' : 'hover:text-neutral-900'}`
@@ -313,7 +311,7 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
                   type="button"
                   aria-pressed={active}
                   onClick={() => commit({ citationStrictness: opt.id })}
-                  className={`h-8 px-2 rounded-lg text-xs font-medium whitespace-nowrap truncate cursor-pointer transition-all duration-150 ${
+                  className={`h-8 px-2 rounded-lg text-xs font-medium whitespace-nowrap truncate cursor-pointer outline-none focus-visible:outline-none transition-all duration-150 ${
                     active
                       ? activeTab
                       : `${muted} ${isDark ? 'hover:text-neutral-200' : 'hover:text-neutral-900'}`
@@ -326,26 +324,20 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
           </div>
         </div>
 
-        <label className="block space-y-2">
+        <div className="space-y-2">
           <span className="block text-[13px] font-medium">Source Recency</span>
-          <div className="relative">
-            <select
-              value={config.timeWindow}
-              onChange={(e) => commit({ timeWindow: e.target.value as ResearchTimeWindow })}
-              aria-label="Source Recency Window"
-              className={`w-full h-10 pl-3.5 pr-9 rounded-xl border text-xs font-medium outline-none appearance-none cursor-pointer transition-colors ${selectTone}`}
-            >
-              {TIME_WINDOWS.map((tw) => (
-                <option key={tw.id} value={tw.id}>
-                  {tw.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className={`pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 ${muted}`}
-            />
-          </div>
-        </label>
+          <DropdownSelect<ResearchTimeWindow>
+            value={config.timeWindow}
+            onChange={(nextVal) => commit({ timeWindow: nextVal })}
+            ariaLabel="Source Recency Window"
+            isDark={isDark}
+            icon={<Clock className={`size-3.5 ${muted}`} />}
+            options={TIME_WINDOWS.map((tw) => ({
+              value: tw.id,
+              label: tw.label,
+            }))}
+          />
+        </div>
       </div>
 
       {/* Coordination Switches */}

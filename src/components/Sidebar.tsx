@@ -77,6 +77,7 @@ interface SidebarProps {
   onOpenOnboarding?: () => void;
   onOpenGrowthHub?: (tab: 'discover' | 'vault' | 'weekly' | 'passes' | 'feedback') => void;
   onOpenPricing?: (highlightPlan?: 'free' | 'spark' | 'fire') => void;
+  onOpenHitaishi?: () => void;
   onSelectPinnedMessage?: (threadId: string, messageId: string, snippet: string) => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
@@ -311,6 +312,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenOnboarding,
   onOpenGrowthHub,
   onOpenPricing,
+  onOpenHitaishi,
   onSelectPinnedMessage,
   theme,
   onToggleTheme,
@@ -577,6 +579,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
           if (window.innerWidth < 768) onClose();
         },
       });
+      if (onOpenHitaishi) {
+        items.push({
+          id: 'action-hitaishi',
+          label: 'Hitaishi',
+          sublabel: 'Voice companions & live stage',
+          icon: (
+            <img
+              src="/hitaishi-assets/characters/n01/avatar.webp"
+              alt="Hitaishi"
+              className="w-4 h-4 rounded-full object-cover shrink-0"
+            />
+          ),
+          onClick: () => {
+            onOpenHitaishi();
+            if (window.innerWidth < 768) onClose();
+          },
+        });
+      }
 
       if (onOpenGrowthHub) {
         items.push({
@@ -721,6 +741,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onSelectPinnedMessage,
     onOpenGrowthHub,
     onOpenPricing,
+    onOpenHitaishi,
     onDeleteThread,
     onUpdateThreadTitle,
     onExportThread,
