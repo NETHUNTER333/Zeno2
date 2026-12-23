@@ -2006,10 +2006,10 @@ export default function App() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    // Detect Agent Squad mode (UI toggle or /agent, /research-agent, /study-agent, /council, /skill:<id> slash commands)
+    // Detect Agent Squad mode (UI toggle or /agent, /research-agent, /study-agent, /council, /anatomy, /skill:<id> slash commands)
     const slashAgentMatch = query
       .trim()
-      .match(/^\/(agent|research-agent|study-agent|council|skill:[a-z0-9_-]+)\b\s*([\s\S]*)$/i);
+      .match(/^\/(agent|research-agent|study-agent|council|anatomy|skill:[a-z0-9_-]+)\b\s*([\s\S]*)$/i);
     const explicitSkillFromSlash =
       slashAgentMatch && slashAgentMatch[1].toLowerCase().startsWith('skill:')
         ? [slashAgentMatch[1].toLowerCase().slice('skill:'.length)]
@@ -2021,6 +2021,8 @@ export default function App() {
         ? 'study'
         : slashAgentMatch[1].toLowerCase() === 'council'
         ? 'council'
+        : slashAgentMatch[1].toLowerCase() === 'anatomy'
+        ? 'anatomy'
         : 'auto'
       : agentMode;
 
@@ -2090,6 +2092,19 @@ export default function App() {
           });
 
         const composioCfg = getComposioSessionConfig();
+        if (resolvedAgentMode === 'anatomy' && baseAgentPrompt) {
+          fetch(`/api/media/more-images?q=${encodeURIComponent(`${baseAgentPrompt} diagram`)}&offset=0&limit=4`)
+            .then((r) => r.json())
+            .then((imgData) => {
+              if (!controller.signal.aborted && Array.isArray(imgData?.images) && imgData.images.length > 0) {
+                patchOrchestratedMessage((m) => ({
+                  ...m,
+                  images: imgData.images,
+                }));
+              }
+            })
+            .catch(() => {});
+        }
         const resp = await fetchKinichApi('/api/agents/orchestrate', {
           method: 'POST',
           headers: authHeaders,
@@ -2099,7 +2114,9 @@ export default function App() {
             mode: resolvedAgentMode,
             stream: true,
             selectedModel: requestedModelId,
-            activeSkillIds: explicitSkillFromSlash,
+            activeSkillIds:
+              explicitSkillFromSlash ||
+              (resolvedAgentMode === 'anatomy' ? ['anatomy'] : undefined),
             composioMcpUrl: composioCfg.mcpUrl,
             composioApiKey: composioCfg.apiKey || undefined,
             history: historyPayload,
@@ -2815,14 +2832,33 @@ export default function App() {
       return;
     }
 
-    // If Agent Squad mode is active, regenerate via Agent Squad with live AgentRuns trace (never regular Thinking pill)
+    // If Agent Squad mode (or /anatomy, /council, etc. slash command) is active, regenerate via Agent Squad
     const regenTargetUser = [...contextMessages].reverse().find((m) => m.role === 'user');
-    const regenPromptText = regenTargetUser ? stripInjectedClockNote(regenTargetUser.content).trim() : '';
+    const rawRegenPrompt = regenTargetUser ? stripInjectedClockNote(regenTargetUser.content).trim() : '';
+    const regenSlashMatch = rawRegenPrompt.match(
+      /^\/(agent|research-agent|study-agent|council|anatomy|skill:[a-z0-9_-]+)\b\s*([\s\S]*)$/i
+    );
+    const regenSkillFromSlash =
+      regenSlashMatch && regenSlashMatch[1].toLowerCase().startsWith('skill:')
+        ? [regenSlashMatch[1].toLowerCase().slice('skill:'.length)]
+        : undefined;
+    const effectiveRegenAgentMode: AgentOrchestrationMode | null = regenSlashMatch
+      ? regenSlashMatch[1].toLowerCase() === 'research-agent'
+        ? 'research'
+        : regenSlashMatch[1].toLowerCase() === 'study-agent'
+        ? 'study'
+        : regenSlashMatch[1].toLowerCase() === 'council'
+        ? 'council'
+        : regenSlashMatch[1].toLowerCase() === 'anatomy'
+        ? 'anatomy'
+        : 'auto'
+      : agentMode;
+    const regenPromptText = (regenSlashMatch?.[2]?.trim() || rawRegenPrompt).trim();
 
-    if (agentMode && regenPromptText) {
+    if (effectiveRegenAgentMode && regenPromptText) {
       const requestedModelId = targetModel.geminiModel || targetModel.id;
       const initialTrace: AgentOrchestrationTrace = {
-        mode: agentMode,
+        mode: effectiveRegenAgentMode,
         status: 'running',
         selectedModelRequested: requestedModelId,
         totalSteps: 0,
@@ -2878,15 +2914,31 @@ export default function App() {
             content: stripInjectedClockNote(m.content).slice(0, 1500),
           }));
         const composioCfg = getComposioSessionConfig();
+        if (effectiveRegenAgentMode === 'anatomy' && regenPromptText) {
+          fetch(`/api/media/more-images?q=${encodeURIComponent(`${regenPromptText} diagram`)}&offset=0&limit=4`)
+            .then((r) => r.json())
+            .then((imgData) => {
+              if (!controller.signal.aborted && Array.isArray(imgData?.images) && imgData.images.length > 0) {
+                patchRegenAgentMsg((m) => ({
+                  ...m,
+                  images: imgData.images,
+                }));
+              }
+            })
+            .catch(() => {});
+        }
         const resp = await fetchKinichApi('/api/agents/orchestrate', {
           method: 'POST',
           headers: authHeaders,
           signal: controller.signal,
           body: JSON.stringify({
             prompt: regenPromptText,
-            mode: agentMode,
+            mode: effectiveRegenAgentMode,
             stream: true,
             selectedModel: requestedModelId,
+            activeSkillIds:
+              regenSkillFromSlash ||
+              (effectiveRegenAgentMode === 'anatomy' ? ['anatomy'] : undefined),
             composioMcpUrl: composioCfg.mcpUrl,
             composioApiKey: composioCfg.apiKey || undefined,
             history: historyPayload,
@@ -3305,6 +3357,289 @@ export default function App() {
       return;
     }
 
+    const editSlashMatch = query
+      .trim()
+      .match(/^\/(agent|research-agent|study-agent|council|anatomy|skill:[a-z0-9_-]+)\b\s*([\s\S]*)$/i);
+    const editSkillFromSlash =
+      editSlashMatch && editSlashMatch[1].toLowerCase().startsWith('skill:')
+        ? [editSlashMatch[1].toLowerCase().slice('skill:'.length)]
+        : undefined;
+    const editAgentMode: AgentOrchestrationMode | null = editSlashMatch
+      ? editSlashMatch[1].toLowerCase() === 'research-agent'
+        ? 'research'
+        : editSlashMatch[1].toLowerCase() === 'study-agent'
+        ? 'study'
+        : editSlashMatch[1].toLowerCase() === 'council'
+        ? 'council'
+        : editSlashMatch[1].toLowerCase() === 'anatomy'
+        ? 'anatomy'
+        : 'auto'
+      : agentMode;
+
+    if (editAgentMode) {
+      const baseEditPrompt = (editSlashMatch?.[2]?.trim() || query).trim();
+      const requestedModelId = selectedModel.geminiModel || selectedModel.id;
+      const initialTrace: AgentOrchestrationTrace = {
+        mode: editAgentMode,
+        status: 'running',
+        selectedModelRequested: requestedModelId,
+        totalSteps: 0,
+        activatedSkills: [],
+        callbacksTrace: [],
+        handoffs: [],
+        toolCalls: [],
+      };
+      setThreads((prev) =>
+        prev.map((t) => {
+          if (t.id !== currentThreadId) return t;
+          const newMessages = [...t.messages];
+          newMessages[userIdx] = updatedUserMsg;
+          const editedAssistant: ChatMessageType = {
+            ...(nextMsg && nextMsg.role === 'assistant'
+              ? nextMsg
+              : { id: targetAssistantId, role: 'assistant' as const, timestamp: Date.now() }),
+            content: '',
+            isStreaming: true,
+            sources: undefined,
+            images: undefined,
+            personaWiki: undefined,
+            videos: undefined,
+            arxivPapers: undefined,
+            githubRepos: undefined,
+            xPosts: undefined,
+            searchQueries: undefined,
+            toolsUsed: undefined,
+            timing: undefined,
+            modelUsed: `Kinich Agent Squad · ${selectedModel.name}`,
+            orchestrationTrace: initialTrace,
+          };
+          if (nextMsg && nextMsg.role === 'assistant') {
+            newMessages[userIdx + 1] = editedAssistant;
+          } else {
+            newMessages.splice(userIdx + 1, 0, editedAssistant);
+          }
+          return { ...t, messages: newMessages };
+        })
+      );
+
+      setIsRunning(true);
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      const patchEditAgentMsg = (updater: (msg: ChatMessageType) => ChatMessageType) => {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === currentThreadId
+              ? {
+                  ...t,
+                  messages: t.messages.map((m) => (m.id === targetAssistantId ? updater(m) : m)),
+                }
+              : t
+          )
+        );
+      };
+
+      try {
+        const authHeaders = await getAuthHeaders();
+        const historyPayload = activeThread.messages
+          .slice(0, userIdx)
+          .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
+          .slice(-8)
+          .map((m) => ({
+            role: m.role as 'user' | 'assistant',
+            content: stripInjectedClockNote(m.content).slice(0, 1500),
+          }));
+        const composioCfg = getComposioSessionConfig();
+        if (editAgentMode === 'anatomy' && baseEditPrompt) {
+          fetch(`/api/media/more-images?q=${encodeURIComponent(`${baseEditPrompt} diagram`)}&offset=0&limit=4`)
+            .then((r) => r.json())
+            .then((imgData) => {
+              if (!controller.signal.aborted && Array.isArray(imgData?.images) && imgData.images.length > 0) {
+                patchEditAgentMsg((m) => ({ ...m, images: imgData.images }));
+              }
+            })
+            .catch(() => {});
+        }
+        const resp = await fetchKinichApi('/api/agents/orchestrate', {
+          method: 'POST',
+          headers: authHeaders,
+          signal: controller.signal,
+          body: JSON.stringify({
+            prompt: baseEditPrompt,
+            mode: editAgentMode,
+            stream: true,
+            selectedModel: requestedModelId,
+            activeSkillIds:
+              editSkillFromSlash || (editAgentMode === 'anatomy' ? ['anatomy'] : undefined),
+            composioMcpUrl: composioCfg.mcpUrl,
+            composioApiKey: composioCfg.apiKey || undefined,
+            history: historyPayload,
+            vaultItems: KnowledgeVaultStore.getAll().slice(0, 30),
+            agentMemory: Object.values(AgentMemoryStore.getAllMemories()).flat().slice(0, 20),
+            preferredLanguage: UserAccountStore.getPersonalization().preferredLanguage || 'English',
+          }),
+        });
+
+        if (!resp.ok || !resp.body) {
+          const errJson = await resp.json().catch(() => ({}));
+          throw new Error(errJson?.error || `Agent orchestration failed (HTTP ${resp.status})`);
+        }
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let receivedDone = false;
+        let receivedText = false;
+
+        const applyEditSse = (eventName: string, payload: any) => {
+          if (eventName === 'done') {
+            receivedDone = true;
+            if (typeof payload?.text === 'string' && payload.text.trim()) receivedText = true;
+          } else if (eventName === 'text_delta' && typeof payload?.delta === 'string' && payload.delta.trim()) {
+            receivedText = true;
+          }
+          patchEditAgentMsg((m) => {
+            const prevTrace: AgentOrchestrationTrace = m.orchestrationTrace || initialTrace;
+            if (eventName === 'orchestrator_start') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  runId: payload?.runId,
+                  status: 'running',
+                  activatedSkills: Array.isArray(payload?.activatedSkills) ? payload.activatedSkills : prevTrace.activatedSkills,
+                },
+              };
+            }
+            if (eventName === 'agent_handoff') {
+              const exists = prevTrace.handoffs.some((h) => h.id === payload?.id);
+              const nextHandoffs = exists
+                ? prevTrace.handoffs.map((h) => (h.id === payload.id ? { ...h, ...payload } : h))
+                : [...prevTrace.handoffs, payload];
+              return { ...m, orchestrationTrace: { ...prevTrace, handoffs: nextHandoffs } };
+            }
+            if (eventName === 'tool_call_start') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  toolCalls: [
+                    ...prevTrace.toolCalls,
+                    { id: payload.id, agentId: payload.agentId, agentName: payload.agentName, toolName: payload.toolName, argsPreview: payload.argsPreview || '', status: 'running' },
+                  ],
+                },
+              };
+            }
+            if (eventName === 'tool_call_result') {
+              return {
+                ...m,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  toolCalls: prevTrace.toolCalls.map((tc) =>
+                    tc.id === payload.id
+                      ? { ...tc, status: payload.status || 'completed', durationMs: payload.durationMs, resultPreview: payload.resultPreview, error: payload.error }
+                      : tc
+                  ),
+                },
+              };
+            }
+            if (eventName === 'verification') {
+              return { ...m, orchestrationTrace: { ...prevTrace, verification: payload } };
+            }
+            if (eventName === 'text_delta') {
+              return { ...m, content: `${m.content || ''}${payload?.delta || ''}` };
+            }
+            if (eventName === 'done') {
+              return {
+                ...m,
+                content: payload?.text || m.content,
+                sources: Array.isArray(payload?.sources) && payload.sources.length > 0 ? payload.sources : m.sources,
+                isStreaming: false,
+                modelUsed: payload?.modelUsed ? `Agent Squad · ${payload.modelUsed}` : m.modelUsed,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  status: 'completed',
+                  selectedModelRequested: payload?.selectedModelRequested ?? prevTrace.selectedModelRequested,
+                  modelUsed: payload?.modelUsed,
+                  providerUsed: payload?.providerUsed,
+                  totalSteps: payload?.totalSteps ?? prevTrace.totalSteps,
+                  totalTokens: payload?.totalTokens,
+                  durationMs: payload?.durationMs,
+                  handoffs: Array.isArray(payload?.handoffs) ? payload.handoffs : prevTrace.handoffs,
+                  toolCalls: Array.isArray(payload?.toolCalls) ? payload.toolCalls : prevTrace.toolCalls,
+                  verification: payload?.verification ?? prevTrace.verification,
+                  pendingApproval: payload?.pendingApproval ?? prevTrace.pendingApproval,
+                },
+              };
+            }
+            if (eventName === 'error') {
+              return {
+                ...m,
+                content: m.content || payload?.error || 'Agent orchestration failed.',
+                isStreaming: false,
+                orchestrationTrace: {
+                  ...prevTrace,
+                  status: 'error',
+                  error: payload?.error,
+                  handoffs: prevTrace.handoffs.map((h) => (h.status === 'running' ? { ...h, status: 'error', summary: payload?.error || 'Stopped' } : h)),
+                  toolCalls: prevTrace.toolCalls.map((tc) => (tc.status === 'running' ? { ...tc, status: 'error', error: payload?.error || 'Stopped' } : tc)),
+                },
+              };
+            }
+            return m;
+          });
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            const lines = frame.split('\n');
+            let eventName = 'message';
+            let dataStr = '';
+            for (const line of lines) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+            }
+            if (!dataStr) continue;
+            try {
+              applyEditSse(eventName, JSON.parse(dataStr));
+            } catch {}
+          }
+        }
+
+        patchEditAgentMsg((m) => {
+          const incompleteDrop = !receivedDone && !receivedText && !(m.content && m.content.trim());
+          return {
+            ...m,
+            content: incompleteDrop ? 'The agent stream disconnected before finishing. Please try again.' : m.content,
+            isStreaming: false,
+            orchestrationTrace: m.orchestrationTrace
+              ? {
+                  ...m.orchestrationTrace,
+                  status: incompleteDrop ? 'error' : m.orchestrationTrace.status === 'running' ? 'completed' : m.orchestrationTrace.status,
+                }
+              : undefined,
+          };
+        });
+      } catch (err: any) {
+        const errMsg = err?.name === 'AbortError' ? '_Agent orchestration paused._' : err?.message || 'Agent orchestration failed.';
+        patchEditAgentMsg((m) => ({
+          ...m,
+          content: m.content || errMsg,
+          isStreaming: false,
+          orchestrationTrace: m.orchestrationTrace ? { ...m.orchestrationTrace, status: 'error', error: errMsg } : undefined,
+        }));
+      } finally {
+        setIsRunning(false);
+        abortControllerRef.current = null;
+      }
+      return;
+    }
+
     setThreads((prev) =>
       prev.map((t) => {
         if (t.id !== currentThreadId) return t;
@@ -3325,6 +3660,7 @@ export default function App() {
             searchQueries: undefined,
             toolsUsed: undefined,
             timing: undefined,
+            orchestrationTrace: undefined,
           };
         } else {
           newMessages.splice(userIdx + 1, 0, {
@@ -3651,8 +3987,16 @@ export default function App() {
           ) : (
             /* Main Chat Canvas */
             <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative z-10">
-              {/* Clean Flat Top Controls (Sidebar toggle, Model Picker, Study Studio & New Chat) */}
-              <div className="absolute top-[max(0.5rem,env(safe-area-inset-top))] lg:top-3.5 left-3 right-3 sm:left-4 sm:right-4 lg:left-6 lg:right-6 z-30 flex items-center justify-between gap-2 pointer-events-none">
+              {/* Clean Flat Top Controls (Sidebar toggle, Study Studio & New Chat) */}
+              <div
+                className={
+                  isThreadEmpty
+                    ? 'absolute top-[max(0.5rem,env(safe-area-inset-top))] lg:top-3.5 left-3 right-3 sm:left-4 sm:right-4 lg:left-6 lg:right-6 z-30 flex items-center justify-between gap-2 pointer-events-none'
+                    : `relative z-30 shrink-0 px-3 sm:px-4 lg:px-6 pt-[max(0.5rem,env(safe-area-inset-top))] lg:pt-3 pb-2 flex items-center justify-between gap-2 border-b ${
+                        isDark ? 'border-white/[0.06]' : 'border-black/[0.05]'
+                      }`
+                }
+              >
                 <button
                   onClick={() => setIsSidebarOpen(!isSidebarOpen)}
                   className={`pointer-events-auto size-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
@@ -3888,7 +4232,7 @@ export default function App() {
                 <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative">
                   {/* Scrollable Messages Viewport with bottom padding so content flows beneath the floating composer */}
                   <div ref={messagesContainerRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3 sm:px-4 lg:px-8 pb-36 scrollbar-thin">
-                    <div className="pt-14 sm:pt-16 pb-3 max-w-3xl lg:max-w-[50rem] xl:max-w-[54rem] 2xl:max-w-[58rem] mx-auto w-full min-w-0">
+                    <div className="pt-3 sm:pt-4 pb-3 max-w-3xl lg:max-w-[50rem] xl:max-w-[54rem] 2xl:max-w-[58rem] mx-auto w-full min-w-0">
 
                       {/* Shared Public Thread Read-Only Snapshot Banner */}
                       {sharedBannerId && activeThread && (

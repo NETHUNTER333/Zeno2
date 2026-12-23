@@ -34,14 +34,14 @@ export const MessageScroller: React.FC<MessageScrollerProps> = ({
   if (!isVisible) return null;
 
   return (
-    <div className="absolute bottom-20 right-6 z-30 animate-in fade-in slide-in-from-bottom-2 duration-150">
+    <div className="absolute bottom-[104px] sm:bottom-[110px] right-4 sm:right-6 z-30 animate-in fade-in slide-in-from-bottom-2 duration-150">
       <button
         type="button"
         onClick={onScrollToBottom}
-        className={`relative flex items-center gap-1.5 px-3 py-2 rounded-full border backdrop-blur-2xl backdrop-saturate-150 text-xs font-medium transition-all active:scale-95 cursor-pointer ${
+        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium transition-all active:scale-95 cursor-pointer ${
           isDark
-            ? 'bg-neutral-900/55 hover:bg-neutral-800/70 border-white/[0.16] text-white shadow-[0_8px_32px_rgba(0,0,0,0.6)]'
-            : 'bg-white/65 hover:bg-white/85 border-black/[0.1] text-black shadow-[0_8px_32px_rgba(0,0,0,0.12)]'
+            ? 'bg-[#1a1b20] hover:bg-[#23252c] border-white/[0.16] text-white shadow-[0_8px_28px_rgba(0,0,0,0.65)]'
+            : 'bg-white hover:bg-neutral-50 border-black/[0.14] text-neutral-900 shadow-[0_6px_24px_rgba(0,0,0,0.14)]'
         }`}
         title="Scroll to latest messages"
         aria-label="Scroll to bottom"

@@ -42,6 +42,7 @@ const DEFAULT_AGENT_OPTIONS: PromptInputAgentOption[] = [
   { id: "research", label: "Research" },
   { id: "study", label: "Study" },
   { id: "council", label: "Council" },
+  { id: "anatomy", label: "Anatomy" },
 ];
 
 function AgentModeIcon({
@@ -109,6 +110,36 @@ function AgentModeIcon({
             strokeWidth="1.85"
             strokeLinecap="round"
           />
+        </svg>
+      );
+    case "anatomy":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cn(base, "text-indigo-500")} aria-hidden="true">
+          <path
+            d="M12 3.4 20 7.8 12 12.2 4 7.8Z"
+            fill="currentColor"
+            fillOpacity="0.24"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M4 7.8v8.4l8 4.4v-8.4"
+            fill="currentColor"
+            fillOpacity="0.12"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M20 7.8v8.4l-8 4.4"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="12" cy="7.8" r="1.35" fill="currentColor" />
         </svg>
       );
     default:
@@ -533,6 +564,10 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
     const activeAgentOption =
       agentOptions.find((a) => a.id === activeAgentMode) || agentOptions[0];
     const agentTriggerLabel = activeAgentMode ? activeAgentOption.label : "Agent";
+    const effectivePlaceholder =
+      activeAgentMode === "anatomy"
+        ? "Ask for an isometric cutaway, schematic, or interactive diagram..."
+        : placeholder;
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const internalContainerRef = useRef<HTMLDivElement>(null);
@@ -1003,7 +1038,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                   setIsAgentSelectOpen(false);
                 }
               }}
-              placeholder={placeholder}
+              placeholder={effectivePlaceholder}
               aria-label="Prompt"
               disabled={isRecording}
               style={{
@@ -1043,7 +1078,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
               )}
               aria-label="Open prompt input"
             >
-              {placeholder}
+              {effectivePlaceholder}
             </button>
 
             {/* Bottom Actions Wrapper */}

@@ -447,6 +447,10 @@ describe('Vercel AI SDK Tool Calling, Open-Standard Agent Skills, Composio MCP &
       ])
     );
 
+    expect(regRes.body.modes.map((m: any) => m.id)).toEqual(
+      expect.arrayContaining(['auto', 'research', 'study', 'council', 'anatomy'])
+    );
+
     const skillsRes = await request(app).get('/api/agents/skills');
     expect(skillsRes.status).toBe(200);
     expect(skillsRes.body.ok).toBe(true);
@@ -467,6 +471,9 @@ describe('Vercel AI SDK Tool Calling, Open-Standard Agent Skills, Composio MCP &
     expect(statusRes.body.composioMcp.endpoint).toBe('https://connect.composio.dev/mcp');
 
     const snapshot = getAiSdkOrchestratorRegistry();
-    expect(snapshot.modes.length).toBe(4);
+    expect(snapshot.modes.length).toBe(5);
+
+    const explicitAnatomy = matchSkillsForPrompt('Explain how a turbojet engine works', ['anatomy']);
+    expect(explicitAnatomy.matchedSkills.some((s) => s.id === 'anatomy')).toBe(true);
   });
 });

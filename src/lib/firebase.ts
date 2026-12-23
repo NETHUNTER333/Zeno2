@@ -287,9 +287,27 @@ export async function deleteChatThreadFromFirestore(threadId: string) {
 export async function clearAllChatThreadsFromFirestore(threadIds: string[]) {
   const user = auth.currentUser;
   if (!user) return;
-  for (const tid of threadIds) {
-    await deleteChatThreadFromFirestore(tid);
+  const colPath = `users/${user.uid}/threads`;
+  const allIds = new Set(
+    threadIds
+      .map((id) => String(id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128))
+      .filter(Boolean)
+  );
+  try {
+    const q = query(
+      collection(db, 'users', user.uid, 'threads'),
+      where('userId', '==', user.uid)
+    );
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      allIds.add(d.id);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
   }
+  await Promise.all(
+    Array.from(allIds).map((tid) => deleteChatThreadFromFirestore(tid))
+  );
 }
 
 export async function saveBookmarkToFirestore(bookmark: {

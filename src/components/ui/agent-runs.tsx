@@ -185,6 +185,8 @@ export function buildTraceAgentRuns(trace: AgentOrchestrationTrace): AgentRun[] 
         ? "Research Supervisor"
         : trace.mode === "council"
         ? "Council Supervisor"
+        : trace.mode === "anatomy"
+        ? "Anatomy Architect"
         : "Supervisor",
     status: isSupervisorRunning
       ? "running"
@@ -200,7 +202,9 @@ export function buildTraceAgentRuns(trace: AgentOrchestrationTrace): AgentRun[] 
         }`,
     error: isError && handoffCount === 0 ? cleanOneLineText(trace.error || "", "Agent run did not complete") : undefined,
     startedAt: baseStarted,
-    endedAt: isSupervisorRunning ? undefined : baseStarted + 1000,
+    endedAt: isSupervisorRunning
+      ? undefined
+      : baseStarted + (handoffCount === 0 ? effectiveDuration : 1000),
   });
 
   // 2. Internal Agent Handoffs (deduplicated with trace.verification)
@@ -260,9 +264,12 @@ export function buildTraceAgentRuns(trace: AgentOrchestrationTrace): AgentRun[] 
   } else if (!isRunning && !isError) {
     runs.push({
       id: `specialist-${traceKey}`,
-      name: "Researcher",
+      name: trace.mode === "anatomy" ? "Anatomy Illustrator" : "Researcher",
       status: "done",
-      step: "Completed grounded synthesis",
+      step:
+        trace.mode === "anatomy"
+          ? "Generated 4-tone isometric diagram"
+          : "Completed grounded synthesis",
       startedAt: baseStarted + 200,
       endedAt: baseStarted + effectiveDuration,
     });
@@ -425,6 +432,11 @@ const SQUAD_MODES: {
     id: "council",
     label: "Council",
     subtitle: "Parallel multi-agent synthesis with claim verification",
+  },
+  {
+    id: "anatomy",
+    label: "Anatomy",
+    subtitle: "4-tone 30° isometric SVG cutaways & interactive schematics",
   },
 ];
 

@@ -338,7 +338,7 @@ export interface ChatMessage {
   orchestrationTrace?: AgentOrchestrationTrace;
 }
 
-export type AgentOrchestrationMode = 'auto' | 'research' | 'study' | 'council';
+export type AgentOrchestrationMode = 'auto' | 'research' | 'study' | 'council' | 'anatomy';
 
 export interface AgentToolCallTrace {
   id: string;

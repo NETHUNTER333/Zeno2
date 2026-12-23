@@ -583,15 +583,17 @@ export function matchSkillsForPrompt(
   combinedInstructions: string;
   recommendedTools: string[];
 } {
-  const allEnabled = loadInstalledAgentSkills().filter((s) => s.enabled);
+  const allInstalled = loadInstalledAgentSkills();
   const lowerPrompt = (prompt || '').toLowerCase();
   const explicitSet = new Set((explicitSkillIds || []).map((id) => id.toLowerCase().trim()));
 
   const scored: Array<{ skill: AgentSkillDefinition; score: number }> = [];
 
-  for (const skill of allEnabled) {
+  for (const skill of allInstalled) {
+    const isExplicit = explicitSet.has(skill.id.toLowerCase()) || explicitSet.has(skill.name.toLowerCase());
+    if (!skill.enabled && !isExplicit) continue;
     let score = 0;
-    if (explicitSet.has(skill.id) || explicitSet.has(skill.name.toLowerCase())) {
+    if (isExplicit) {
       score += 100;
     }
     if (

@@ -42,12 +42,19 @@ import {
   type AgentSkillDefinition,
 } from './agentSkillsAndMcp';
 import { getServerFirestoreAdapter, SERVER_COLLECTIONS } from './firestorePersistence';
+import {
+  buildBlueprintBreakdownBullets,
+  compileBlueprintToInteractiveHtml,
+  compileBlueprintToSvg,
+  extractBlueprintJson,
+  normalizeBlueprint,
+} from './isometricBlueprintCompiler';
 
 // ============================================================================
 // TYPES & INTERNAL AGENT REGISTRY
 // ============================================================================
 
-export type OrchestrationMode = 'auto' | 'research' | 'study' | 'council';
+export type OrchestrationMode = 'auto' | 'research' | 'study' | 'council' | 'anatomy';
 
 export type InternalAgentId =
   | 'supervisor'
@@ -545,6 +552,8 @@ interface RunSpecialistOptions<TOOLS extends ToolSet> {
   callbacks?: OrchestrationLifecycleCallbacks;
   toolCalls: ToolCallTraceEntry[];
   candidatesOverride?: AiSdkModelCandidate[];
+  skipResearchSynthesis?: boolean;
+  timeoutMs?: number;
 }
 
 interface SpecialistExecutionOutcome {
@@ -963,7 +972,10 @@ async function runSpecialistToolLoop<TOOLS extends ToolSet>(
       } as any);
 
       const candidateController = new AbortController();
-      const candidateTimeout = setTimeout(() => candidateController.abort(), 7_500);
+      const candidateTimeout = setTimeout(
+        () => candidateController.abort(),
+        opts.timeoutMs || 7_500
+      );
       const onParentAbort = () => candidateController.abort();
       opts.abortSignal?.addEventListener('abort', onParentAbort, { once: true });
 
@@ -1161,26 +1173,37 @@ async function runSpecialistToolLoop<TOOLS extends ToolSet>(
     });
 
     const isResearchSynthesis =
-      opts.agentId === 'researcher' || opts.agentId === 'supervisor';
+      !opts.skipResearchSynthesis &&
+      (opts.agentId === 'researcher' || opts.agentId === 'supervisor');
     const synthesisInstruction = isResearchSynthesis
       ? `${opts.instructions}\n\nWrite a complete, thorough, well-structured answer in clean Markdown with inline citations [1], [2]. Do not just list raw search snippets and never cut off mid-sentence.`
       : opts.instructions;
 
+    const firstAttemptStarted = Date.now();
     let bridgeRes = await callAgentLlm({
       systemPrompt: synthesisInstruction,
       prompt: enrichedPrompt || 'Complete the specialist agent task.',
       preferredProvider: opts.selectedModel,
-      timeoutMs: opts.agentId === 'verifier' ? 5_500 : isResearchSynthesis ? 18_000 : 12_000,
+      timeoutMs:
+        opts.timeoutMs ||
+        (opts.agentId === 'verifier' ? 5_500 : isResearchSynthesis ? 18_000 : 12_000),
       isResearch: isResearchSynthesis,
     });
+    const firstAttemptElapsed = Date.now() - firstAttemptStarted;
 
-    // Fast hedged retry on flm/auto if the selected gateway timed out or returned empty
-    if (!bridgeRes || !bridgeRes.text || !bridgeRes.text.trim()) {
+    // Fast hedged retry on flm/auto if the selected gateway failed quickly or returned empty
+    if (
+      (!bridgeRes || !bridgeRes.text || !bridgeRes.text.trim()) &&
+      opts.selectedModel !== 'flm/auto' &&
+      (!opts.skipResearchSynthesis || firstAttemptElapsed < 20_000)
+    ) {
       bridgeRes = await callAgentLlm({
         systemPrompt: synthesisInstruction,
         prompt: enrichedPrompt || 'Complete the specialist agent task.',
         preferredProvider: 'flm/auto',
-        timeoutMs: opts.agentId === 'verifier' ? 5_000 : isResearchSynthesis ? 14_000 : 10_000,
+        timeoutMs:
+          opts.timeoutMs ||
+          (opts.agentId === 'verifier' ? 5_000 : isResearchSynthesis ? 14_000 : 10_000),
         isResearch: isResearchSynthesis,
       });
     }
@@ -1237,9 +1260,9 @@ async function runSpecialistToolLoop<TOOLS extends ToolSet>(
     }
   }
 
-  if (candidates.length === 0 && !lastError) {
+  if ((effectiveCandidates.length === 0 || candidates.length === 0) && !lastError) {
     throw new Error(
-      'No healthy AI provider is currently available. Please verify your API key in Settings > Secrets.'
+      'No healthy AI provider responded in time. Please retry or select another model.'
     );
   }
 
@@ -1284,7 +1307,11 @@ export async function runMultiAgentOrchestration(
   };
 
   // 1. Match open-standard SKILL.md Agent Skills for this prompt
-  const skillMatch = matchSkillsForPrompt(input.prompt, input.activeSkillIds);
+  const effectiveActiveSkillIds =
+    mode === 'anatomy'
+      ? Array.from(new Set([...(input.activeSkillIds || []), 'anatomy']))
+      : input.activeSkillIds;
+  const skillMatch = matchSkillsForPrompt(input.prompt, effectiveActiveSkillIds);
   const activatedSkills: ActivatedSkillSummary[] = skillMatch.matchedSkills.map((s) => ({
     id: s.id,
     name: s.name,
@@ -1733,6 +1760,245 @@ export async function runMultiAgentOrchestration(
       verification = await runSafeVerifier(
         'supervisor',
         `Audit this council synthesis for accuracy and source alignment:\n\n${finalText.slice(0, 2400)}`
+      );
+    } else if (mode === 'anatomy') {
+      const priorHistory = input.history || [];
+      const wantsInteractiveGenUi = /\b(interactive|generative-ui|slider|sliders|live controls|simulation|animate)\b/i.test(
+        input.prompt
+      );
+      const wantsExplodedView = /\b(explode|exploded|separate|apart|exploded view)\b/i.test(
+        input.prompt
+      );
+      const wantsDeepCallouts = /\b(deepen|sub-component|signal flow|detailed|more detail)\b/i.test(
+        input.prompt
+      );
+
+      const recentTurns = priorHistory.slice(-4).map((m) => {
+        if (m.role === 'assistant') {
+          const titleMatch = m.content.match(/aria-label=["']([^"']+)["']/i);
+          const stripped = m.content
+            .replace(/```(?:svg-render|language-svg|svg|generative-ui|open-generative-ui)[\s\S]*?(?:```|$)/gi, titleMatch ? `[Previous Diagram: "${titleMatch[1]}"]` : '[Previous Isometric Diagram]')
+            .replace(/<svg[\s\S]*?<\/svg>/gi, titleMatch ? `[Previous Diagram: "${titleMatch[1]}"]` : '[Previous Isometric Diagram]')
+            .trim();
+          return {
+            role: m.role,
+            content: stripped.slice(0, 800),
+          };
+        }
+        return {
+          role: m.role,
+          content: m.content.slice(0, 400),
+        };
+      });
+      const relevantHistory: ModelMessage[] = recentTurns;
+
+      const priorContextHint =
+        relevantHistory.length > 0
+          ? ` (Context: ${relevantHistory
+              .slice(-2)
+              .map((h) =>
+                String(typeof h.content === 'string' ? h.content : '')
+                  .replace(/\s+/g, ' ')
+                  .slice(0, 120)
+              )
+              .join(' | ')})`
+          : '';
+
+      const layerTargetCount = wantsDeepCallouts ? '6 to 8' : '4 to 6';
+      const anatomySystemInstructions = [
+        `[ANATOMY_BLUEPRINT_JSON]`,
+        `You are Kinich's Anatomy Isometric Architect. Break down the requested machine, semiconductor, biological organ, or physical system into a strict JSON blueprint for our 30° isometric 4-tone renderer.`,
+        `Interpret casual phrasing or typos naturally (e.g., "transcister chips" = MOSFET / FinFET Transistor Chip Cutaway).`,
+        `Output ONLY valid JSON (no prose before or after) matching this exact schema:`,
+        `{`,
+        `  "title": "Concise Technical Title",`,
+        `  "subtitle": "Short Material / System Architecture Tag",`,
+        `  "exploded": ${wantsExplodedView ? 'true' : 'false'},`,
+        `  "layers": [`,
+        `    {`,
+        `      "id": "kebab-id",`,
+        `      "label": "1-3 Word Label",`,
+        `      "detail": "Concise 1-sentence engineering explanation of role & physics.",`,
+        `      "palette": "silicon|oxide|copper|gold|emerald|crimson|steel|violet",`,
+        `      "shape": "slab|cutaway_block|ridge|wells|pins|core|fins",`,
+        `      "thickness": 1.2,`,
+        `      "widthRatio": 0.95,`,
+        `      "depthRatio": 0.9,`,
+        `      "hasSignalFlow": false`,
+        `    }`,
+        `  ]${wantsInteractiveGenUi ? ',' : ''}`,
+        ...(wantsInteractiveGenUi
+          ? [
+              `  "controls": [`,
+              `    {`,
+              `      "id": "primary-param",`,
+              `      "label": "Domain Parameter (e.g. Gate Voltage)",`,
+              `      "unit": "V",`,
+              `      "min": 0,`,
+              `      "max": 5,`,
+              `      "step": 0.1,`,
+              `      "defaultValue": 3.2,`,
+              `      "effect": "flow_intensity|cutaway_depth|explode"`,
+              `    }`,
+              `  ]`,
+            ]
+          : []),
+        `}`,
+        `RULES: Order "layers" STRICTLY from BOTTOM physical layer (index 0) to TOP outer layer (${layerTargetCount} distinct physical layers). Never repeat labels. Vary shapes ("slab", "cutaway_block", "wells", "ridge", "pins", "core", "fins") and palettes so the 30° isometric cutaway looks physically authentic. Set hasSignalFlow:true on the active working channel/core layer.`,
+        `${langDirective}`,
+      ].join('\n');
+
+      const anatomyTaskPrompt = `Return ONLY valid [ANATOMY_BLUEPRINT_JSON] (${layerTargetCount} ordered bottom-to-top physical layers${wantsInteractiveGenUi ? ' + 1-2 numeric domain physics controls' : ''}) for: "${input.prompt}"${priorContextHint}`;
+
+      let anatomyOutcome: SpecialistExecutionOutcome | null = null;
+      let anatomyErr: any = null;
+      try {
+        anatomyOutcome = await runSpecialistToolLoop({
+          agentId: 'supervisor',
+          instructions: anatomySystemInstructions,
+          messages: [...relevantHistory, { role: 'user', content: anatomyTaskPrompt }],
+          tools: coreTools,
+          activeTools: ['calculateMath'],
+          toolOrder: ['calculateMath'],
+          maxSteps: 2,
+          tier: 'balanced',
+          selectedModel: input.selectedModel,
+          abortSignal: input.abortSignal,
+          emit,
+          recordCallback,
+          callbacks: input.callbacks,
+          toolCalls,
+          candidatesOverride,
+          skipResearchSynthesis: true,
+          timeoutMs: 24_000,
+        });
+      } catch (err: any) {
+        anatomyErr = err;
+        if (input.abortSignal?.aborted) throw err;
+      }
+
+      totalSteps += anatomyOutcome?.stepsCount || 0;
+      totalTokens += anatomyOutcome?.tokensUsed || 0;
+      if (anatomyOutcome?.modelUsed) primaryModelUsed = anatomyOutcome.modelUsed;
+      if (anatomyOutcome?.providerUsed) primaryProviderUsed = anatomyOutcome.providerUsed;
+      const rawBlueprintOut = String(anatomyOutcome?.text || '').trim();
+
+      let parsedBlueprint = extractBlueprintJson(rawBlueprintOut);
+
+      // If a test harness / candidate override injected a complete raw SVG directly, preserve it cleanly
+      const hasDirectRawSvg =
+        /<svg\b[\s\S]*<\/svg>/i.test(rawBlueprintOut) &&
+        (!candidatesOverride || candidatesOverride.length > 0);
+
+      if (!parsedBlueprint && !hasDirectRawSvg && (!candidatesOverride || candidatesOverride.length === 0)) {
+        const retryRes = await callAgentLlm({
+          systemPrompt: anatomySystemInstructions,
+          prompt: `Output ONLY valid JSON with "title" and "layers" (${layerTargetCount} bottom-to-top physical layers) for: "${input.prompt}"${priorContextHint}`,
+          preferredProvider: 'flm/auto',
+          timeoutMs: 20_000,
+          isResearch: false,
+        });
+        if (retryRes?.text) {
+          parsedBlueprint = extractBlueprintJson(retryRes.text);
+          if (parsedBlueprint) {
+            primaryModelUsed = retryRes.model || primaryModelUsed;
+            primaryProviderUsed = retryRes.provider || primaryProviderUsed;
+            totalTokens += retryRes.tokensUsed || 0;
+            totalSteps += 1;
+          }
+        }
+      }
+
+      if (parsedBlueprint) {
+        if (wantsExplodedView) {
+          parsedBlueprint.exploded = true;
+        }
+        const bullets = buildBlueprintBreakdownBullets(parsedBlueprint);
+        if (wantsInteractiveGenUi) {
+          const genUiHtml = compileBlueprintToInteractiveHtml(parsedBlueprint);
+          finalText = `\`\`\`generative-ui\n${genUiHtml}\n\`\`\`\n\n${bullets}`;
+        } else {
+          const { svg } = compileBlueprintToSvg(parsedBlueprint);
+          finalText = `\`\`\`svg-render\n${svg}\n\`\`\`\n\n${bullets}`;
+        }
+      } else if (hasDirectRawSvg) {
+        finalText = rawBlueprintOut;
+      } else {
+        if (anatomyErr && !rawBlueprintOut) {
+          throw anatomyErr;
+        }
+        const cleanSubject = input.prompt
+          .replace(/^\/anatomy\s*/i, '')
+          .replace(/["']/g, '')
+          .trim()
+          .slice(0, 48) || 'Technical Cutaway';
+        const fallbackBp = normalizeBlueprint({
+          title: cleanSubject,
+          subtitle: '30° Isometric Technical Cutaway',
+          exploded: wantsExplodedView,
+          layers: [
+            { id: 'base-substrate', label: 'Base Substrate', detail: `Structural foundation supporting ${cleanSubject}.`, palette: 'silicon', shape: 'slab', thickness: 1.5, widthRatio: 1, depthRatio: 0.95 },
+            { id: 'core-region', label: 'Active Core', detail: 'Primary working region carrying energy or signal flow.', palette: 'oxide', shape: 'wells', thickness: 1.3, widthRatio: 0.9, depthRatio: 0.85, hasSignalFlow: true },
+            { id: 'control-element', label: 'Control Layer', detail: 'Modulates, regulates, or interfaces with the active core.', palette: 'gold', shape: 'ridge', thickness: 1.1, widthRatio: 0.82, depthRatio: 0.78 },
+            { id: 'protective-cap', label: 'Outer Casing', detail: 'Protective encapsulation and terminal interconnect interface.', palette: 'steel', shape: 'cutaway_block', thickness: 1.2, widthRatio: 0.96, depthRatio: 0.9 },
+          ],
+          controls: wantsInteractiveGenUi
+            ? [{ id: 'drive', label: 'Operating Drive', unit: '%', min: 0, max: 100, step: 5, defaultValue: 65, effect: 'flow_intensity' }]
+            : [],
+        });
+        const bullets = buildBlueprintBreakdownBullets(fallbackBp);
+        if (wantsInteractiveGenUi) {
+          finalText = `\`\`\`generative-ui\n${compileBlueprintToInteractiveHtml(fallbackBp)}\n\`\`\`\n\n${bullets}`;
+        } else {
+          const { svg } = compileBlueprintToSvg(fallbackBp);
+          finalText = `\`\`\`svg-render\n${svg}\n\`\`\`\n\n${bullets}`;
+        }
+      }
+
+      let verifierDigest = '';
+      if (parsedBlueprint) {
+        verifierDigest = [
+          `Title: "${parsedBlueprint.title}"${parsedBlueprint.subtitle ? ` (${parsedBlueprint.subtitle})` : ''}`,
+          `Ordered Bottom-to-Top Layers (${parsedBlueprint.layers.length}):`,
+          ...parsedBlueprint.layers.map((l, idx) => `${idx + 1}. ${l.label} — ${l.detail}`),
+          parsedBlueprint.controls?.length
+            ? `Interactive Controls: ${parsedBlueprint.controls.map((c) => `${c.label} (${c.min}-${c.max} ${c.unit})`).join(', ')}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+          .slice(0, 2200);
+      } else {
+        const titleMatches = Array.from(finalText.matchAll(/aria-label=["']([^"']+)["']/gi)).map((m) => m[1]);
+        const layerMatches = Array.from(finalText.matchAll(/<(?:g|polygon|path)\b[^>]*(?:data-layer|id)=["']([^"']+)["']/gi))
+          .map((m) => m[1])
+          .slice(0, 12);
+        const labelMatches = Array.from(finalText.matchAll(/<text\b[^>]*>([^<]{1,60})<\/text>/gi))
+          .map((m) => m[1].trim())
+          .filter(Boolean)
+          .slice(0, 12);
+        const controlMatches = Array.from(finalText.matchAll(/<span[^>]*>([^<]{2,40})<\/span>\s*<span[^>]*class=["']sim-val["']/gi))
+          .map((m) => m[1].trim())
+          .slice(0, 6);
+
+        const svgSummary = [
+          titleMatches[0] ? `Title: "${titleMatches[0]}"` : '',
+          layerMatches.length ? `SVG Layers/IDs: ${layerMatches.join(', ')}` : '',
+          labelMatches.length ? `Diagram Labels: ${labelMatches.join(', ')}` : '',
+          controlMatches.length ? `Interactive Controls: ${controlMatches.join(', ')}` : '',
+        ]
+          .filter(Boolean)
+          .join(' | ');
+
+        verifierDigest = finalText
+          .replace(/<svg[\s\S]*?(?:<\/svg>|$)/gi, svgSummary ? `[${svgSummary}]` : '[4-tone 30° Isometric SVG Diagram]')
+          .replace(/<script[\s\S]*?(?:<\/script>|$)/gi, '[Interactive Controls Script Validated]')
+          .slice(0, 2200);
+      }
+
+      verification = await runSafeVerifier(
+        'supervisor',
+        `Audit the technical and scientific accuracy of these labeled isometric diagram components and controls. Begin with "CONFIDENCE: HIGH" if accurate:\n\n${verifierDigest}`
       );
     } else {
       // AUTO SUPERVISOR: Dynamic Vercel AI SDK ToolLoopAgent orchestrating internal specialist agents, SKILL.md packages & connectors
@@ -2223,6 +2489,12 @@ export function getAiSdkOrchestratorRegistry() {
         id: 'council',
         label: 'Multi-Agent Council',
         description: 'Parallel fan-out across Researcher, Sage, and Study Coach synthesized by Supervisor.',
+      },
+      {
+        id: 'anatomy',
+        label: 'Anatomy Isometric',
+        description:
+          '4-tone 30° isometric SVG cutaways, technical schematics, and interactive simulations rendered inline.',
       },
     ],
     agents: Object.values(INTERNAL_AGENTS),

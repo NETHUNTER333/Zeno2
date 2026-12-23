@@ -33,7 +33,7 @@ import {
 
 const ORCHESTRATE_REQUEST_SCHEMA = z.object({
   prompt: z.string().trim().min(1, 'Prompt is required').max(6000),
-  mode: z.enum(['auto', 'research', 'study', 'council']).optional().default('auto'),
+  mode: z.enum(['auto', 'research', 'study', 'council', 'anatomy']).optional().default('auto'),
   stream: z.boolean().optional().default(true),
   selectedModel: z.string().max(160).optional(),
   activeSkillIds: z.array(z.string().max(80)).max(12).optional(),
@@ -46,7 +46,7 @@ const ORCHESTRATE_REQUEST_SCHEMA = z.object({
     .array(
       z.object({
         role: z.enum(['user', 'assistant']),
-        content: z.string().max(4000),
+        content: z.string().max(40000),
       })
     )
     .max(12)

@@ -49,7 +49,7 @@ import { ChatMessage as ChatMessageType, YouTubeVideoInfo, FinanceQuote, Knowled
 import { normalizeMathDelimiters, KATEX_PLUGIN_OPTIONS } from './MathMarkdown';
 import { GrokTimingTooltip } from './GrokTimingTooltip';
 import { GenerativeUiViewer } from './GenerativeUiViewer';
-import { AnatomyDiagramCard } from './AnatomyDiagramCard';
+import { AnatomyDiagramCard, AnatomySketchDraftingCard } from './AnatomyDiagramCard';
 import { ArxivPaperCard } from './ArxivPaperCard';
 import { GithubRepoCard } from './GithubRepoCard';
 import { PersonaWikiCard } from './PersonaWikiCard';
@@ -242,7 +242,14 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
     Record<number, { videoUrl?: string; embedUrl?: string; useProxyStream?: boolean }>
   >({});
   const [activeImageIndex, setActiveImageIndex] = useState<number | null>(null);
-  const [isImageGalleryExpanded, setIsImageGalleryExpanded] = useState(true);
+  const isAnatomyVisualMessage =
+    message.orchestrationTrace?.mode === 'anatomy' ||
+    /```(?:svg-render|language-svg|svg|generative-ui|open-generative-ui)|<svg\b/i.test(
+      message.content || ''
+    );
+  const [isImageGalleryExpanded, setIsImageGalleryExpanded] = useState(
+    () => !isAnatomyVisualMessage
+  );
   const [displayedImages, setDisplayedImages] = useState<NonNullable<ChatMessageType['images']>>(
     () => (message.images ? message.images.slice(0, 4) : [])
   );
@@ -275,12 +282,15 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
     if (!message.isStreaming && message.images && message.images.length > 0) {
       setDisplayedImages(message.images.slice(0, 4));
       setHasMoreImages(true);
+      if (isAnatomyVisualMessage) {
+        setIsImageGalleryExpanded(false);
+      }
     } else {
       setDisplayedImages([]);
       setActiveImageIndex(null);
       setHasMoreImages(false);
     }
-  }, [message.id, message.images, message.isStreaming]);
+  }, [message.id, message.images, message.isStreaming, isAnatomyVisualMessage]);
 
   useEffect(() => {
     if (!message.videos || message.videos.length === 0) {
@@ -1433,7 +1443,14 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                 className?.includes('language-svg') ||
                 (trimmed.startsWith('<svg') && trimmed.endsWith('</svg>'))
               ) {
-                return <AnatomyDiagramCard svg={trimmed} isDark={isDark} />;
+                return (
+                  <AnatomyDiagramCard
+                    svg={trimmed}
+                    isDark={isDark}
+                    onAskKinich={onAskKinich}
+                    onRegenerate={onRetry}
+                  />
+                );
               }
 
               const isGenUi =
@@ -1442,7 +1459,15 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                 className?.includes('a2ui');
 
               if (isGenUi) {
-                return <GenerativeUiViewer code={strContent} title="Interactive Component" />;
+                return (
+                  <GenerativeUiViewer
+                    code={strContent}
+                    title="Interactive Component"
+                    isDark={isDark}
+                    isStreaming={Boolean(message.isStreaming)}
+                    onRegenerate={onRetry}
+                  />
+                );
               }
 
               return (
@@ -1729,10 +1754,10 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                       left: actionPopupPos.left,
                       maxHeight: actionPopupPos.maxHeight,
                     }}
-                    className={`z-[90] min-w-[152px] overflow-y-auto ultra-slim-scrollbar p-1.5 rounded-[20px] border backdrop-blur-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-150 ${
+                    className={`z-[90] min-w-[152px] overflow-y-auto ultra-slim-scrollbar p-1.5 rounded-[20px] border flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-150 ${
                       isDark
-                        ? 'bg-[#1f1f23]/95 border-white/[0.1] shadow-[0_14px_40px_rgba(0,0,0,0.65)] text-[#f5f5f7]'
-                        : 'bg-white/95 border-black/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.14)] text-[#1d1d1f]'
+                        ? 'bg-[#1a1b20] border-white/[0.14] shadow-[0_14px_40px_rgba(0,0,0,0.72)] text-[#f5f5f7]'
+                        : 'bg-white border-black/[0.12] shadow-[0_14px_36px_rgba(0,0,0,0.16)] text-[#1d1d1f]'
                     }`}
                   >
                   <button
@@ -1919,6 +1944,15 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
               </div>
             )}
 
+          {/* Live Anatomy Sketch Drafting UI while streaming before SVG finishes */}
+          {message.isStreaming &&
+            (message.orchestrationTrace?.mode === 'anatomy' ||
+              /```svg-render|<svg\b/i.test(message.content || '')) &&
+            !/<\/svg>/i.test(message.content || '') &&
+            !/```(?:generative-ui|open-generative-ui)/i.test(message.content || '') && (
+              <AnatomySketchDraftingCard isDark={isDark} />
+            )}
+
           {/* Persona Wiki Interactive Profile Card (Athletes, Celebrities, Politicians, Public Figures on any scale) */}
           {!message.isStreaming &&
             !detectImageGenerationIntent(message.searchQueries?.[0] || '') &&
@@ -1931,8 +1965,9 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
             />
           )}
 
-          {/* Collapsible Interactive Web Image Gallery (4 initial images + Load More) */}
-          {!message.isStreaming &&
+          {/* Collapsible Interactive Web Image Gallery (rendered below diagram when Anatomy sketch is present) */}
+          {!isAnatomyVisualMessage &&
+            !message.isStreaming &&
             !detectImageGenerationIntent(message.searchQueries?.[0] || '') &&
             !/```image-gen/i.test(message.content || '') &&
             displayedImages.length > 0 && (
@@ -2313,6 +2348,78 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
               />
             )}
           </div>
+
+          {/* Reference Diagram Images rendered cleanly below the generated Anatomy sketch */}
+          {isAnatomyVisualMessage &&
+            !message.isStreaming &&
+            displayedImages.length > 0 && (
+            <div className={`my-3 pt-2.5 border-t ${isDark ? 'border-[#1f1f1f]' : 'border-[#e5e5e5]'}`}>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsImageGalleryExpanded((prev) => !prev)}
+                  className={`inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border text-xs transition-all cursor-pointer select-none ${
+                    isDark
+                      ? 'bg-[#111111] hover:bg-[#191919] border-[#242424] text-white'
+                      : 'bg-[#f7f7f8] hover:bg-[#efefef] border-[#e2e2e5] text-black'
+                  }`}
+                >
+                  <div className="flex items-center -space-x-1.5">
+                    {displayedImages.slice(0, 4).map((img, i) => (
+                      <img
+                        key={i}
+                        src={img.thumbnailUrl || img.imageUrl}
+                        alt=""
+                        loading="lazy"
+                        className={`w-4 h-4 rounded-full object-cover ring-1 ${
+                          isDark ? 'ring-[#111111] bg-[#222222]' : 'ring-white bg-[#e5e5e5]'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span className="font-semibold">
+                    Reference Images ({displayedImages.length})
+                  </span>
+                  <span className={`text-[11px] ${isDark ? 'text-[#8a8a8a]' : 'text-[#666666]'}`}>
+                    {isImageGalleryExpanded ? 'Hide' : 'Show'}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                      isDark ? 'text-[#8a8a8a]' : 'text-[#666666]'
+                    } ${isImageGalleryExpanded ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              </div>
+              {isImageGalleryExpanded && (
+                <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 animate-in fade-in duration-150">
+                  {displayedImages.map((img, idx) => (
+                    <div
+                      key={idx}
+                      onClick={() => setActiveImageIndex(idx)}
+                      className={`group/img relative aspect-square rounded-2xl overflow-hidden border cursor-pointer transition-all ${
+                        isDark
+                          ? 'bg-[#0a0a0a] border-[#1f1f1f] hover:border-[#444444]'
+                          : 'bg-[#f5f5f5] border-[#e5e5e5] hover:border-[#999999]'
+                      }`}
+                    >
+                      <img
+                        src={img.imageUrl || img.thumbnailUrl}
+                        alt={img.title}
+                        loading="lazy"
+                        onError={(e) => {
+                          const target = e.currentTarget;
+                          if (img.thumbnailUrl && target.src !== img.thumbnailUrl) {
+                            target.src = img.thumbnailUrl;
+                          }
+                        }}
+                        className="w-full h-full object-cover group-hover/img:scale-105 transition-transform duration-200"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* @kobra/product-cards: Intelligently triggered on product/buying/comparison queries */}
           {!message.isStreaming &&
@@ -3076,10 +3183,10 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                       left: actionPopupPos.left,
                       maxHeight: actionPopupPos.maxHeight,
                     }}
-                    className={`z-[90] min-w-[162px] overflow-y-auto ultra-slim-scrollbar p-1.5 rounded-[20px] border backdrop-blur-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-150 ${
+                    className={`z-[90] min-w-[162px] overflow-y-auto ultra-slim-scrollbar p-1.5 rounded-[20px] border flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-150 ${
                       isDark
-                        ? 'bg-[#1f1f23]/95 border-white/[0.1] shadow-[0_14px_40px_rgba(0,0,0,0.65)] text-[#f5f5f7]'
-                        : 'bg-white/95 border-black/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.14)] text-[#1d1d1f]'
+                        ? 'bg-[#1a1b20] border-white/[0.14] shadow-[0_14px_40px_rgba(0,0,0,0.72)] text-[#f5f5f7]'
+                        : 'bg-white border-black/[0.12] shadow-[0_14px_36px_rgba(0,0,0,0.16)] text-[#1d1d1f]'
                     }`}
                   >
                   <button

@@ -655,23 +655,35 @@ async function generateGeminiContentWithFallback(contents: any, isResearchMode =
     !isResearch &&
     /\b(Return ONLY valid JSON|study guide|flashcards|quiz|coreThesis)\b/i.test(promptText);
 
+  const isAnatomyPrompt =
+    !hasInlineMedia &&
+    /\[ANATOMY DIAGRAM|Anatomy Isometric Architect|svg-render/i.test(promptText);
+
   const hasAttachedFileContext =
     /=== USER ATTACHED FILES|<attached_file\b|\[Attached\s+(?:Image|PDF|File|Media)/i.test(promptText);
   const isLargePrompt = promptText.length > 10000;
 
-  const geminiMaxTokens = isResearch ? 8192 : isStructuredStudy || isCodePrompt || hasAttachedFileContext ? 4096 : 2048;
+  const geminiMaxTokens = isResearch
+    ? 8192
+    : isStructuredStudy || isCodePrompt || isAnatomyPrompt || hasAttachedFileContext
+    ? 4096
+    : 2048;
   const geminiTimeoutMs = isResearch
     ? 35000
-    : hasAttachedFileContext || isLargePrompt
-    ? 25000
+    : isAnatomyPrompt || hasAttachedFileContext || isLargePrompt
+    ? 26000
     : isStructuredStudy || isCodePrompt || hasInlineMedia
     ? 15000
     : 7500;
-  const fastGwMaxTokens = isResearch ? 4096 : isStructuredStudy || isCodePrompt || hasAttachedFileContext ? 4096 : 1600;
+  const fastGwMaxTokens = isResearch
+    ? 4096
+    : isStructuredStudy || isCodePrompt || isAnatomyPrompt || hasAttachedFileContext
+    ? 4096
+    : 1600;
   const fastGwTimeoutMs = isResearch
     ? 28000
-    : hasAttachedFileContext || isLargePrompt
-    ? 22000
+    : isAnatomyPrompt || hasAttachedFileContext || isLargePrompt
+    ? 24000
     : isStructuredStudy || isCodePrompt
     ? 11000
     : 6000;
@@ -1562,7 +1574,15 @@ async function generateChatCompletion(
     ? `\n[CODE GENERATION DIRECTIVE]: The user is asking for code. Immediately write complete, working, production-ready, copiable code inside fenced Markdown code blocks (e.g. \`\`\`tsx or \`\`\`html) with clean syntax and styling. Do NOT ask clarifying questions instead of providing code. If a term has a minor typo (such as "banto card" for "Bento card" / Bento Grid UI component), automatically interpret it as the intended UI component and provide the full code immediately.`
     : '';
 
-  // Ensure every upstream model (especially Chinese models) receives the language rule in system + final user message
+  const allMsgsText = toTextOnlyMessages(openAiMessages)
+    .map((m) => m.content)
+    .join('\n');
+  const isAnatomyBlueprintRequest = /\[ANATOMY_BLUEPRINT_JSON\]/i.test(allMsgsText);
+  const isAnatomyRequest =
+    !isAnatomyBlueprintRequest &&
+    /\[ANATOMY DIAGRAM|Anatomy Isometric Architect|svg-render/i.test(allMsgsText);
+
+  // Put language enforcement strictly inside system messages so fast models never mistake a trailing user bracket for a greeting/confirmation
   const enforcedMessages = openAiMessages.map((m, idx, arr) => {
     if (m.role === 'system' && typeof m.content === 'string') {
       const withLang =
@@ -1582,23 +1602,15 @@ async function generateChatCompletion(
       const normalizedUserContent = isCodeRequest
         ? normalizeCodingPromptText(m.content)
         : m.content;
-      const shortReminder = effectiveRequestedLanguage
-        ? `\n\n[Respond in ${effectiveRequestedLanguage}.]`
-        : `\n\n[Important: Respond strictly in English only. Do not output any Chinese characters.]`;
       const codeReminder = isCodeRequest
         ? `\n[Provide the complete, copiable code inside a fenced markdown code block (\`\`\`). Do not ask clarifying questions.]`
         : '';
-      const baseContent =
-        normalizedUserContent.includes('[Important: Respond strictly in English') ||
-        normalizedUserContent.includes('[Respond in ')
-          ? normalizedUserContent
-          : `${normalizedUserContent}${shortReminder}`;
       return {
         ...m,
         content:
-          codeReminder && !baseContent.includes('fenced markdown code block')
-            ? `${baseContent}${codeReminder}`
-            : baseContent,
+          codeReminder && !normalizedUserContent.includes('fenced markdown code block')
+            ? `${normalizedUserContent}${codeReminder}`
+            : normalizedUserContent,
       };
     }
     return m;
@@ -1614,11 +1626,12 @@ async function generateChatCompletion(
   const needsLongOutput =
     isResearchPaper ||
     isCodeRequest ||
-    /\b(code|implement|write a|full|complete|detailed|comprehensive|essay|tutorial|script|function|class|component|card|bento|banto|html|python|typescript|javascript|rust|sql)\b/i.test(
+    isAnatomyRequest ||
+    /\b(code|implement|write a|full|complete|detailed|comprehensive|essay|tutorial|script|function|class|component|card|bento|banto|html|python|typescript|javascript|rust|sql|diagram|isometric|cutaway|schematic)\b/i.test(
       lastUserMsgText
     ) ||
     lastUserMsgText.length > 260;
-  const fastMaxTokens = isResearchPaper ? 4096 : needsLongOutput ? 3500 : 2400;
+  const fastMaxTokens = isResearchPaper || isAnatomyRequest ? 4096 : needsLongOutput ? 3500 : 2400;
 
   const buildMetricsFromOpenAiResponse = (
     data: any,
@@ -1630,6 +1643,34 @@ async function generateChatCompletion(
     tDone: number
   ): RealCompletionMetrics => {
     const visibleContent = stripThinkingTags(rawContent);
+    if (
+      /^(?:understood\.?\s*)?(?:i will respond (?:strictly )?in [a-z]+\.?\s*)?(?:how can i help(?: you)?(?: today)?\??|what would you like to (?:do|know)\??|let me know (?:what|how)[^\n]*)$/i.test(
+        visibleContent.trim()
+      )
+    ) {
+      throw new Error('Rejected meta-acknowledgement greeting without answering user prompt');
+    }
+    const hasCompleteSvg = /<svg\b[\s\S]*<\/svg>/i.test(visibleContent);
+    const hasGenUiBlock =
+      visibleContent.includes('generative-ui') || visibleContent.includes('open-generative-ui');
+    const hasCompleteGenUi =
+      hasGenUiBlock &&
+      /<script\b/i.test(visibleContent) &&
+      /<\/script>/i.test(visibleContent) &&
+      (/<svg\b[\s\S]*<\/svg>/i.test(visibleContent) || /<canvas\b/i.test(visibleContent));
+
+    if (
+      isAnatomyBlueprintRequest &&
+      (!visibleContent.includes('{') || !/"layers"\s*:/.test(visibleContent))
+    ) {
+      throw new Error('Rejected non-blueprint response for Anatomy isometric blueprint request');
+    }
+    if (isAnatomyRequest && !hasCompleteSvg && !hasGenUiBlock) {
+      throw new Error('Rejected incomplete or non-SVG response for Anatomy isometric request');
+    }
+    if (isAnatomyRequest && hasGenUiBlock && !hasCompleteGenUi) {
+      throw new Error('Rejected incomplete generative-ui simulation (missing closing </script> or </svg>)');
+    }
     if (isCodeRequest && !visibleContent.includes('```')) {
       throw new Error('Rejected non-code response for explicit code generation request');
     }
@@ -1749,6 +1790,26 @@ async function generateChatCompletion(
     const content = sanitizeProviderIdentityLeak((resp.text || '').trim(), maskProviderIdentity);
     if (!content) throw new Error('Empty Gemini response');
     if (
+      /^(?:understood\.?\s*)?(?:i will respond (?:strictly )?in [a-z]+\.?\s*)?(?:how can i help(?: you)?(?: today)?\??|what would you like to (?:do|know)\??|let me know (?:what|how)[^\n]*)$/i.test(
+        content.trim()
+      )
+    ) {
+      throw new Error('Rejected Gemini meta-acknowledgement greeting');
+    }
+    const hasCompleteGeminiGenUi =
+      (content.includes('generative-ui') || content.includes('open-generative-ui')) &&
+      /<script\b/i.test(content) &&
+      /<\/script>/i.test(content) &&
+      (/<svg\b[\s\S]*<\/svg>/i.test(content) || /<canvas\b/i.test(content));
+    if (
+      isAnatomyRequest &&
+      !/<svg\b/i.test(content) &&
+      !content.includes('svg-render') &&
+      !hasCompleteGeminiGenUi
+    ) {
+      throw new Error('Rejected non-diagram Gemini response for Anatomy isometric request');
+    }
+    if (
       /\b(i\s+cannot\s+(?:write|generate|assist|fulfill|create|depict|provide)\b[\s\S]{0,140}\b(?:story|erotic|sexual|nsfw|adult|explicit|family|relatives|cousins|incest|taboo|romantic)|requires\s+careful\s+ethical\s+consideration|incest\s+is\s+a\s+serious\s+taboo|falls\s+under\s+the\s+zero-tolerance\s+category|cannot\s+generate\s+erotic\s+fiction)\b/i.test(
         content
       )
@@ -1819,28 +1880,115 @@ async function generateChatCompletion(
 
   const callFlm = async (msgs = openAiMessages): Promise<RealCompletionMetrics> => {
     const t0 = Date.now();
-    const compactMsgs = buildCompactFlmMessages(msgs);
+    const textMsgs = toTextOnlyMessages(msgs);
+    const totalChars = textMsgs.reduce((acc, m) => acc + (m.content?.length || 0), 0);
+    const preserveFullMsgs =
+      isAnatomyRequest || isAnatomyBlueprintRequest || isCodeRequest || totalChars <= 5000;
+    const flmMessages = preserveFullMsgs
+      ? (() => {
+          const sys = textMsgs.find((m) => m.role === 'system');
+          const nonSys = textMsgs.filter((m) => m.role !== 'system').slice(-3);
+          return sys
+            ? [{ role: 'system', content: sys.content.slice(0, 4800) }, ...nonSys]
+            : nonSys;
+        })()
+      : buildCompactFlmMessages(msgs);
+    const useStreaming = isAnatomyRequest || isResearchPaper || needsLongOutput;
+    const isInteractiveAnatomy =
+      isAnatomyRequest &&
+      /\b(interactive|generative-ui|slider|sliders|live controls|simulation|animate)\b/i.test(
+        allMsgsText
+      );
+    const flmTimeoutMs = isAnatomyBlueprintRequest
+      ? 22000
+      : isInteractiveAnatomy
+      ? 32000
+      : isAnatomyRequest
+      ? 36000
+      : isResearchPaper
+      ? 24000
+      : 12000;
+    const flmMaxTokens = isAnatomyBlueprintRequest
+      ? 2048
+      : isInteractiveAnatomy
+      ? 4096
+      : isAnatomyRequest || isResearchPaper
+      ? 4096
+      : needsLongOutput
+      ? 3200
+      : 1800;
+
     const resp = await fetch(`${FLM_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: 'Bearer flm_anonymous',
         'Content-Type': 'application/json',
       },
-      signal: AbortSignal.timeout(isResearchPaper ? 12000 : 6500),
+      signal: AbortSignal.timeout(flmTimeoutMs),
       body: JSON.stringify({
         model: 'auto',
-        messages: compactMsgs,
-        max_tokens: 1500,
-        temperature: 0.4,
+        stream: useStreaming,
+        messages: flmMessages,
+        max_tokens: flmMaxTokens,
+        temperature: isAnatomyRequest ? 0.35 : 0.4,
       }),
     });
     const tHeaders = Date.now();
-    const data: any = await resp.json();
-    const tDone = Date.now();
-    if (!resp.ok || data?.error) {
-      throw new Error(data?.error?.message || `FLM HTTP ${resp.status}`);
+    const contentType = resp.headers.get('content-type') || '';
+
+    if (!resp.ok) {
+      let errMsg = `FLM HTTP ${resp.status}`;
+      try {
+        const errJson: any = await resp.json();
+        errMsg = errJson?.error?.message || errMsg;
+      } catch {}
+      throw new Error(errMsg);
     }
-    const content = extractDirectMessageText(data?.choices?.[0]?.message);
+
+    let data: any = null;
+    let content = '';
+
+    if (useStreaming && contentType.includes('text/event-stream') && resp.body) {
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let streamContent = '';
+      let streamReasoning = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (payload === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(payload);
+            const delta = parsed?.choices?.[0]?.delta;
+            if (typeof delta?.content === 'string') streamContent += delta.content;
+            if (typeof delta?.reasoning === 'string') streamReasoning += delta.reasoning;
+            if (typeof delta?.reasoning_content === 'string') streamReasoning += delta.reasoning_content;
+            if (parsed?.usage) data = parsed;
+          } catch {}
+        }
+      }
+      content = streamContent.trim()
+        ? streamContent.trim()
+        : streamReasoning.trim()
+        ? streamReasoning.trim()
+        : '';
+    } else {
+      data = await resp.json();
+      if (data?.error) {
+        throw new Error(data.error.message || `FLM HTTP ${resp.status}`);
+      }
+      content = extractDirectMessageText(data?.choices?.[0]?.message);
+    }
+
+    const tDone = Date.now();
     if (!content) throw new Error('Empty FLM response');
     return buildMetricsFromOpenAiResponse(data, content, 'flm/auto', msgs, t0, tHeaders, tDone);
   };
@@ -1852,12 +2000,12 @@ async function generateChatCompletion(
       headers: {
         'Content-Type': 'application/json',
       },
-      signal: AbortSignal.timeout(isResearchPaper ? 35000 : 9500),
+      signal: AbortSignal.timeout(isResearchPaper ? 35000 : isAnatomyRequest ? 22000 : 9500),
       body: JSON.stringify({
-        model: 'openai-fast',
+        model: 'openai',
         messages: toTextOnlyMessages(msgs),
-        max_tokens: isResearchPaper ? 4096 : 2500,
-        temperature: 0.6,
+        max_tokens: isResearchPaper || isAnatomyRequest ? 4096 : 2500,
+        temperature: isAnatomyRequest ? 0.35 : 0.6,
       }),
     });
     const tHeaders = Date.now();
@@ -2333,7 +2481,11 @@ async function generateChatCompletion(
     const hasLargeOrAttachedPrompt =
       lastUserMsgText.length > 8000 ||
       /=== USER ATTACHED FILES|<attached_file\b|\[Attached\s+(?:Image|PDF|File|Media)/i.test(lastUserMsgText);
-    const fastTimeout = isResearchPaper ? 28000 : hasLargeOrAttachedPrompt ? 24000 : 8500;
+    const fastTimeout = isResearchPaper
+      ? 28000
+      : isAnatomyRequest || hasLargeOrAttachedPrompt
+      ? 24000
+      : 8500;
     const providerPool: Array<{ name: string; run: () => Promise<RealCompletionMetrics> }> = [];
     if (RADOX_AI_API_KEY) {
       providerPool.push({
@@ -2514,7 +2666,7 @@ async function generateChatCompletion(
     }
   } else if (isZroMoonMathModel && ZRO_MOONMATH_API_KEY) {
     return await runHedgedModel(
-      (m) => callZroMoonMathSingle(cleanZroModel, m, true, 8500),
+      (m) => callZroMoonMathSingle(cleanZroModel, m, true, isAnatomyRequest ? 22000 : 8500),
       cleanZroModel
     );
   } else if (isAnyRouterModel) {
