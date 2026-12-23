@@ -139,6 +139,31 @@ export function parseYouTubeId(rawUrl: string): string | null {
   return null;
 }
 
+export function pickBestXVideoUrl(v: any): string | null {
+  const candidates: Array<{ url: string; bitrate: number; isMp4: boolean }> = [];
+  if (Array.isArray(v?.variants)) {
+    for (const variant of v.variants) {
+      const u = typeof variant?.url === 'string' ? variant.url : '';
+      if (!u || !validateSafePublicHttpUrl(u)) continue;
+      const ct = String(variant?.content_type || variant?.type || '').toLowerCase();
+      const isMp4 = ct.includes('mp4') || /\.mp4(\?|$)/i.test(u);
+      const isHls = ct.includes('mpegurl') || /\.m3u8(\?|$)/i.test(u);
+      if (isHls) continue;
+      const bitrate = typeof variant?.bitrate === 'number' ? variant.bitrate : 0;
+      candidates.push({ url: u, bitrate, isMp4 });
+    }
+  }
+  candidates.sort((a, b) => {
+    if (a.isMp4 !== b.isMp4) return a.isMp4 ? -1 : 1;
+    return b.bitrate - a.bitrate;
+  });
+  if (candidates.length > 0) return candidates[0].url;
+  if (typeof v?.url === 'string' && validateSafePublicHttpUrl(v.url)) {
+    return v.url;
+  }
+  return null;
+}
+
 export function normalizeFxTwitterPayload(payload: any, fallbackUrl: string): NormalizedXPost | null {
   const t = payload?.tweet;
   if (!t || typeof t !== 'object') return null;
@@ -157,10 +182,11 @@ export function normalizeFxTwitterPayload(payload: any, fallbackUrl: string): No
   }
   const rawVideos = Array.isArray(t.media?.videos) ? t.media.videos : [];
   for (const v of rawVideos) {
-    if (v?.url && validateSafePublicHttpUrl(v.url)) {
+    const bestVideoUrl = pickBestXVideoUrl(v);
+    if (bestVideoUrl) {
       media.push({
         type: v.type === 'gif' ? 'gif' : 'video',
-        url: v.url,
+        url: bestVideoUrl,
         thumbnailUrl: v.thumbnail_url && validateSafePublicHttpUrl(v.thumbnail_url) ? v.thumbnail_url : undefined,
         width: typeof v.width === 'number' ? v.width : undefined,
         height: typeof v.height === 'number' ? v.height : undefined,
@@ -259,19 +285,111 @@ function runFfmpegToMp3(inputPath: string, outputPath: string): Promise<void> {
   });
 }
 
-async function downloadToBufferCapped(url: URL, maxBytes = MAX_MEDIA_BYTES): Promise<{ buffer: Buffer; contentType: string }> {
-  const res = await fetch(url.toString(), {
-    headers: { 'User-Agent': 'Kinich/1.0' },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(25_000),
-  });
+function inferExtensionFromContentTypeOrUrl(contentType: string, parsedUrl: URL, fallback = 'bin'): string {
+  const ct = String(contentType || '').split(';')[0].trim().toLowerCase();
+  const mimeMap: Record<string, string> = {
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'video/x-m4v': 'm4v',
+    'audio/mpeg': 'mp3',
+    'audio/mp3': 'mp3',
+    'audio/mp4': 'm4a',
+    'audio/x-m4a': 'm4a',
+    'audio/wav': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/ogg': 'ogg',
+    'audio/flac': 'flac',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'image/avif': 'avif',
+    'image/svg+xml': 'svg',
+    'application/pdf': 'pdf',
+    'application/zip': 'zip',
+    'application/x-zip-compressed': 'zip',
+    'application/gzip': 'gz',
+    'application/json': 'json',
+    'text/csv': 'csv',
+    'text/plain': 'txt',
+    'text/markdown': 'md',
+    'text/html': 'html',
+    'application/xml': 'xml',
+    'text/xml': 'xml',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  };
+  if (mimeMap[ct]) return mimeMap[ct];
+  const extMatch = parsedUrl.pathname.match(/\.([a-z0-9]{2,8})$/i);
+  if (extMatch) return extMatch[1].toLowerCase();
+  return fallback;
+}
+
+function buildSafeDownloadFilename(requested: string | undefined, ext: string, fallback = 'kinich-file'): string {
+  const cleanBase = String(requested || '')
+    .replace(/\.[a-z0-9]{1,8}$/i, '')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .slice(0, 64);
+  const safeExt = String(ext || 'bin').replace(/[^a-z0-9]/gi, '').toLowerCase().slice(0, 8) || 'bin';
+  return `${cleanBase || fallback}.${safeExt}`;
+}
+
+function getSmartReferer(targetUrl: URL): string {
+  const h = targetUrl.hostname.toLowerCase();
+  if (h.includes('twimg.com') || h.includes('x.com') || h.includes('twitter.com')) return 'https://x.com/';
+  if (h.includes('redd.it') || h.includes('reddit.com')) return 'https://www.reddit.com/';
+  if (h.includes('tiktok')) return 'https://www.tiktok.com/';
+  return `${targetUrl.origin}/`;
+}
+
+async function fetchWithValidatedRedirects(
+  initialUrl: URL,
+  maxRedirects = 5,
+  extraHeaders: Record<string, string> = {}
+): Promise<{ res: globalThis.Response; finalUrl: URL }> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const res = await fetch(currentUrl.toString(), {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        Referer: getSmartReferer(currentUrl),
+        Accept: '*/*',
+        ...extraHeaders,
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === maxRedirects) {
+        throw new Error('Too many redirects while fetching file.');
+      }
+      const nextUrl = validateSafePublicHttpUrl(new URL(location, currentUrl).toString());
+      if (!nextUrl) throw new Error('Redirect target blocked.');
+      currentUrl = nextUrl;
+      continue;
+    }
+    return { res, finalUrl: currentUrl };
+  }
+  throw new Error('Too many redirects while fetching file.');
+}
+
+async function downloadToBufferCapped(
+  url: URL,
+  maxBytes = MAX_MEDIA_BYTES
+): Promise<{ buffer: Buffer; contentType: string; finalUrl: URL }> {
+  const { res, finalUrl } = await fetchWithValidatedRedirects(url);
   if (!res.ok) throw new Error(`Upstream returned HTTP ${res.status}`);
-  const finalUrl = validateSafePublicHttpUrl(res.url || url.toString());
-  if (!finalUrl) throw new Error('Redirect target blocked.');
   const contentLength = Number(res.headers.get('content-length') || 0);
-  if (contentLength > maxBytes) throw new Error('Media file exceeds 100 MB limit.');
+  if (contentLength > maxBytes) throw new Error('File exceeds 100 MB limit.');
   const reader = res.body?.getReader();
-  if (!reader) throw new Error('Empty media stream.');
+  if (!reader) throw new Error('Empty stream.');
   const chunks: Uint8Array[] = [];
   let total = 0;
   while (true) {
@@ -281,13 +399,14 @@ async function downloadToBufferCapped(url: URL, maxBytes = MAX_MEDIA_BYTES): Pro
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel();
-      throw new Error('Media file exceeds 100 MB limit.');
+      throw new Error('File exceeds 100 MB limit.');
     }
     chunks.push(value);
   }
   return {
     buffer: Buffer.concat(chunks, total),
     contentType: res.headers.get('content-type') || 'application/octet-stream',
+    finalUrl,
   };
 }
 
@@ -521,89 +640,132 @@ export function createSocialAndMediaRouter(fetchImpl: typeof fetch = fetch): Rou
     }
   });
 
-  // POST /api/media/pull — Stream real MP4 or ffmpeg-transcoded MP3 from allowlisted/safe public media URLs
+  // POST /api/media/pull — Universal downloader: MP4, ffmpeg MP3 extraction, Images, and any safe public file
   router.post('/api/media/pull', async (req: Request, res: Response) => {
     const rawUrl = String(req.body?.url || '').trim();
     const rawMediaUrl = String(req.body?.mediaUrl || '').trim();
-    const format: 'mp4' | 'mp3' = String(req.body?.format || 'mp4').toLowerCase() === 'mp3' ? 'mp3' : 'mp4';
+    const requestedName = typeof req.body?.filename === 'string' ? req.body.filename : undefined;
+    const rawFormat = String(req.body?.format || 'mp4').toLowerCase();
+    const format: 'mp4' | 'mp3' | 'image' | 'file' =
+      rawFormat === 'mp3'
+        ? 'mp3'
+        : rawFormat === 'image'
+        ? 'image'
+        : rawFormat === 'file' || rawFormat === 'original'
+        ? 'file'
+        : 'mp4';
 
-    const safe = validateSafePublicHttpUrl(rawUrl || rawMediaUrl);
+    const safe = validateSafePublicHttpUrl(rawMediaUrl || rawUrl);
     if (!safe) {
       return res.status(400).json({ ok: false, error: 'Enter a valid public https:// or http:// URL.' });
     }
 
     let resolvedMediaUrl: URL | null = null;
-    const xParsed = rawUrl ? parseXStatusUrl(rawUrl) : null;
-    if (xParsed) {
-      const post = await resolveXPost(xParsed.handle, xParsed.id, rawUrl, fetchImpl);
-      const video = post?.media.find((m) => m.type === 'video' || m.type === 'gif');
-      if (video) {
-        resolvedMediaUrl = validateSafePublicHttpUrl(video.url);
-      }
-    }
+    const directMediaCandidate = rawMediaUrl ? validateSafePublicHttpUrl(rawMediaUrl) : null;
 
-    if (!resolvedMediaUrl && rawMediaUrl) {
-      const safeDirect = validateSafePublicHttpUrl(rawMediaUrl);
-      if (
-        safeDirect &&
-        (/\.(mp4|webm|mov|m4v|mp3|m4a|wav)(\?|$)/i.test(safeDirect.pathname) ||
-          /video\.twimg\.com|v\.redd\.it|pbs\.twimg\.com/i.test(safeDirect.hostname))
-      ) {
-        resolvedMediaUrl = safeDirect;
+    if (format === 'image' || format === 'file') {
+      resolvedMediaUrl = directMediaCandidate || validateSafePublicHttpUrl(rawUrl);
+    } else {
+      // Video / MP3 resolution: try explicit mediaUrl first, then X status resolution, then direct media path
+      if (directMediaCandidate) {
+        resolvedMediaUrl = directMediaCandidate;
       }
-    }
-
-    if (!resolvedMediaUrl && parseYouTubeId(rawUrl)) {
-      return res.status(422).json({
-        ok: false,
-        error: 'Direct YouTube MP4/MP3 extraction is unavailable without yt-dlp. Use an X video post URL or a direct .mp4/.mp3/.webm link.',
-      });
-    } else if (!resolvedMediaUrl && isDirectMediaPath(safe.pathname).isDirect) {
-      resolvedMediaUrl = safe;
+      if (!resolvedMediaUrl && rawUrl) {
+        const xParsed = parseXStatusUrl(rawUrl);
+        if (xParsed) {
+          const post = await resolveXPost(xParsed.handle, xParsed.id, rawUrl, fetchImpl);
+          const video = post?.media.find((m) => m.type === 'video' || m.type === 'gif');
+          if (video) {
+            resolvedMediaUrl = validateSafePublicHttpUrl(video.url);
+          }
+        }
+      }
+      if (!resolvedMediaUrl && rawUrl && parseYouTubeId(rawUrl)) {
+        return res.status(422).json({
+          ok: false,
+          error:
+            'Direct YouTube MP4/MP3 extraction is unavailable without yt-dlp. You can still download the thumbnail image, transcript, or page files.',
+        });
+      }
+      if (!resolvedMediaUrl && isDirectMediaPath(safe.pathname).isDirect) {
+        resolvedMediaUrl = safe;
+      }
     }
 
     if (!resolvedMediaUrl) {
       return res.status(400).json({
         ok: false,
-        error: 'Paste an X video post URL or a direct .mp4, .webm, .mp3, .m4a, or .wav URL.',
+        error: 'Could not resolve a downloadable file from that URL.',
       });
     }
 
     let tmpDir: string | null = null;
     try {
-      const { buffer, contentType } = await downloadToBufferCapped(resolvedMediaUrl);
-      const extInfo = isDirectMediaPath(resolvedMediaUrl.pathname);
+      const { buffer, contentType, finalUrl } = await downloadToBufferCapped(resolvedMediaUrl);
+      const inferredExt = inferExtensionFromContentTypeOrUrl(
+        contentType,
+        finalUrl,
+        format === 'mp3' ? 'mp3' : format === 'image' ? 'jpg' : format === 'mp4' ? 'mp4' : 'bin'
+      );
 
-      if (format === 'mp4' && (extInfo.ext === 'mp4' || contentType.includes('mp4'))) {
-        res.setHeader('Content-Type', 'video/mp4');
-        res.setHeader('Content-Disposition', 'attachment; filename="kinich-pull.mp4"');
-        return res.send(buffer);
-      }
-      if (format === 'mp3' && (extInfo.ext === 'mp3' || contentType.includes('mpeg'))) {
-        res.setHeader('Content-Type', 'audio/mpeg');
-        res.setHeader('Content-Disposition', 'attachment; filename="kinich-pull.mp3"');
-        return res.send(buffer);
-      }
+      res.setHeader('X-Content-Type-Options', 'nosniff');
 
       if (format === 'mp3') {
+        if (inferredExt === 'mp3' || contentType.toLowerCase().includes('audio/mpeg')) {
+          const outName = buildSafeDownloadFilename(requestedName, 'mp3', 'kinich-audio');
+          res.setHeader('Content-Type', 'audio/mpeg');
+          res.setHeader('Content-Disposition', `attachment; filename="${outName}"`);
+          return res.send(buffer);
+        }
         tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kinich-pull-'));
-        const inPath = path.join(tmpDir, `input.${extInfo.ext || 'mp4'}`);
+        const inPath = path.join(tmpDir, `input.${inferredExt || 'mp4'}`);
         const outPath = path.join(tmpDir, 'output.mp3');
         await fs.writeFile(inPath, buffer);
         await runFfmpegToMp3(inPath, outPath);
         const outBuf = await fs.readFile(outPath);
+        const outName = buildSafeDownloadFilename(requestedName, 'mp3', 'kinich-audio');
         res.setHeader('Content-Type', 'audio/mpeg');
-        res.setHeader('Content-Disposition', 'attachment; filename="kinich-pull.mp3"');
+        res.setHeader('Content-Disposition', `attachment; filename="${outName}"`);
         return res.send(outBuf);
       }
 
-      res.setHeader('Content-Type', contentType || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `attachment; filename="kinich-pull.${extInfo.ext || 'mp4'}"`);
+      if (format === 'mp4') {
+        const outExt = ['mp4', 'webm', 'mov', 'm4v'].includes(inferredExt) ? inferredExt : 'mp4';
+        const outName = buildSafeDownloadFilename(requestedName, outExt, 'kinich-video');
+        res.setHeader('Content-Type', contentType.startsWith('video/') ? contentType : 'video/mp4');
+        res.setHeader('Content-Disposition', `attachment; filename="${outName}"`);
+        return res.send(buffer);
+      }
+
+      if (format === 'image') {
+        const outExt = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'svg'].includes(inferredExt)
+          ? inferredExt
+          : 'jpg';
+        const outName = buildSafeDownloadFilename(requestedName, outExt, 'kinich-image');
+        res.setHeader(
+          'Content-Type',
+          contentType.startsWith('image/') && !contentType.includes('svg')
+            ? contentType
+            : 'application/octet-stream'
+        );
+        res.setHeader('Content-Disposition', `attachment; filename="${outName}"`);
+        return res.send(buffer);
+      }
+
+      // Generic file download (PDF, ZIP, DOCX, CSV, JSON, TXT, etc.)
+      const urlBaseName = path.basename(finalUrl.pathname || '') || requestedName || 'download';
+      const outName = buildSafeDownloadFilename(requestedName || urlBaseName, inferredExt, 'kinich-file');
+      const safeContentType =
+        contentType.toLowerCase().includes('text/html') || contentType.toLowerCase().includes('svg')
+          ? 'application/octet-stream'
+          : contentType || 'application/octet-stream';
+      res.setHeader('Content-Type', safeContentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${outName}"`);
       return res.send(buffer);
     } catch (err) {
       return res.status(502).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Media pull failed.',
+        error: err instanceof Error ? err.message : 'Download failed.',
       });
     } finally {
       if (tmpDir) {

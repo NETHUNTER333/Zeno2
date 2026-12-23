@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Modality } from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
+import { Readable } from 'node:stream';
 import fs from 'fs';
 import { z } from 'zod';
 import { evaluateWebSearchIntent } from './src/lib/webSearchIntentRouter';
@@ -6559,49 +6560,126 @@ app.get('/api/media/resolve-video', async (req, res) => {
   }
 });
 
-// Proxy video stream with Range & Referer headers so any MP4/WebM plays in <video> without CORS/403 blocks
+// Proxy video/audio/image stream with Range & smart Referer headers so any MP4/WebM/MP3 plays in <video> without CORS/403/CORP blocks
 app.get('/api/media/stream', async (req, res) => {
   try {
-    const targetUrl = (req.query.url as string) || '';
-    if (!targetUrl) {
+    const rawTarget = String(req.query.url || '').trim();
+    if (!rawTarget) {
       return res.status(400).send('Missing url');
     }
-    if (isAdultUrlOrDomain(targetUrl) || isAdultQueryOrText(targetUrl)) {
+    if (isAdultUrlOrDomain(rawTarget) || isAdultQueryOrText(rawTarget)) {
       return res.status(403).send('Stream blocked: adult media prohibited');
     }
+    const initialCheck = validateSafePublicUrl(rawTarget);
+    if (!initialCheck.valid) {
+      return res.status(400).send(initialCheck.reason || 'Invalid or disallowed stream URL');
+    }
 
-    let referer = '';
-    try {
-      referer = new URL(targetUrl).origin + '/';
-    } catch {}
-
-    const reqHeaders: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      Accept: '*/*',
+    const pickReferer = (u: URL): string => {
+      const h = u.hostname.toLowerCase();
+      if (h.includes('twimg.com') || h.includes('x.com') || h.includes('twitter.com')) {
+        return 'https://x.com/';
+      }
+      if (h.includes('redd.it') || h.includes('reddit.com')) {
+        return 'https://www.reddit.com/';
+      }
+      if (h.includes('tiktok')) {
+        return 'https://www.tiktok.com/';
+      }
+      return `${u.origin}/`;
     };
-    if (referer) reqHeaders['Referer'] = referer;
-    if (req.headers.range) reqHeaders['Range'] = req.headers.range;
 
-    const upstream = await fetch(targetUrl, { headers: reqHeaders });
-    if (!upstream.ok && upstream.status !== 206) {
-      return res.status(upstream.status).send('Stream unavailable');
+    let currentUrl = new URL(rawTarget);
+    let upstream: globalThis.Response | null = null;
+
+    for (let hop = 0; hop <= 5; hop++) {
+      const reqHeaders: Record<string, string> = {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        Accept: '*/*',
+        Referer: pickReferer(currentUrl),
+      };
+      if (req.headers.range) {
+        reqHeaders['Range'] = String(req.headers.range);
+      }
+
+      const candidate = await fetch(currentUrl.toString(), {
+        headers: reqHeaders,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(25_000),
+      });
+
+      if (candidate.status >= 300 && candidate.status < 400) {
+        const location = candidate.headers.get('location');
+        if (!location || hop === 5) {
+          return res.status(502).send('Too many redirects');
+        }
+        const resolvedNext = new URL(location, currentUrl).toString();
+        if (!validateSafePublicUrl(resolvedNext).valid || isAdultUrlOrDomain(resolvedNext)) {
+          return res.status(403).send('Redirect target blocked');
+        }
+        currentUrl = new URL(resolvedNext);
+        continue;
+      }
+
+      upstream = candidate;
+      break;
+    }
+
+    if (!upstream || (!upstream.ok && upstream.status !== 206)) {
+      return res.status(upstream?.status || 502).send('Stream unavailable');
+    }
+
+    const upstreamCt = (upstream.headers.get('content-type') || '').toLowerCase();
+    if (upstreamCt.includes('text/html') || upstreamCt.includes('application/xhtml')) {
+      return res.status(415).send('URL did not return a playable media stream');
     }
 
     res.status(upstream.status);
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+
     const forwardHeaders = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
     for (const h of forwardHeaders) {
       const val = upstream.headers.get(h);
       if (val) res.setHeader(h, val);
     }
-    if (!res.getHeader('content-type')) {
-      res.setHeader('content-type', 'video/mp4');
+    if (!res.getHeader('content-type') || upstreamCt.includes('octet-stream')) {
+      if (/\.webm(\?|$)/i.test(currentUrl.pathname)) res.setHeader('content-type', 'video/webm');
+      else if (/\.mp3(\?|$)/i.test(currentUrl.pathname)) res.setHeader('content-type', 'audio/mpeg');
+      else if (/\.m4a(\?|$)/i.test(currentUrl.pathname)) res.setHeader('content-type', 'audio/mp4');
+      else if (/\.wav(\?|$)/i.test(currentUrl.pathname)) res.setHeader('content-type', 'audio/wav');
+      else if (/\.png(\?|$)/i.test(currentUrl.pathname)) res.setHeader('content-type', 'image/png');
+      else if (/\.jpe?g(\?|$)/i.test(currentUrl.pathname)) res.setHeader('content-type', 'image/jpeg');
+      else if (/\.webp(\?|$)/i.test(currentUrl.pathname)) res.setHeader('content-type', 'image/webp');
+      else if (/\.gif(\?|$)/i.test(currentUrl.pathname)) res.setHeader('content-type', 'image/gif');
+      else res.setHeader('content-type', 'video/mp4');
+    }
+    if (!res.getHeader('accept-ranges')) {
+      res.setHeader('accept-ranges', 'bytes');
     }
 
-    const arrayBuf = await upstream.arrayBuffer();
-    return res.send(Buffer.from(arrayBuf));
+    if (!upstream.body) {
+      return res.end();
+    }
+
+    const nodeStream = Readable.fromWeb(upstream.body as any);
+    req.on('close', () => {
+      try {
+        nodeStream.destroy();
+      } catch {}
+    });
+    nodeStream.on('error', () => {
+      if (!res.headersSent) res.status(502).end();
+      else res.end();
+    });
+    nodeStream.pipe(res);
   } catch (err: any) {
-    return res.status(500).send('Stream proxy error');
+    if (!res.headersSent) {
+      return res.status(500).send('Stream proxy error');
+    }
+    res.end();
   }
 });
 

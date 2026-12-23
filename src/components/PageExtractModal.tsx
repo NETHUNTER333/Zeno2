@@ -6,11 +6,15 @@ import {
   Check,
   Download,
   Eye,
+  FileText,
   Heart,
+  Image as ImageIcon,
   Loader2,
   ExternalLink,
   MessageCircle,
+  Music,
   Play,
+  Printer,
   Repeat2,
   X,
   ChevronRight,
@@ -23,7 +27,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import { apiFetch } from '../lib/apiBase';
+import { apiFetch, apiUrl } from '../lib/apiBase';
 import { getAuthHeaders } from '../lib/firebase';
 import { extractYouTubeIdFromInput } from '../lib/youtube';
 import { CodeBlockSkeleton } from './Skeleton';
@@ -284,7 +288,95 @@ function sanitizeVideoFilename(input: string): string {
     .trim()
     .replace(/\s+/g, '-')
     .slice(0, 48);
-  return clean || 'kinich-video';
+  return clean || 'kinich-file';
+}
+
+function isRestrictedMediaHost(rawUrl: string): boolean {
+  try {
+    const h = new URL(rawUrl).hostname.toLowerCase();
+    return h.includes('twimg.com') || h.includes('redd.it') || h.includes('tiktokcdn');
+  } catch {
+    return false;
+  }
+}
+
+function resolveDisplayMediaUrl(rawUrl: string): string {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return rawUrl;
+  return isRestrictedMediaHost(rawUrl)
+    ? apiUrl(`/api/media/stream?url=${encodeURIComponent(rawUrl)}`)
+    : rawUrl;
+}
+
+function inferDownloadFormatFromUrl(rawUrl: string): 'mp4' | 'mp3' | 'image' | 'file' {
+  const clean = String(rawUrl || '').split('?')[0].toLowerCase();
+  if (/\.(mp3|m4a|wav|ogg|flac)$/.test(clean)) return 'mp3';
+  if (/\.(mp4|webm|mov|m4v)$/.test(clean)) return 'mp4';
+  if (/\.(jpg|jpeg|png|webp|gif|avif|svg)$/.test(clean)) return 'image';
+  return 'file';
+}
+
+function isLikelyDirectFileUrl(rawUrl: string): boolean {
+  const clean = String(rawUrl || '').split('?')[0].toLowerCase();
+  return /\.(pdf|zip|gz|tar|docx|xlsx|pptx|csv|json|xml|txt|md|mp4|webm|mov|m4v|mp3|m4a|wav|ogg|flac|jpg|jpeg|png|webp|gif|avif|svg)$/.test(
+    clean
+  );
+}
+
+function triggerBlobDownload(blob: Blob, fileName: string) {
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+}
+
+function escapeHtmlSafe(text: string): string {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function sanitizeRecentTitle(rawTitle: string, url: string, sourceType?: string): string {
+  const raw = String(rawTitle || '')
+    .replace(/[\u200B-\u200D\uFEFF\u2060]/g, '')
+    .trim();
+
+  // Fix legacy X titles like "◌ (@ewedunega) on X" or " (@ewedunega) on X"
+  const xOnMatch = raw.match(/^(.*?)\s*\(@([A-Za-z0-9_]+)\)\s*on X$/i);
+  if (xOnMatch) {
+    const namePart = xOnMatch[1].trim();
+    const handle = xOnMatch[2];
+    const hasReadable = /[A-Za-z0-9\p{L}\p{N}]/u.test(namePart);
+    return hasReadable ? `${namePart} · @${handle}` : `@${handle} on X`;
+  }
+
+  // Strip stray leading punctuation/combining marks if no readable start exists
+  const cleaned = raw.replace(/^[^\p{L}\p{N}@]+/u, '').trim();
+  if (cleaned) return cleaned;
+
+  try {
+    const u = new URL(url);
+    if (sourceType === 'social_x') {
+      const m = u.pathname.match(/^\/([A-Za-z0-9_]+)\/status/);
+      if (m) return `@${m[1]} on X`;
+    }
+    return u.hostname.replace(/^www\./, '');
+  } catch {
+    return 'Untitled link';
+  }
+}
+
+function getDisplayHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./, '');
+  } catch {
+    return rawUrl.replace(/^https?:\/\//i, '').split('/')[0] || '';
+  }
 }
 
 function loadRecentExtracts(): RecentExtractedEntry[] {
@@ -295,6 +387,11 @@ function loadRecentExtracts(): RecentExtractedEntry[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((x) => x && typeof x.url === 'string' && /^https?:\/\//i.test(x.url))
+      .map((x) => ({
+        url: x.url,
+        sourceType: typeof x.sourceType === 'string' ? x.sourceType : 'article',
+        title: sanitizeRecentTitle(x.title, x.url, x.sourceType),
+      }))
       .slice(0, 8);
   } catch {
     return [];
@@ -303,8 +400,9 @@ function loadRecentExtracts(): RecentExtractedEntry[] {
 
 function saveRecentExtract(entry: RecentExtractedEntry): RecentExtractedEntry[] {
   const cleanUrl = entry.url.split('#')[0];
+  const cleanTitle = sanitizeRecentTitle(entry.title, cleanUrl, entry.sourceType);
   const prev = loadRecentExtracts().filter((item) => item.url !== cleanUrl);
-  const next = [{ ...entry, url: cleanUrl }, ...prev].slice(0, 8);
+  const next = [{ ...entry, url: cleanUrl, title: cleanTitle }, ...prev].slice(0, 8);
   try {
     localStorage.setItem(RECENT_EXTRACTS_STORAGE_KEY, JSON.stringify(next));
   } catch {}
@@ -348,6 +446,8 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
   const [showFileTree, setShowFileTree] = useState<boolean>(true);
   const [showVideoEmbed, setShowVideoEmbed] = useState<boolean>(false);
   const [cardDownloadState, setCardDownloadState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
+  const [activeDownloadKey, setActiveDownloadKey] = useState<string>('');
+  const [headerDownloadOpen, setHeaderDownloadOpen] = useState<boolean>(false);
   const [linkFilter, setLinkFilter] = useState<string>('');
   const [duration, setDuration] = useState<number | null>(null);
   const [recentExtracts, setRecentExtracts] = useState<RecentExtractedEntry[]>(() =>
@@ -361,6 +461,23 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
   const [customQuestion, setCustomQuestion] = useState<string>('');
 
   const articleContainerRef = useRef<HTMLDivElement>(null);
+  const urlInputRef = useRef<HTMLInputElement>(null);
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (text) {
+        setUrlInput(text);
+        if (/^https?:\/\//i.test(text) || /^[\w-]+\.[\w.-]+\//.test(text)) {
+          fetchUrlContent(text);
+        } else {
+          urlInputRef.current?.focus();
+        }
+        return;
+      }
+    } catch {}
+    urlInputRef.current?.focus();
+  };
 
   useEffect(() => {
     if (initialUrl) {
@@ -564,10 +681,29 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
     setTimeout(() => setCopiedSummary(false), 2000);
   };
 
-  const handleDirectMediaDownload = async (mediaUrl: string, fileLabel: string) => {
+  const handleDirectMediaDownload = async (
+    mediaUrl: string,
+    fileLabel: string,
+    format: 'mp4' | 'mp3' | 'image' | 'file' = 'mp4',
+    key = `${format}:${mediaUrl}`
+  ) => {
     if (!mediaUrl || cardDownloadState === 'loading') return;
+    setHeaderDownloadOpen(false);
     setCardDownloadState('loading');
-    const fileName = `${sanitizeVideoFilename(fileLabel)}.mp4`;
+    setActiveDownloadKey(key);
+    const defaultExt =
+      format === 'mp3'
+        ? 'mp3'
+        : format === 'image'
+        ? 'jpg'
+        : format === 'mp4'
+        ? 'mp4'
+        : (() => {
+            const m = mediaUrl.split('?')[0].match(/\.([a-z0-9]{2,6})$/i);
+            return m ? m[1].toLowerCase() : 'bin';
+          })();
+    const baseName = sanitizeVideoFilename(fileLabel);
+    const fallbackFileName = `${baseName}.${defaultExt}`;
     try {
       const headers = await getAuthHeaders();
       const res = await apiFetch('/api/media/pull', {
@@ -576,38 +712,107 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
         body: JSON.stringify({
           url: canonicalUrl || activeUrl || mediaUrl,
           mediaUrl,
-          format: 'mp4',
+          format,
+          filename: baseName,
         }),
       });
       if (!res.ok) throw new Error(`Proxy returned HTTP ${res.status}`);
+      const cd = res.headers.get('content-disposition') || '';
+      const serverNameMatch = cd.match(/filename="([^"]+)"/i);
+      const finalFileName = serverNameMatch?.[1] || fallbackFileName;
       const blob = await res.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+      triggerBlobDownload(blob, finalFileName);
       setCardDownloadState('done');
-      window.setTimeout(() => setCardDownloadState('idle'), 2200);
+      window.setTimeout(() => {
+        setCardDownloadState('idle');
+        setActiveDownloadKey('');
+      }, 2200);
     } catch {
-      try {
-        const a = document.createElement('a');
-        a.href = mediaUrl;
-        a.download = fileName;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setCardDownloadState('done');
-        window.setTimeout(() => setCardDownloadState('idle'), 2000);
-      } catch {
-        setCardDownloadState('error');
-        window.setTimeout(() => setCardDownloadState('idle'), 2500);
+      if (format !== 'mp3') {
+        try {
+          const a = document.createElement('a');
+          a.href = resolveDisplayMediaUrl(mediaUrl);
+          a.download = fallbackFileName;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setCardDownloadState('done');
+          window.setTimeout(() => {
+            setCardDownloadState('idle');
+            setActiveDownloadKey('');
+          }, 2000);
+          return;
+        } catch {}
       }
+      setCardDownloadState('error');
+      window.setTimeout(() => {
+        setCardDownloadState('idle');
+        setActiveDownloadKey('');
+      }, 2500);
     }
+  };
+
+  const handleContentExport = (kind: 'md' | 'txt' | 'json' | 'html' | 'print') => {
+    setHeaderDownloadOpen(false);
+    const baseName = sanitizeVideoFilename(title || siteName || 'kinich-page');
+    if (kind === 'print') {
+      window.print();
+      return;
+    }
+    if (kind === 'md') {
+      triggerBlobDownload(new Blob([content || ''], { type: 'text/markdown;charset=utf-8' }), `${baseName}.md`);
+      return;
+    }
+    if (kind === 'txt') {
+      triggerBlobDownload(
+        new Blob([plainText || content || ''], { type: 'text/plain;charset=utf-8' }),
+        `${baseName}.txt`
+      );
+      return;
+    }
+    if (kind === 'json') {
+      const payload = {
+        url: canonicalUrl || activeUrl,
+        title,
+        author,
+        siteName,
+        publishedTime,
+        sourceType,
+        wordCount,
+        stats,
+        headings,
+        links,
+        content,
+        plainText,
+      };
+      triggerBlobDownload(
+        new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }),
+        `${baseName}.json`
+      );
+      return;
+    }
+    const safeTitle = escapeHtmlSafe(title || baseName);
+    const safeBody = escapeHtmlSafe(plainText || content || '')
+      .split(/\n{2,}/)
+      .map((para) => `<p>${para.replace(/\n/g, '<br/>')}</p>`)
+      .join('\n');
+    const htmlDoc = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${safeTitle}</title>
+  <style>body{font-family:system-ui,-apple-system,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.65;color:#111}h1{letter-spacing:-.02em}meta-row{color:#666;font-size:13px;display:block;margin-bottom:24px}</style>
+</head>
+<body>
+  <h1>${safeTitle}</h1>
+  <meta-row>${escapeHtmlSafe([author, siteName, publishedTime, canonicalUrl || activeUrl].filter(Boolean).join(' · '))}</meta-row>
+  ${safeBody}
+</body>
+</html>`;
+    triggerBlobDownload(new Blob([htmlDoc], { type: 'text/html;charset=utf-8' }), `${baseName}.html`);
   };
 
   const wordCount = serverWordCount || (content ? content.trim().split(/\s+/).length : 0);
@@ -788,61 +993,89 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
   const headerDisplayTitle =
     sourceType === 'social_x' && xHandle
       ? `${xDisplayName !== `@${xHandle}` ? xDisplayName : ''} @${xHandle}`.trim()
-      : title || 'URL Reader';
+      : title || 'Reader';
+
+  const exampleLinks: Array<{ title: string; subtitle: string; domain: string; url: string }> = [
+    {
+      title: 'But what is a neural network?',
+      subtitle: '3Blue1Brown',
+      domain: 'youtube.com',
+      url: 'https://www.youtube.com/watch?v=aircAruvnKk',
+    },
+    {
+      title: 'karpathy/nanoGPT',
+      subtitle: 'Repository',
+      domain: 'github.com',
+      url: 'https://github.com/karpathy/nanoGPT',
+    },
+    {
+      title: 'r/MachineLearning',
+      subtitle: 'Community',
+      domain: 'reddit.com',
+      url: 'https://www.reddit.com/r/MachineLearning',
+    },
+    {
+      title: 'Attention Is All You Need',
+      subtitle: 'arXiv paper',
+      domain: 'arxiv.org',
+      url: 'https://arxiv.org/abs/1706.03762',
+    },
+  ];
 
   return (
     <div
       className={`fixed inset-0 z-50 w-full h-[100dvh] flex flex-col overflow-hidden transition-colors ${
         isDark ? 'bg-[#09090b] text-[#fafafa]' : 'bg-white text-[#09090b]'
       }`}
+      style={{ fontFamily: "'DM Sans', var(--font-sans)" }}
     >
-      {/* Clean Flat Header (Zero Scrim / Zero Blur) */}
-      <header className="shrink-0 z-20 bg-transparent transition-colors">
-        <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 h-13 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+      {/* Minimal Flat Header (Zero Scrim / Zero Blur / Zero Unused Icons) */}
+      <header className="shrink-0 z-20 bg-transparent">
+        <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={onClose}
-              className={`size-8 rounded-lg flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
+              className={`-ml-2 size-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                 isDark
-                  ? 'bg-[#121215] hover:bg-white/[0.08] border-white/[0.08] text-white'
-                  : 'bg-[#f4f4f5] hover:bg-black/[0.06] border-black/[0.08] text-[#09090b]'
+                  ? 'hover:bg-white/[0.08] text-neutral-200 hover:text-white'
+                  : 'hover:bg-black/[0.05] text-neutral-700 hover:text-[#09090b]'
               }`}
               title="Back"
               aria-label="Back"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-[18px] h-[18px]" strokeWidth={1.85} />
             </button>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 min-w-0">
-                <h1 className="text-[13px] font-semibold tracking-tight truncate">
+              <div className="flex items-baseline gap-2 min-w-0">
+                <h1 className="text-[15px] font-semibold tracking-[-0.02em] truncate">
                   {headerDisplayTitle}
                 </h1>
-                {wordCount > 0 && sourceType !== 'social_x' && (
+                {content && wordCount > 0 && sourceType !== 'social_x' && (
                   <span
-                    className={`hidden md:inline-block text-[11px] font-mono tabular-nums shrink-0 ${mutedText}`}
+                    className={`hidden md:inline-block text-xs tabular-nums shrink-0 ${mutedText}`}
                   >
-                    · {readTimeMin}m
+                    {readTimeMin} min
                   </span>
                 )}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {/* Editorial Font Style & Size Controls (desktop) */}
-            {content && (
+          {content && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Editorial Font Style & Size Controls (desktop) */}
               <div className="hidden md:flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setFontMode((m) => (m === 'serif' ? 'sans' : 'serif'))}
-                  className={`h-7 px-2 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`h-8 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                     isDark
-                      ? 'bg-[#121215] border-white/[0.08] text-neutral-300 hover:text-white'
-                      : 'bg-[#f4f4f5] border-black/[0.08] text-neutral-700 hover:text-black'
+                      ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
+                      : 'text-neutral-600 hover:text-black hover:bg-black/[0.04]'
                   }`}
-                  title={fontMode === 'serif' ? 'Switch to Sans' : 'Switch to Editorial Serif'}
+                  title={fontMode === 'serif' ? 'Switch to Sans' : 'Switch to Serif'}
                 >
                   {fontMode === 'serif' ? 'Serif' : 'Sans'}
                 </button>
@@ -851,25 +1084,23 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                   onClick={() =>
                     setFontScale((s) => (s === 'sm' ? 'md' : s === 'md' ? 'lg' : 'sm'))
                   }
-                  className={`h-7 px-2 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${
+                  className={`h-8 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                     isDark
-                      ? 'bg-[#121215] border-white/[0.08] text-neutral-300 hover:text-white'
-                      : 'bg-[#f4f4f5] border-black/[0.08] text-neutral-700 hover:text-black'
+                      ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
+                      : 'text-neutral-600 hover:text-black hover:bg-black/[0.04]'
                   }`}
                   title="Cycle text size"
                 >
                   Aa
                 </button>
               </div>
-            )}
 
-            {/* Desktop View Switcher */}
-            {content && (
+              {/* Desktop View Switcher */}
               <div
                 className={`hidden sm:inline-flex items-center p-0.5 rounded-lg border ${
                   isDark
                     ? 'bg-[#121215] border-white/[0.08]'
-                    : 'bg-[#f4f4f5] border-black/[0.08]'
+                    : 'bg-[#f4f4f5] border-black/[0.06]'
                 }`}
               >
                 {viewTabs.map((tab) => (
@@ -877,7 +1108,7 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => setViewMode(tab.id)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                       viewMode === tab.id
                         ? isDark
                           ? 'bg-white text-black'
@@ -891,73 +1122,281 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                   </button>
                 ))}
               </div>
-            )}
 
-            <button
-              type="button"
-              onClick={copyToClipboard}
-              disabled={!content || loading}
-              className={`size-8 rounded-lg flex items-center justify-center border transition-colors cursor-pointer disabled:opacity-40 ${
-                isDark
-                  ? 'bg-[#121215] hover:bg-white/[0.08] border-white/[0.08] text-white'
-                  : 'bg-[#f4f4f5] hover:bg-black/[0.06] border-black/[0.08] text-[#09090b]'
-              }`}
-              title="Copy Markdown"
-              aria-label="Copy Markdown"
-            >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setHeaderDownloadOpen((v) => !v)}
+                  disabled={loading}
+                  className={`size-9 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 ${
+                    isDark
+                      ? 'hover:bg-white/[0.08] text-neutral-300 hover:text-white'
+                      : 'hover:bg-black/[0.05] text-neutral-700 hover:text-[#09090b]'
+                  }`}
+                  title="Download"
+                  aria-label="Download options"
+                >
+                  {cardDownloadState === 'loading' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" strokeWidth={1.8} />
+                  )}
+                </button>
 
-            {activeUrl && (
-              <a
-                href={activeUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`size-8 rounded-lg flex items-center justify-center border transition-colors ${
+                {headerDownloadOpen && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Close download menu"
+                      onClick={() => setHeaderDownloadOpen(false)}
+                      className="fixed inset-0 z-40 cursor-default"
+                    />
+                    <div
+                      className={`absolute right-0 top-10 z-50 w-52 py-1.5 rounded-xl border shadow-xl text-xs ${
+                        isDark
+                          ? 'bg-[#121215] border-white/[0.12] text-neutral-100'
+                          : 'bg-white border-black/[0.1] text-[#09090b]'
+                      }`}
+                    >
+                      {(primaryVideoUrl || stats?.thumbnailUrl || isLikelyDirectFileUrl(activeUrl)) && (
+                        <>
+                          {primaryVideoUrl && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDirectMediaDownload(
+                                    primaryVideoUrl,
+                                    `${xHandle || title || 'video'}`,
+                                    'mp4',
+                                    'header:mp4'
+                                  )
+                                }
+                                className={`w-full px-3 py-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                                  isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
+                                }`}
+                              >
+                                <Download className="w-3.5 h-3.5 opacity-75" />
+                                <span>Video (MP4)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDirectMediaDownload(
+                                    primaryVideoUrl,
+                                    `${xHandle || title || 'audio'}`,
+                                    'mp3',
+                                    'header:mp3'
+                                  )
+                                }
+                                className={`w-full px-3 py-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                                  isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
+                                }`}
+                              >
+                                <Music className="w-3.5 h-3.5 opacity-75" />
+                                <span>Audio (MP3)</span>
+                              </button>
+                            </>
+                          )}
+                          {(photoMediaItems[0]?.url || stats?.thumbnailUrl) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDirectMediaDownload(
+                                  photoMediaItems[0]?.url || stats?.thumbnailUrl || '',
+                                  `${xHandle || title || 'cover'}-image`,
+                                  'image',
+                                  'header:image'
+                                )
+                              }
+                              className={`w-full px-3 py-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                                isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
+                              }`}
+                            >
+                              <ImageIcon className="w-3.5 h-3.5 opacity-75" />
+                              <span>Image / cover</span>
+                            </button>
+                          )}
+                          {isLikelyDirectFileUrl(activeUrl) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDirectMediaDownload(
+                                  activeUrl,
+                                  title || 'download',
+                                  inferDownloadFormatFromUrl(activeUrl),
+                                  'header:original'
+                                )
+                              }
+                              className={`w-full px-3 py-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                                isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
+                              }`}
+                            >
+                              <Download className="w-3.5 h-3.5 opacity-75" />
+                              <span>Original file</span>
+                            </button>
+                          )}
+                          <div className={`my-1 border-t ${borderHairline}`} />
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleContentExport('md')}
+                        className={`w-full px-3 py-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5 opacity-75" />
+                        <span>Markdown (.md)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleContentExport('txt')}
+                        className={`w-full px-3 py-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5 opacity-75" />
+                        <span>Plain text (.txt)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleContentExport('json')}
+                        className={`w-full px-3 py-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5 opacity-75" />
+                        <span>JSON (.json)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleContentExport('html')}
+                        className={`w-full px-3 py-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5 opacity-75" />
+                        <span>HTML (.html)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleContentExport('print')}
+                        className={`w-full px-3 py-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                          isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.04]'
+                        }`}
+                      >
+                        <Printer className="w-3.5 h-3.5 opacity-75" />
+                        <span>Print / PDF</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={copyToClipboard}
+                disabled={loading}
+                className={`size-9 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 ${
                   isDark
-                    ? 'bg-[#121215] hover:bg-white/[0.08] border-white/[0.08] text-white'
-                    : 'bg-[#f4f4f5] hover:bg-black/[0.06] border-black/[0.08] text-[#09090b]'
+                    ? 'hover:bg-white/[0.08] text-neutral-300 hover:text-white'
+                    : 'hover:bg-black/[0.05] text-neutral-700 hover:text-[#09090b]'
                 }`}
-                title="Open source URL"
-                aria-label="Open source URL"
+                title="Copy Markdown"
+                aria-label="Copy Markdown"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
-          </div>
+                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" strokeWidth={1.8} />}
+              </button>
+
+              {activeUrl && (
+                <a
+                  href={activeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`size-9 rounded-full flex items-center justify-center transition-colors ${
+                    isDark
+                      ? 'hover:bg-white/[0.08] text-neutral-300 hover:text-white'
+                      : 'hover:bg-black/[0.05] text-neutral-700 hover:text-[#09090b]'
+                  }`}
+                  title="Open original"
+                  aria-label="Open original"
+                >
+                  <ExternalLink className="w-4 h-4" strokeWidth={1.8} />
+                </a>
+              )}
+            </div>
+          )}
         </div>
       </header>
 
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scrollbar-thin">
-        <main className="w-full max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 min-w-0">
-          {/* Compact Single-Row URL Input Bar */}
-          <div className="flex items-center gap-2 mb-4">
+        <main className="w-full max-w-2xl mx-auto px-4 sm:px-6 pt-3 pb-10 min-w-0">
+          {/* Clean Single-Frame URL Input */}
+          <div
+            className={`flex items-center gap-1.5 pl-4 pr-1.5 py-1.5 mb-6 rounded-2xl border transition-colors ${
+              isDark
+                ? 'bg-[#121215] border-white/[0.1] focus-within:border-white/[0.3]'
+                : 'bg-[#f7f7f8] border-black/[0.08] focus-within:bg-white focus-within:border-black/[0.28]'
+            }`}
+          >
             <input
+              ref={urlInputRef}
               type="url"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') fetchUrlContent(urlInput);
               }}
-              placeholder="Paste any link — video, X/Reddit post, PDF, repo, or webpage..."
-              className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border text-xs sm:text-[13px] font-mono outline-none transition-colors ${
+              placeholder="Paste a link"
+              aria-label="URL to read"
+              className={`flex-1 min-w-0 bg-transparent py-2 text-[14.5px] font-normal tracking-[-0.01em] outline-none ${
                 isDark
-                  ? 'bg-[#121215] border-white/[0.1] text-white placeholder-neutral-500 focus:border-white/[0.28]'
-                  : 'bg-[#f4f4f5] border-black/[0.1] text-[#09090b] placeholder-neutral-400 focus:border-black/[0.28]'
+                  ? 'text-white placeholder-neutral-500'
+                  : 'text-[#09090b] placeholder-neutral-400'
               }`}
             />
-            <button
-              type="button"
-              onClick={() => fetchUrlContent(urlInput)}
-              disabled={loading || !urlInput.trim()}
-              className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-40 ${
-                isDark
-                  ? 'bg-white text-black hover:bg-neutral-200'
-                  : 'bg-[#09090b] text-white hover:bg-neutral-800'
-              }`}
-            >
-              {loading ? 'Reading...' : 'Read'}
-            </button>
+
+            {urlInput.trim() ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setUrlInput('')}
+                  aria-label="Clear link"
+                  className={`size-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                    isDark
+                      ? 'text-neutral-400 hover:text-white hover:bg-white/[0.08]'
+                      : 'text-neutral-500 hover:text-black hover:bg-black/[0.06]'
+                  }`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fetchUrlContent(urlInput)}
+                  disabled={loading}
+                  className={`h-9 px-4 rounded-xl text-[13px] font-semibold tracking-[-0.01em] transition-colors cursor-pointer shrink-0 disabled:opacity-45 ${
+                    isDark
+                      ? 'bg-white text-black hover:bg-neutral-200'
+                      : 'bg-[#09090b] text-white hover:bg-neutral-800'
+                  }`}
+                >
+                  {loading ? 'Loading' : 'Open'}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={handlePasteFromClipboard}
+                className={`h-9 px-3.5 rounded-xl text-[13px] font-medium transition-colors cursor-pointer shrink-0 ${
+                  isDark
+                    ? 'bg-white/[0.08] text-neutral-100 hover:bg-white/[0.14]'
+                    : 'bg-black/[0.06] text-neutral-800 hover:bg-black/[0.1]'
+                }`}
+              >
+                Paste
+              </button>
+            )}
           </div>
 
           {/* Mobile View Switcher (uncrowded, full-width, zero clipping) */}
@@ -1198,90 +1637,108 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
             </div>
           )}
 
-          {/* Empty State with Editorial Intro, Samples, and Recent History */}
+          {/* Clean Utility-First Empty State (Zero Pills / Zero Marketing Slogans) */}
           {!loading && !error && !content && (
-            <div className="py-10 max-w-xl mx-auto space-y-7">
-              <div className="text-center space-y-2">
-                <h2
-                  className="text-2xl sm:text-[26px] font-semibold tracking-tight text-balance"
-                  style={{ fontFamily: 'var(--font-serif)' }}
-                >
-                  Read any link without noise
-                </h2>
-                <p className={`text-xs sm:text-[13px] ${mutedText}`}>
-                  Extract clean content from any website, YouTube or social video, X/Reddit thread, PDF, arXiv paper, or GitHub repo.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <div className={`text-[11px] font-medium uppercase tracking-wider text-center ${mutedText}`}>
-                  Sample Sources
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {[
-                    'https://www.youtube.com/watch?v=aircAruvnKk',
-                    'https://github.com/karpathy/nanoGPT',
-                    'https://www.reddit.com/r/MachineLearning',
-                    'https://arxiv.org/abs/1706.03762',
-                  ].map((sampleUrl) => (
-                    <button
-                      key={sampleUrl}
-                      type="button"
-                      onClick={() => {
-                        setUrlInput(sampleUrl);
-                        fetchUrlContent(sampleUrl);
-                      }}
-                      className={`px-3 py-1.5 rounded-lg border font-mono text-[11px] transition-colors cursor-pointer ${
-                        isDark
-                          ? 'bg-[#121215] border-white/[0.08] hover:border-white/[0.2] text-neutral-300 hover:text-white'
-                          : 'bg-[#f4f4f5] border-black/[0.08] hover:border-black/[0.2] text-neutral-700 hover:text-black'
-                      }`}
-                    >
-                      {sampleUrl.replace(/^https?:\/\//, '')}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
+            <div className="space-y-8 pt-1">
               {recentExtracts.length > 0 && (
-                <div className="space-y-2 pt-2">
-                  <div className="flex items-center justify-between px-1">
-                    <span className={`text-[11px] font-medium uppercase tracking-wider ${mutedText}`}>
+                <section>
+                  <div className="flex items-center justify-between pb-2.5">
+                    <h2 className={`text-[13px] font-medium tracking-[-0.01em] ${mutedText}`}>
                       Recent
-                    </span>
+                    </h2>
                     <button
                       type="button"
                       onClick={() => {
                         localStorage.removeItem(RECENT_EXTRACTS_STORAGE_KEY);
                         setRecentExtracts([]);
                       }}
-                      className={`text-[11px] cursor-pointer hover:underline ${mutedText}`}
+                      className={`text-[13px] cursor-pointer transition-colors ${
+                        isDark
+                          ? 'text-neutral-500 hover:text-neutral-200'
+                          : 'text-neutral-400 hover:text-neutral-900'
+                      }`}
                     >
                       Clear
                     </button>
                   </div>
-                  <div className={`divide-y rounded-xl border ${borderHairline} ${isDark ? 'divide-white/[0.06]' : 'divide-black/[0.06]'}`}>
+                  <div
+                    className={`border-t border-b divide-y ${borderHairline} ${
+                      isDark ? 'divide-white/[0.07]' : 'divide-black/[0.06]'
+                    }`}
+                  >
                     {recentExtracts.map((item) => (
                       <button
                         key={item.url}
                         type="button"
                         onClick={() => fetchUrlContent(item.url)}
-                        className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer first:rounded-t-xl last:rounded-b-xl ${
-                          isDark ? 'hover:bg-white/[0.04]' : 'hover:bg-black/[0.03]'
+                        className={`w-full py-3.5 flex items-center justify-between gap-4 text-left transition-colors cursor-pointer group ${
+                          isDark ? 'active:bg-white/[0.03]' : 'active:bg-black/[0.02]'
                         }`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-medium truncate">{item.title}</div>
-                          <div className={`text-[11px] font-mono truncate ${mutedText}`}>
-                            {formatSourceKindLabel(item.sourceType)} · {item.url.replace(/^https?:\/\//, '')}
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-[15px] font-medium tracking-[-0.015em] leading-snug truncate">
+                            {item.title}
+                          </div>
+                          <div className={`text-[13px] truncate ${mutedText}`}>
+                            {formatSourceKindLabel(item.sourceType)} · {getDisplayHost(item.url)}
                           </div>
                         </div>
-                        <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${mutedText}`} />
+                        <ArrowUpRight
+                          className={`w-4 h-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 ${
+                            isDark ? 'text-neutral-600 group-hover:text-neutral-300' : 'text-neutral-300 group-hover:text-neutral-700'
+                          }`}
+                          strokeWidth={1.75}
+                        />
                       </button>
                     ))}
                   </div>
-                </div>
+                </section>
               )}
+
+              <section>
+                <div className="pb-2.5">
+                  <h2 className={`text-[13px] font-medium tracking-[-0.01em] ${mutedText}`}>
+                    Examples
+                  </h2>
+                </div>
+                <div
+                  className={`border-t border-b divide-y ${borderHairline} ${
+                    isDark ? 'divide-white/[0.07]' : 'divide-black/[0.06]'
+                  }`}
+                >
+                  {exampleLinks.map((sample) => (
+                    <button
+                      key={sample.url}
+                      type="button"
+                      onClick={() => {
+                        setUrlInput(sample.url);
+                        fetchUrlContent(sample.url);
+                      }}
+                      className={`w-full py-3.5 flex items-center justify-between gap-4 text-left transition-colors cursor-pointer group ${
+                        isDark ? 'active:bg-white/[0.03]' : 'active:bg-black/[0.02]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[15px] font-medium tracking-[-0.015em] leading-snug truncate">
+                          {sample.title}
+                        </div>
+                        <div className={`text-[13px] truncate ${mutedText}`}>
+                          {sample.subtitle}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[12.5px] shrink-0 transition-colors ${
+                          isDark
+                            ? 'text-neutral-500 group-hover:text-neutral-200'
+                            : 'text-neutral-400 group-hover:text-neutral-900'
+                        }`}
+                      >
+                        {sample.domain}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
             </div>
           )}
 
@@ -1374,33 +1831,78 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                       <span className={`text-[11px] font-mono ${mutedText}`}>
                         {stats?.durationSec
                           ? `HD Stream · ${formatCompactDuration(stats.durationSec)}`
-                          : 'HD Stream ready to play inline'}
+                          : 'HD Stream ready'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => handleDirectMediaDownload(primaryVideoUrl, title || 'video')}
-                        disabled={cardDownloadState === 'loading'}
-                        className={`h-8 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer disabled:opacity-60 ${
-                          isDark
-                            ? 'bg-white text-black border-white hover:bg-neutral-200'
-                            : 'bg-[#09090b] text-white border-[#09090b] hover:bg-neutral-800'
-                        }`}
-                      >
-                        {cardDownloadState === 'loading' ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : cardDownloadState === 'done' ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          <Download className="w-3.5 h-3.5" />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDirectMediaDownload(primaryVideoUrl, title || 'video', 'mp4', 'video:mp4')
+                          }
+                          disabled={cardDownloadState === 'loading'}
+                          className={`h-8 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer disabled:opacity-60 ${
+                            isDark
+                              ? 'bg-white text-black border-white hover:bg-neutral-200'
+                              : 'bg-[#09090b] text-white border-[#09090b] hover:bg-neutral-800'
+                          }`}
+                        >
+                          {cardDownloadState === 'loading' && activeDownloadKey === 'video:mp4' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : cardDownloadState === 'done' && activeDownloadKey === 'video:mp4' ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5" />
+                          )}
+                          <span>MP4</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDirectMediaDownload(primaryVideoUrl, title || 'audio', 'mp3', 'video:mp3')
+                          }
+                          disabled={cardDownloadState === 'loading'}
+                          className={`h-8 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer disabled:opacity-60 ${
+                            isDark
+                              ? 'bg-transparent text-white border-white/[0.16] hover:bg-white/[0.08]'
+                              : 'bg-transparent text-[#09090b] border-black/[0.14] hover:bg-black/[0.05]'
+                          }`}
+                        >
+                          {cardDownloadState === 'loading' && activeDownloadKey === 'video:mp3' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : cardDownloadState === 'done' && activeDownloadKey === 'video:mp3' ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Music className="w-3.5 h-3.5" />
+                          )}
+                          <span>MP3</span>
+                        </button>
+                        {stats?.thumbnailUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDirectMediaDownload(
+                                stats.thumbnailUrl!,
+                                `${title || 'video'}-cover`,
+                                'image',
+                                'video:image'
+                              )
+                            }
+                            disabled={cardDownloadState === 'loading'}
+                            className={`h-8 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer disabled:opacity-60 ${
+                              isDark
+                                ? 'bg-transparent text-white border-white/[0.16] hover:bg-white/[0.08]'
+                                : 'bg-transparent text-[#09090b] border-black/[0.14] hover:bg-black/[0.05]'
+                            }`}
+                          >
+                            {cardDownloadState === 'loading' && activeDownloadKey === 'video:image' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <ImageIcon className="w-3.5 h-3.5" />
+                            )}
+                            <span>Image</span>
+                          </button>
                         )}
-                        <span>
-                          {cardDownloadState === 'loading'
-                            ? 'Downloading...'
-                            : cardDownloadState === 'done'
-                            ? 'Downloaded'
-                            : 'Download MP4'}
-                        </span>
-                      </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1536,7 +2038,7 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                     <div className="flex items-center gap-3 min-w-0">
                       {stats?.authorAvatar ? (
                         <img
-                          src={stats.authorAvatar}
+                          src={resolveDisplayMediaUrl(stats.authorAvatar)}
                           alt={xDisplayName}
                           className="size-10 rounded-full object-cover border border-black/10 dark:border-white/10 shrink-0"
                         />
@@ -1614,35 +2116,58 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                     </div>
                   )}
 
-                  {/* Attached Photo Grid */}
+                  {/* Attached Photo Grid (with per-image Download button & stream proxy support) */}
                   {photoMediaItems.length > 0 && (
                     <div
                       className={`grid gap-1.5 rounded-2xl overflow-hidden border ${borderHairline} ${
                         photoMediaItems.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
                       }`}
                     >
-                      {photoMediaItems.slice(0, 4).map((p, idx) => (
-                        <a
-                          key={`${p.url}-${idx}`}
-                          href={p.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={`block bg-black/5 dark:bg-white/5 overflow-hidden ${
-                            photoMediaItems.length === 3 && idx === 0 ? 'row-span-2' : ''
-                          }`}
-                        >
-                          <img
-                            src={p.url}
-                            alt={`Attachment ${idx + 1}`}
-                            loading="lazy"
-                            className="w-full h-full max-h-[420px] object-cover block"
-                          />
-                        </a>
-                      ))}
+                      {photoMediaItems.slice(0, 4).map((p, idx) => {
+                        const imgKey = `x-photo:${idx}`;
+                        return (
+                          <div
+                            key={`${p.url}-${idx}`}
+                            className={`relative bg-black/5 dark:bg-white/5 overflow-hidden ${
+                              photoMediaItems.length === 3 && idx === 0 ? 'row-span-2' : ''
+                            }`}
+                          >
+                            <a href={p.url} target="_blank" rel="noopener noreferrer" className="block w-full h-full">
+                              <img
+                                src={resolveDisplayMediaUrl(p.url)}
+                                alt={`Attachment ${idx + 1}`}
+                                loading="lazy"
+                                className="w-full h-full max-h-[420px] object-cover block"
+                              />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDirectMediaDownload(
+                                  p.url,
+                                  `${xHandle || 'x-post'}-photo-${idx + 1}`,
+                                  'image',
+                                  imgKey
+                                )
+                              }
+                              aria-label="Download image"
+                              title="Download image"
+                              className="absolute bottom-2.5 right-2.5 h-7 px-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white text-[11px] font-medium inline-flex items-center gap-1 border border-white/15 cursor-pointer"
+                            >
+                              {cardDownloadState === 'loading' && activeDownloadKey === imgKey ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Download className="w-3 h-3" />
+                              )}
+                              <span>Image</span>
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
-                  {/* Engagement Bar + Prominent Download MP4 Button */}
+                  {/* Engagement Bar + MP4 & MP3 Download Buttons */}
                   <div
                     className={`flex flex-wrap items-center justify-between gap-3 pt-3 border-t ${borderHairline}`}
                   >
@@ -1674,33 +2199,60 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                     </div>
 
                     {primaryVideoUrl && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleDirectMediaDownload(primaryVideoUrl, `${xHandle || 'x-post'}-video`)
-                        }
-                        disabled={cardDownloadState === 'loading'}
-                        className={`h-8 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
-                          isDark
-                            ? 'bg-white text-black hover:bg-neutral-200'
-                            : 'bg-[#09090b] text-white hover:bg-neutral-800'
-                        }`}
-                      >
-                        {cardDownloadState === 'loading' ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : cardDownloadState === 'done' ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          <Download className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {cardDownloadState === 'loading'
-                            ? 'Saving...'
-                            : cardDownloadState === 'done'
-                            ? 'Saved'
-                            : 'Download MP4'}
-                        </span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDirectMediaDownload(
+                              primaryVideoUrl,
+                              `${xHandle || 'x-post'}-video`,
+                              'mp4',
+                              'x:mp4'
+                            )
+                          }
+                          disabled={cardDownloadState === 'loading'}
+                          className={`h-8 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                            isDark
+                              ? 'bg-white text-black hover:bg-neutral-200'
+                              : 'bg-[#09090b] text-white hover:bg-neutral-800'
+                          }`}
+                        >
+                          {cardDownloadState === 'loading' && activeDownloadKey === 'x:mp4' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : cardDownloadState === 'done' && activeDownloadKey === 'x:mp4' ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5" />
+                          )}
+                          <span>MP4</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDirectMediaDownload(
+                              primaryVideoUrl,
+                              `${xHandle || 'x-post'}-audio`,
+                              'mp3',
+                              'x:mp3'
+                            )
+                          }
+                          disabled={cardDownloadState === 'loading'}
+                          className={`h-8 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer disabled:opacity-60 ${
+                            isDark
+                              ? 'bg-transparent text-white border-white/[0.16] hover:bg-white/[0.08]'
+                              : 'bg-transparent text-[#09090b] border-black/[0.14] hover:bg-black/[0.05]'
+                          }`}
+                        >
+                          {cardDownloadState === 'loading' && activeDownloadKey === 'x:mp3' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : cardDownloadState === 'done' && activeDownloadKey === 'x:mp3' ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Music className="w-3.5 h-3.5" />
+                          )}
+                          <span>MP3</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1793,6 +2345,31 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDirectMediaDownload(
+                                link.url,
+                                link.text || 'file',
+                                inferDownloadFormatFromUrl(link.url),
+                                `link:${idx}`
+                              )
+                            }
+                            disabled={cardDownloadState === 'loading'}
+                            className={`p-1.5 rounded-md border cursor-pointer disabled:opacity-50 ${borderHairline} ${
+                              isDark ? 'hover:bg-white/[0.06]' : 'hover:bg-black/[0.05]'
+                            }`}
+                            title="Download file"
+                            aria-label="Download file"
+                          >
+                            {cardDownloadState === 'loading' && activeDownloadKey === `link:${idx}` ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : cardDownloadState === 'done' && activeDownloadKey === `link:${idx}` ? (
+                              <Check className="w-3 h-3" />
+                            ) : (
+                              <Download className="w-3 h-3" />
+                            )}
+                          </button>
                           <button
                             type="button"
                             onClick={() => fetchUrlContent(link.url)}

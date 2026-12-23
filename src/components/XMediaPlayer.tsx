@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Download,
+  Image as ImageIcon,
   Loader2,
   Maximize2,
   Minimize2,
+  Music,
   Pause,
   PictureInPicture2,
   Play,
@@ -13,7 +15,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { apiFetch } from '../lib/apiBase';
+import { apiFetch, apiUrl } from '../lib/apiBase';
 import { getAuthHeaders } from '../lib/firebase';
 
 export interface XMediaPlayerProps {
@@ -49,6 +51,29 @@ function sanitizeFilename(input: string, fallback = 'kinich-video'): string {
     .replace(/\s+/g, '-')
     .slice(0, 48);
   return clean || fallback;
+}
+
+function shouldPreferStreamProxy(rawUrl: string): boolean {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      host.includes('twimg.com') ||
+      host.includes('v.redd.it') ||
+      host.includes('redditmedia.com') ||
+      host.includes('tiktokcdn') ||
+      host.includes('fbcdn.net') ||
+      host.includes('cdninstagram.com') ||
+      host.includes('scontent')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function toStreamProxyUrl(rawUrl: string): string {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return rawUrl;
+  return apiUrl(`/api/media/stream?url=${encodeURIComponent(rawUrl)}`);
 }
 
 /**
@@ -92,7 +117,19 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [skipFeedback, setSkipFeedback] = useState<'left' | 'right' | null>(null);
   const [downloadState, setDownloadState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
+  const [downloadLabel, setDownloadLabel] = useState<string>('');
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const [pipSupported, setPipSupported] = useState(false);
+  const [usingProxy, setUsingProxy] = useState(() => shouldPreferStreamProxy(src));
+  const [posterFailed, setPosterFailed] = useState(false);
+
+  const effectiveSrc = usingProxy ? toStreamProxyUrl(src) : src;
+  const effectivePoster =
+    poster && !posterFailed
+      ? shouldPreferStreamProxy(poster)
+        ? toStreamProxyUrl(poster)
+        : poster
+      : undefined;
 
   useEffect(() => {
     setPipSupported(
@@ -149,6 +186,9 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
     setDuration(durationHintSec || 0);
     setIsPlaying(false);
     setShowControls(true);
+    setUsingProxy(shouldPreferStreamProxy(src));
+    setPosterFailed(false);
+    setDownloadMenuOpen(false);
   }, [src, durationHintSec]);
 
   const togglePlay = useCallback(() => {
@@ -250,24 +290,34 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
   }, [revealControls]);
 
   const handleDownload = useCallback(
-    async (e: React.MouseEvent) => {
+    async (
+      e: React.MouseEvent,
+      format: 'mp4' | 'mp3' | 'image' = 'mp4'
+    ) => {
       e.stopPropagation();
       if (downloadState === 'loading') return;
+      const targetUrl = format === 'image' ? poster || '' : src;
+      if (!targetUrl) return;
+
+      setDownloadMenuOpen(false);
       setDownloadState('loading');
+      setDownloadLabel(format === 'mp3' ? 'MP3...' : format === 'image' ? 'Image...' : 'MP4...');
       revealControls();
 
-      const fileName = `${sanitizeFilename(title)}.mp4`;
+      const ext = format === 'mp3' ? 'mp3' : format === 'image' ? 'jpg' : 'mp4';
+      const baseName = sanitizeFilename(title);
+      const fileName = `${baseName}.${ext}`;
 
       try {
-        // Prefer server-side proxy stream so cross-origin videos download directly without CORS failure
         const headers = await getAuthHeaders();
         const res = await apiFetch('/api/media/pull', {
           method: 'POST',
           headers: { ...headers, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            url: sourcePageUrl || src,
-            mediaUrl: src,
-            format: 'mp4',
+            url: sourcePageUrl || targetUrl,
+            mediaUrl: targetUrl,
+            format,
+            filename: baseName,
           }),
         });
 
@@ -285,29 +335,43 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
         anchor.remove();
         window.setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
         setDownloadState('done');
+        setDownloadLabel('Saved');
         onDownloadComplete?.(blob.size);
-        window.setTimeout(() => setDownloadState('idle'), 2200);
+        window.setTimeout(() => {
+          setDownloadState('idle');
+          setDownloadLabel('');
+        }, 2000);
         return;
       } catch {
-        // Fallback: open direct stream with download attribute
-        try {
-          const anchor = document.createElement('a');
-          anchor.href = src;
-          anchor.download = fileName;
-          anchor.target = '_blank';
-          anchor.rel = 'noopener noreferrer';
-          document.body.appendChild(anchor);
-          anchor.click();
-          anchor.remove();
-          setDownloadState('done');
-          window.setTimeout(() => setDownloadState('idle'), 2000);
-        } catch {
-          setDownloadState('error');
-          window.setTimeout(() => setDownloadState('idle'), 2500);
+        // Fallback: direct stream download for mp4 / image
+        if (format !== 'mp3') {
+          try {
+            const anchor = document.createElement('a');
+            anchor.href = toStreamProxyUrl(targetUrl);
+            anchor.download = fileName;
+            anchor.target = '_blank';
+            anchor.rel = 'noopener noreferrer';
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            setDownloadState('done');
+            setDownloadLabel('Opened');
+            window.setTimeout(() => {
+              setDownloadState('idle');
+              setDownloadLabel('');
+            }, 2000);
+            return;
+          } catch {}
         }
+        setDownloadState('error');
+        setDownloadLabel('Failed');
+        window.setTimeout(() => {
+          setDownloadState('idle');
+          setDownloadLabel('');
+        }, 2400);
       }
     },
-    [downloadState, onDownloadComplete, revealControls, sourcePageUrl, src, title]
+    [downloadState, onDownloadComplete, poster, revealControls, sourcePageUrl, src, title]
   );
 
   const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -369,11 +433,12 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
         isFullscreen ? 'rounded-none border-0 h-screen' : 'aspect-video max-h-[72dvh]'
       } ${className}`}
     >
-      {/* Core HTML5 Video Surface */}
+      {/* Core HTML5 Video Surface (auto-routes restricted CDNs via /api/media/stream Range proxy) */}
       <video
+        key={effectiveSrc}
         ref={videoRef}
-        src={src}
-        poster={poster}
+        src={effectiveSrc}
+        poster={effectivePoster}
         playsInline
         preload="metadata"
         autoPlay={autoPlay || isGif}
@@ -382,6 +447,7 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
         onPlay={() => {
           setIsPlaying(true);
           setIsBuffering(false);
+          setHasError(false);
           scheduleHideControls();
         }}
         onPause={() => {
@@ -395,9 +461,22 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
           setShowControls(true);
         }}
         onWaiting={() => setIsBuffering(true)}
-        onPlaying={() => setIsBuffering(false)}
-        onCanPlay={() => setIsBuffering(false)}
+        onPlaying={() => {
+          setIsBuffering(false);
+          setHasError(false);
+        }}
+        onCanPlay={() => {
+          setIsBuffering(false);
+          setHasError(false);
+        }}
         onError={() => {
+          // Automatically retry once through our server-side Range streaming proxy before failing
+          if (!usingProxy && /^https?:\/\//i.test(src)) {
+            setUsingProxy(true);
+            setIsBuffering(true);
+            setHasError(false);
+            return;
+          }
           setHasError(true);
           setIsBuffering(false);
           setShowControls(true);
@@ -464,21 +543,29 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
           </button>
         )}
 
-        {/* Error state with direct fallback link */}
+        {/* Error state with direct fallback actions */}
         {hasError && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="px-4 py-3 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 text-center space-y-2 max-w-xs"
+            className="px-4 py-3 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 text-center space-y-2.5 max-w-xs"
           >
             <p className="text-xs text-white/90 font-medium">Stream could not play inline</p>
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                onClick={handleDownload}
-                className="h-8 px-3 rounded-lg bg-white text-black text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={(e) => handleDownload(e, 'mp4')}
+                className="h-8 px-3 rounded-full bg-white text-black text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Download MP4</span>
+                <span>MP4</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => handleDownload(e, 'mp3')}
+                className="h-8 px-3 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Music className="w-3.5 h-3.5" />
+                <span>MP3</span>
               </button>
             </div>
           </div>
@@ -492,37 +579,75 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
         </div>
       )}
 
-      {/* Always-accessible subtle top-right Download quick button when paused or controls visible */}
+      {/* Top-right Save Menu (MP4 / MP3 / Cover Image) */}
       <div
-        className={`absolute top-2.5 right-2.5 z-30 flex items-center gap-1.5 transition-opacity duration-200 ${
-          showControls || !isPlaying || downloadState === 'loading'
+        onClick={(e) => e.stopPropagation()}
+        className={`absolute top-2.5 right-2.5 z-30 flex flex-col items-end gap-1.5 transition-opacity duration-200 ${
+          showControls || !isPlaying || downloadState === 'loading' || downloadMenuOpen
             ? 'opacity-100 pointer-events-auto'
             : 'opacity-0 pointer-events-none'
         }`}
       >
         <button
           type="button"
-          onClick={handleDownload}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (downloadState === 'loading') return;
+            setDownloadMenuOpen((open) => !open);
+          }}
           disabled={downloadState === 'loading'}
-          title="Download video"
-          aria-label="Download video"
-          className="h-8 px-2.5 rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/15 text-white text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-70"
+          title="Download media"
+          aria-label="Download media"
+          className="h-8 px-3 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/15 text-white text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-75"
         >
           {downloadState === 'loading' ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
           ) : downloadState === 'done' ? (
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <Check className="w-3.5 h-3.5" />
           ) : (
             <Download className="w-3.5 h-3.5" />
           )}
           <span>
             {downloadState === 'loading'
-              ? 'Saving...'
+              ? downloadLabel || 'Saving...'
               : downloadState === 'done'
-              ? 'Saved'
-              : 'Download'}
+              ? downloadLabel || 'Saved'
+              : downloadState === 'error'
+              ? 'Failed'
+              : 'Save'}
           </span>
         </button>
+
+        {downloadMenuOpen && (
+          <div className="min-w-[144px] py-1 rounded-xl bg-[#0e0e11]/95 backdrop-blur-md border border-white/15 shadow-xl text-white overflow-hidden">
+            <button
+              type="button"
+              onClick={(e) => handleDownload(e, 'mp4')}
+              className="w-full px-3 py-2 text-left text-xs font-medium hover:bg-white/10 flex items-center gap-2 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 opacity-80" />
+              <span>Video (MP4)</span>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => handleDownload(e, 'mp3')}
+              className="w-full px-3 py-2 text-left text-xs font-medium hover:bg-white/10 flex items-center gap-2 cursor-pointer"
+            >
+              <Music className="w-3.5 h-3.5 opacity-80" />
+              <span>Audio (MP3)</span>
+            </button>
+            {poster && (
+              <button
+                type="button"
+                onClick={(e) => handleDownload(e, 'image')}
+                className="w-full px-3 py-2 text-left text-xs font-medium hover:bg-white/10 flex items-center gap-2 cursor-pointer"
+              >
+                <ImageIcon className="w-3.5 h-3.5 opacity-80" />
+                <span>Cover image</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Top-left subtle GIF or time badge when idle */}
@@ -637,7 +762,7 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
 
             <button
               type="button"
-              onClick={handleDownload}
+              onClick={(e) => handleDownload(e, 'mp4')}
               disabled={downloadState === 'loading'}
               title="Download MP4"
               aria-label="Download MP4"
@@ -646,7 +771,7 @@ export const XMediaPlayer: React.FC<XMediaPlayerProps> = ({
               {downloadState === 'loading' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : downloadState === 'done' ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                <Check className="w-3.5 h-3.5" />
               ) : (
                 <Download className="w-3.5 h-3.5" />
               )}

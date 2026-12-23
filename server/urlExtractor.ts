@@ -1310,7 +1310,23 @@ async function extractXPostUrl(
         let primaryVideoThumb: string | undefined;
         let primaryVideoDuration: number | undefined;
         for (const v of videos) {
-          if (v?.url && validateSafePublicUrl(v.url).valid) {
+          let chosenUrl: string | undefined;
+          if (Array.isArray(v?.variants) && v.variants.length > 0) {
+            const mp4Variants = v.variants
+              .filter(
+                (vr: any) =>
+                  typeof vr?.url === 'string' &&
+                  validateSafePublicUrl(vr.url).valid &&
+                  (String(vr.content_type || vr.type || '').toLowerCase().includes('mp4') ||
+                    /\.mp4(\?|$)/i.test(vr.url))
+              )
+              .sort((a: any, b: any) => (Number(b?.bitrate) || 0) - (Number(a?.bitrate) || 0));
+            if (mp4Variants[0]?.url) chosenUrl = mp4Variants[0].url;
+          }
+          if (!chosenUrl && v?.url && validateSafePublicUrl(v.url).valid) {
+            chosenUrl = v.url;
+          }
+          if (chosenUrl) {
             const thumb =
               v.thumbnail_url && validateSafePublicUrl(v.thumbnail_url).valid
                 ? v.thumbnail_url
@@ -1320,20 +1336,20 @@ async function extractXPostUrl(
                 ? Math.round(v.duration)
                 : undefined;
             if (!primaryVideoUrl) {
-              primaryVideoUrl = v.url;
+              primaryVideoUrl = chosenUrl;
               primaryVideoThumb = thumb;
               primaryVideoDuration = dur;
             }
             mediaItems.push({
               type: v.type === 'gif' ? 'gif' : 'video',
-              url: v.url,
+              url: chosenUrl,
               thumbnailUrl: thumb,
               durationSec: dur,
               width: typeof v.width === 'number' ? v.width : undefined,
               height: typeof v.height === 'number' ? v.height : undefined,
             });
-            md += `**Attached Video**: [Watch Media Stream](${v.url})\n\n`;
-            links.push({ text: 'Attached Video', url: v.url });
+            md += `**Attached Video**: [Watch Media Stream](${chosenUrl})\n\n`;
+            links.push({ text: 'Attached Video', url: chosenUrl });
           }
         }
 
