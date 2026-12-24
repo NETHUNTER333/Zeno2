@@ -196,6 +196,8 @@ import {
 } from './server/providerHealth';
 import { getServerFirestoreAdapter, SERVER_COLLECTIONS } from './server/firestorePersistence';
 import { registerStudyMediaRoutes } from './server/studyMediaRoutes';
+import { registerAutomationsRoutes } from './server/automationsRoutes';
+import { registerThreadsRoutes } from './server/threadsRoutes';
 import { registerMediaAndShareRoutes } from './server/mediaAndShareRoutes';
 import {
   isValidCoordinate,
@@ -4523,6 +4525,8 @@ setAgentImageSearchBridge((query, limit = 4) => searchImagesViaTreg(query, false
 registerAgentFrameworkRoutes(app);
 registerAiSdkAgentRoutes(app);
 registerStudyMediaRoutes(app);
+registerAutomationsRoutes(app);
+registerThreadsRoutes(app);
 app.use(createMonidFreeToolsRouter());
 app.use(createAgentSwarmRouter());
 app.use(createSocialAndMediaRouter());

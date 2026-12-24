@@ -21,6 +21,7 @@ import {
   MessageSquare,
   Upload,
   Film,
+  Workflow,
 } from 'lucide-react';
 import { GrokLogo } from './GrokLogo';
 import { ChatMessage, SavedBookmark, KnowledgeVaultItem } from '../types';
@@ -64,6 +65,7 @@ interface SidebarProps {
   onOpenGrowthHub?: (tab: 'discover' | 'vault' | 'weekly' | 'passes' | 'feedback') => void;
   onOpenPricing?: (highlightPlan?: 'free' | 'spark' | 'fire') => void;
   onOpenHitaishi?: () => void;
+  onOpenAutomations?: () => void;
   onSelectPinnedMessage?: (threadId: string, messageId: string, snippet: string) => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
@@ -303,6 +305,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenGrowthHub,
   onOpenPricing,
   onOpenHitaishi,
+  onOpenAutomations,
   onSelectPinnedMessage,
   theme,
   onToggleTheme,
@@ -580,6 +583,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           },
         });
       }
+      if (onOpenAutomations) {
+        items.push({
+          id: 'action-automations',
+          label: 'Automations',
+          sublabel: 'Connectors & app add-ons',
+          icon: <Workflow className="w-3.5 h-3.5" strokeWidth={1.7} />,
+          onClick: () => {
+            onOpenAutomations();
+            if (window.innerWidth < 768) onClose();
+          },
+        });
+      }
 
       if (onOpenGrowthHub) {
         items.push({
@@ -725,6 +740,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onOpenGrowthHub,
     onOpenPricing,
     onOpenHitaishi,
+    onOpenAutomations,
     onDeleteThread,
     onUpdateThreadTitle,
     onExportThread,
@@ -746,11 +762,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
       <aside
         data-testid="compact-half-sidebar"
-        className={`fixed md:static inset-y-0 left-0 z-50 w-[72vw] min-w-[264px] max-w-[308px] md:w-[252px] lg:w-[264px] xl:w-[276px] shrink-0 h-[100dvh] md:h-auto border-r backdrop-blur-2xl flex flex-col transition-transform md:transition-all duration-200 ease-in-out select-none ${
+        className={`fixed md:static inset-y-0 left-0 z-50 w-[244px] max-w-[76vw] md:w-[244px] lg:w-[256px] xl:w-[264px] shrink-0 h-[100dvh] md:h-auto rounded-r-3xl md:rounded-none overflow-hidden border-r backdrop-blur-2xl flex flex-col transition-transform md:transition-all duration-200 ease-in-out select-none shadow-2xl md:shadow-none ${
           isDark
             ? 'bg-[#09090b] border-white/[0.08] text-white'
             : 'bg-white border-black/[0.08] text-[#000000]'
-        } ${isOpen ? 'translate-x-0' : '-translate-x-full md:-ml-[252px] lg:-ml-[264px] xl:-ml-[276px]'}`}
+        } ${isOpen ? 'translate-x-0' : '-translate-x-full md:-ml-[244px] lg:-ml-[256px] xl:-ml-[264px]'}`}
       >
         <div
           className={`px-3 py-2.5 border-b flex items-center justify-between gap-2 ${

@@ -40,7 +40,8 @@ export type WorkspaceTabType =
   | 'deep_solve'
   | 'plotter'
   | 'sketch_tutor'
-  | 'arxiv_reader';
+  | 'arxiv_reader'
+  | 'exam_agent';
 
 export type StudyLabMode =
   | 'sketch_tutor'

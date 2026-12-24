@@ -20,13 +20,16 @@ import {
   getFloviaConfig,
   getMindcaseApiSchema,
   installAgentSkill,
+  isValidMindcaseApiId,
   listComposioMcpTools,
   listGmailMessages,
   listGoogleCalendarEvents,
   listGoogleTasks,
   loadInstalledAgentSkills,
   MINDCASE_API_BASE,
+  queryFloviaWebData,
   readGoogleDriveFileContent,
+  runMindcaseApi,
   searchGoogleDriveFiles,
   searchMindcaseApis,
   setAgentSkillEnabled,
@@ -79,6 +82,15 @@ const COMPOSIO_TEST_SCHEMA = z.object({
   apiKey: z.string().max(240).optional(),
 });
 
+const FLOVIA_TEST_SCHEMA = z.object({
+  query: z.string().trim().min(2).max(160).optional().default('latest AI agents updates'),
+});
+
+const MINDCASE_RUN_SCHEMA = z.object({
+  apiId: z.string().trim().min(2).max(140),
+  params: z.record(z.string(), z.unknown()).optional().default({}),
+});
+
 const WORKSPACE_PREVIEW_SCHEMA = z.object({
   service: z.enum(['calendar', 'gmail', 'tasks', 'drive']),
   query: z.string().max(160).optional(),
@@ -105,7 +117,7 @@ function extractComposioKey(req: Request, bodyKey?: string): string {
   if (typeof headerVal === 'string' && headerVal.trim()) {
     return headerVal.trim();
   }
-  return process.env.COMPOSIO_API_KEY?.trim() || '';
+  return process.env.COMPOSIO_API_KEY?.trim() || process.env.COMPOSIO_CONSUMER_API_KEY?.trim() || '';
 }
 
 export function registerAiSdkAgentRoutes(app: Express): void {
@@ -240,6 +252,69 @@ export function registerAiSdkAgentRoutes(app: Express): void {
     }
     const out = await getMindcaseApiSchema(apiId, expand);
     return res.status(out.ok ? 200 : 400).json(out);
+  });
+
+  // POST /api/agents/connectors/flovia/test — Live backend probe for Flovia MCP + web/X fallback
+  app.post('/api/agents/connectors/flovia/test', async (req: Request, res: Response) => {
+    const parsed = FLOVIA_TEST_SCHEMA.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ ok: false, error: 'Invalid Flovia test query.' });
+    }
+    const startedAt = Date.now();
+    const cfg = getFloviaConfig();
+    try {
+      const live = await queryFloviaWebData(parsed.data.query, {
+        maxResults: 3,
+        includeSocial: false,
+        allowMindcaseFallback: false,
+      });
+      const latencyMs = Date.now() - startedAt;
+      const mode = cfg.apiKey ? 'Flovia MCP' : 'Live web fallback';
+      return res.json({
+        ok: true,
+        connected: live.ok && live.count > 0,
+        endpoint: cfg.mcpUrl,
+        configured: Boolean(cfg.apiKey),
+        mode,
+        latencyMs,
+        statusMessage:
+          live.ok && live.count > 0
+            ? `${mode} live (${live.count} verified results in ${latencyMs}ms).`
+            : live.notice || `${mode} reachable, returned no results.`,
+        tools: (live.results || []).slice(0, 3).map((r) => ({
+          name: r.title.slice(0, 64),
+          description: r.url || r.snippet || '',
+        })),
+      });
+    } catch (err: any) {
+      return res.status(502).json({
+        ok: false,
+        connected: false,
+        latencyMs: Date.now() - startedAt,
+        statusMessage: err?.message || 'Could not reach Flovia backend service.',
+        tools: [],
+      });
+    }
+  });
+
+  // POST /api/agents/connectors/mindcase/run — Execute a Mindcase structured API on the backend with automatic Flovia fallback
+  app.post('/api/agents/connectors/mindcase/run', async (req: Request, res: Response) => {
+    const parsed = MINDCASE_RUN_SCHEMA.safeParse(req.body || {});
+    if (!parsed.success || !isValidMindcaseApiId(parsed.data.apiId)) {
+      return res.status(400).json({ ok: false, error: 'Please provide a valid Mindcase API id (group/slug).' });
+    }
+    try {
+      const out = await runMindcaseApi(parsed.data.apiId, parsed.data.params, {
+        waitTimeoutSec: 12,
+      });
+      return res.status(out.ok ? 200 : 502).json(out);
+    } catch (err: any) {
+      return res.status(502).json({
+        ok: false,
+        apiId: parsed.data.apiId,
+        error: err?.message || 'Could not execute Mindcase API.',
+      });
+    }
   });
 
   // POST /api/agents/connectors/composio/test — Probe Composio MCP (https://connect.composio.dev/mcp) and list tools

@@ -298,6 +298,44 @@ service cloud.firestore {
         data.updatedAt is number;
     }
 
+    function isValidExamAgentShard(data, userId, shardId) {
+      return data.keys().hasAll(['id', 'userId', 'payloadJson', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'payloadJson', 'updatedAt']) &&
+        isValidId(data.id) && data.id == shardId &&
+        isValidId(data.userId) && data.userId == userId &&
+        data.payloadJson is string && data.payloadJson.size() <= 200000 &&
+        data.updatedAt is number;
+    }
+
+    function isValidAutomationRule(data, userId, ruleId) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'triggerLabel', 'connectors', 'prompt', 'requiresApproval', 'enabled', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'title', 'triggerLabel', 'connectors', 'prompt', 'requiresApproval', 'enabled', 'lastRunAt', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) && data.id == ruleId &&
+        isValidId(data.userId) && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.triggerLabel is string && data.triggerLabel.size() <= 60 &&
+        data.connectors is list && data.connectors.size() <= 6 && (data.connectors.size() == 0 || data.connectors[0] is string) &&
+        data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 2000 &&
+        data.requiresApproval is bool &&
+        data.enabled is bool &&
+        (!('lastRunAt' in data) || data.lastRunAt is number) &&
+        data.createdAt is number &&
+        data.updatedAt is number;
+    }
+
+    function isValidAutomationLog(data, userId, logId) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'connectors', 'status', 'summary', 'ranAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'ruleId', 'title', 'connectors', 'status', 'summary', 'ranAt']) &&
+        isValidId(data.id) && data.id == logId &&
+        isValidId(data.userId) && data.userId == userId &&
+        (!('ruleId' in data) || (data.ruleId is string && data.ruleId.size() <= 128)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.connectors is list && data.connectors.size() <= 6 && (data.connectors.size() == 0 || data.connectors[0] is string) &&
+        data.status in ['completed', 'needs_connection', 'failed'] &&
+        data.summary is string && data.summary.size() <= 4000 &&
+        data.ranAt is number;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow create: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming(), userId);
@@ -476,6 +514,37 @@ service cloud.firestore {
           incoming().id == existing().id &&
           incoming().userId == existing().userId;
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(prefId);
+      }
+
+      match /exam_agent/{shardId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(shardId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(shardId) && isValidExamAgentShard(incoming(), userId, shardId);
+        allow update: if resource != null && isOwner(userId) && isValidId(userId) && isValidId(shardId) && isValidExamAgentShard(incoming(), userId, shardId) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['payloadJson', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(shardId);
+      }
+
+      match /automations/{ruleId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(ruleId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(ruleId) && isValidAutomationRule(incoming(), userId, ruleId);
+        allow update: if resource != null && isOwner(userId) && isValidId(userId) && isValidId(ruleId) && isValidAutomationRule(incoming(), userId, ruleId) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'triggerLabel', 'connectors', 'prompt', 'requiresApproval', 'enabled', 'lastRunAt', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(ruleId);
+      }
+
+      match /automation_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(logId) && isValidAutomationLog(incoming(), userId, logId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(logId);
       }
     }
 

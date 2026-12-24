@@ -39,6 +39,7 @@ interface AgentSkillsConnectorsModalProps {
   isDark?: boolean;
   selectedModelName?: string;
   onRunAgentPrompt?: (prompt: string) => void;
+  onOpenAutomations?: () => void;
 }
 
 type ModalTab = 'skills' | 'tools' | 'runtime' | 'workspace' | 'mcp';
@@ -125,6 +126,7 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
   isDark = true,
   selectedModelName,
   onRunAgentPrompt,
+  onOpenAutomations,
 }) => {
   const [activeTab, setActiveTab] = useState<ModalTab>('skills');
   const [activeProvider, setActiveProvider] = useState<DataProvider>('flovia');
@@ -301,6 +303,93 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
     }
   };
 
+  const safeReadJson = async (res: Response) => {
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    const txt = await res.text();
+    if (ct.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(txt)) {
+      return { ok: false, data: null, error: 'Server is restarting or busy. Please try again.' };
+    }
+    try {
+      return { ok: true, data: txt ? JSON.parse(txt) : null };
+    } catch {
+      return { ok: false, data: null, error: 'Could not read response from server.' };
+    }
+  };
+
+  const handleTestFlovia = async () => {
+    setTestingMcp(true);
+    setMcpResult(null);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/agents/connectors/flovia/test', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'latest AI agents updates' }),
+      });
+      const parsed = await safeReadJson(res);
+      if (parsed.ok && parsed.data) {
+        setMcpResult(parsed.data);
+      } else {
+        setMcpResult({
+          connected: false,
+          statusMessage: parsed.error || 'Could not test Flovia right now.',
+          tools: [],
+        });
+      }
+    } catch {
+      setMcpResult({
+        connected: false,
+        statusMessage: 'Could not reach Flovia backend service.',
+        tools: [],
+      });
+    } finally {
+      setTestingMcp(false);
+    }
+  };
+
+  const handleRunMindcaseApi = async (apiId: string) => {
+    setMindcaseSearching(true);
+    setMcpResult(null);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/agents/connectors/mindcase/run', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiId, params: { query: mindcaseQuery.trim() || apiId } }),
+      });
+      const parsed = await safeReadJson(res);
+      const d = parsed.data;
+      if (parsed.ok && d?.ok) {
+        const rows = Array.isArray(d.data) ? d.data : Array.isArray(d.floviaResults) ? d.floviaResults : [];
+        setMcpResult({
+          connected: true,
+          statusMessage:
+            d.provider === 'flovia'
+              ? `Switched to Flovia fallback (${rows.length} live results).`
+              : `Mindcase ran cleanly (${d.rowCount ?? rows.length} rows).`,
+          tools: rows.slice(0, 4).map((r: any, idx: number) => ({
+            name: String(r?.title || r?.name || `Result ${idx + 1}`).slice(0, 64),
+            description: String(r?.url || r?.snippet || r?.description || '').slice(0, 120),
+          })),
+        });
+      } else {
+        setMcpResult({
+          connected: false,
+          statusMessage: parsed.error || d?.error || `Could not run ${apiId}.`,
+          tools: [],
+        });
+      }
+    } catch {
+      setMcpResult({
+        connected: false,
+        statusMessage: `Could not reach backend runner for ${apiId}.`,
+        tools: [],
+      });
+    } finally {
+      setMindcaseSearching(false);
+    }
+  };
+
   const handleTestMcpEndpoint = async (overrideUrl?: string) => {
     const endpoint = (overrideUrl || composioUrl).trim() || 'https://connect.composio.dev/mcp';
     setTestingMcp(true);
@@ -312,12 +401,21 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
       const headers = await getAuthHeaders();
       const res = await fetch('/api/agents/connectors/composio/test', {
         method: 'POST',
-        headers,
+        headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mcpUrl: endpoint,
         }),
       });
-      setMcpResult(await res.json());
+      const parsed = await safeReadJson(res);
+      if (parsed.ok && parsed.data) {
+        setMcpResult(parsed.data);
+      } else {
+        setMcpResult({
+          connected: false,
+          statusMessage: parsed.error || 'Could not reach MCP endpoint.',
+          tools: [],
+        });
+      }
     } catch {
       setMcpResult({
         connected: false,
@@ -784,7 +882,7 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
                       </p>
                     </div>
                     <span className="text-xs font-medium text-emerald-500 whitespace-nowrap shrink-0">
-                      {floviaConfigured === false ? 'Fallback ready' : 'Default'}
+                      {floviaConfigured ? 'Live MCP' : 'Web fallback ready'}
                     </span>
                   </div>
 
@@ -792,7 +890,7 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
                     <button
                       type="button"
                       disabled={testingMcp}
-                      onClick={() => void handleTestMcpEndpoint('https://api.flovia.dev/mcp')}
+                      onClick={() => void handleTestFlovia()}
                       className={`flex-1 h-10 px-4 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${primaryBtn}`}
                     >
                       {testingMcp ? (
@@ -874,20 +972,30 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
                             <div className="text-xs font-semibold truncate">{api.name}</div>
                             <p className={`text-xs truncate mt-0.5 ${mutedText}`}>{api.description}</p>
                           </div>
-                          {onRunAgentPrompt && (
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() => {
-                                onRunAgentPrompt(
-                                  `Fetch structured data using ${api.id} (use Flovia if unavailable).`
-                                );
-                                onClose();
-                              }}
-                              className={`h-8 px-3 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${secondaryBtn}`}
+                              disabled={mindcaseSearching}
+                              onClick={() => void handleRunMindcaseApi(api.id)}
+                              className={`h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer disabled:opacity-45 ${primaryBtn}`}
                             >
-                              Use
+                              Run
                             </button>
-                          )}
+                            {onRunAgentPrompt && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onRunAgentPrompt(
+                                    `Fetch structured data using ${api.id} (use Flovia if unavailable).`
+                                  );
+                                  onClose();
+                                }}
+                                className={`h-8 px-3 rounded-lg border text-xs font-medium whitespace-nowrap cursor-pointer ${secondaryBtn}`}
+                              >
+                                Use
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -953,6 +1061,18 @@ export const AgentSkillsConnectorsModal: React.FC<AgentSkillsConnectorsModalProp
                         className={`flex-1 h-10 px-4 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${secondaryBtn}`}
                       >
                         Discover with Agent
+                      </button>
+                    )}
+                    {onOpenAutomations && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenAutomations();
+                          onClose();
+                        }}
+                        className={`flex-1 h-10 px-4 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${secondaryBtn}`}
+                      >
+                        Open Automations Hub
                       </button>
                     )}
                   </div>

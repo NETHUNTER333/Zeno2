@@ -58,6 +58,7 @@ export type BlueprintLayout =
   | 'screen'
   | 'dial'
   | 'sphere'
+  | 'bio'
   | 'scene';
 
 export type ScenePrimitiveKind =
@@ -120,6 +121,10 @@ import {
   compileSphereBlueprintToSvg,
   detectUniversalLayout,
 } from './isometricUniversalLayouts';
+import {
+  compileBioBlueprintToSvg,
+  detectBioSubject,
+} from './isometricBioLayouts';
 
 interface PaletteTones {
   top: string;
@@ -242,7 +247,38 @@ function normalizeLayoutName(rawLayout: string): BlueprintLayout | undefined {
   if (s === 'engine' || s === 'piston' || s === 'turbine' || s === 'turbofan' || s === 'jet' || s === 'motor') return 'engine';
   if (s === 'screen' || s === 'tv' || s === 'monitor' || s === 'display' || s === 'phone' || s === 'smartphone' || s === 'tablet' || s === 'laptop') return 'screen';
   if (s === 'dial' || s === 'watch' || s === 'clock' || s === 'gauge' || s === 'camera_lens' || s === 'lens' || s === 'optics') return 'dial';
-  if (s === 'sphere' || s === 'planet' || s === 'globe' || s === 'atom' || s === 'cell' || s === 'orb' || s === 'eye') return 'sphere';
+  if (s === 'sphere' || s === 'planet' || s === 'globe' || s === 'atom' || s === 'orb') return 'sphere';
+  if (
+    s === 'bio' ||
+    s === 'biology' ||
+    s === 'anatomy' ||
+    s === 'organ' ||
+    s === 'human' ||
+    s === 'animal' ||
+    s === 'brain' ||
+    s === 'heart' ||
+    s === 'hand' ||
+    s === 'vein' ||
+    s === 'veins' ||
+    s === 'vascular' ||
+    s === 'lung' ||
+    s === 'lungs' ||
+    s === 'eye' ||
+    s === 'kidney' ||
+    s === 'digestive' ||
+    s === 'bone' ||
+    s === 'cell' ||
+    s === 'dna' ||
+    s === 'neuron' ||
+    s === 'leaf' ||
+    s === 'plant' ||
+    s === 'fish' ||
+    s === 'bird' ||
+    s === 'insect' ||
+    s === 'mammal'
+  ) {
+    return 'bio';
+  }
   if (s === 'scene' || s === 'custom' || s === 'freeform' || s === '3d') return 'scene';
   if (s === 'stack' || s === 'chip' || s === 'slab' || s === 'pcb') return 'stack';
   return undefined;
@@ -1081,6 +1117,15 @@ export function compileBlueprintToSvg(
   svg: string;
   layerAnchors: Array<{ id: string; label: string; x: number; y: number; flowStart: [number, number]; flowEnd: [number, number] }>;
 } {
+  if (blueprint.layout === 'bio') {
+    return compileBioBlueprintToSvg(blueprint, options);
+  }
+  if (
+    (!blueprint.layout || blueprint.layout === 'sphere' || blueprint.layout === 'scene') &&
+    detectBioSubject(blueprint)
+  ) {
+    return compileBioBlueprintToSvg(blueprint, options);
+  }
   const universal = detectUniversalLayout(blueprint);
   if (universal === 'rocket') return compileRocketBlueprintToSvg(blueprint, options);
   if (universal === 'engine') return compileEngineBlueprintToSvg(blueprint, options);

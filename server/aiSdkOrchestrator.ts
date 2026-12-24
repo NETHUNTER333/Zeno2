@@ -1828,7 +1828,7 @@ export async function runMultiAgentOrchestration(
         `{`,
         `  "title": "Concise Technical Title",`,
         `  "subtitle": "Short Material / System Architecture Tag",`,
-        `  "layout": "stack|tube|rocket|engine|screen|dial|sphere|scene",`,
+        `  "layout": "stack|tube|rocket|engine|screen|dial|sphere|bio|scene",`,
         `  "exploded": ${wantsExplodedView ? 'true' : 'false'},`,
         `  "layers": [`,
         `    {`,
@@ -1869,9 +1869,10 @@ export async function runMultiAgentOrchestration(
         `- "engine": piston IC engines, V6/V8, jet/turbofan engines, turbines, compressors, pumps, motors.`,
         `- "screen": TVs, OLED/LCD monitors, smartphones, tablets, laptops, displays.`,
         `- "dial": watches, wristwatches, wall clocks, chronographs, gauges, speedometers, compasses, camera lenses/optics.`,
-        `- "sphere": planets (Earth/Mars/Sun), globes, atoms/orbitals, biological cells, eyeballs, orbs.`,
+        `- "bio": human body & organs (hand with bones/veins/arteries/nerves, brain, heart, blood vessels/veins, lungs, eye, kidney, digestive tract, bone/muscle), biology/science (animal/plant cell, DNA double helix, neuron/synapse, leaf/photosynthesis), and animal anatomy (fish, bird, insect, mammal/quadruped).`,
+        `- "sphere": planets (Earth/Mars/Sun), globes, atoms/orbitals, orbs.`,
         `- "stack": microchips, transistors, PCBs, wafers, batteries, flat layered semiconductor/software stacks.`,
-        `- "scene": ANY OTHER object (car, house, bridge, guitar, microscope, coffee maker, drone, ship, airplane, heart, lungs, refrigerator, keyboard, chair, DNA, volcano, etc.). Compose a recognizable 3D silhouette using "primitives" (coords roughly x,y ∈ [-100,100], z ∈ [-40,140]) linked to "layers" via layerId!`,
+        `- "scene": ANY OTHER object (car, house, bridge, guitar, microscope, coffee maker, drone, ship, airplane, refrigerator, keyboard, chair, volcano, etc.). Compose a recognizable 3D silhouette using "primitives" (coords roughly x,y ∈ [-100,100], z ∈ [-40,140]) linked to "layers" via layerId!`,
         `RULES: Order "layers" STRICTLY from inner/bottom physical layer (index 0) to outer/top layer (${layerTargetCount} distinct physical layers). Never repeat labels. Vary shapes and palettes so the 30° isometric cutaway looks physically authentic. Set hasSignalFlow:true on the active working channel/core/plasma layer. Omit "primitives" unless layout is "scene".`,
         `${langDirective}`,
       ].join('\n');
@@ -1921,7 +1922,7 @@ export async function runMultiAgentOrchestration(
       if (!parsedBlueprint && !hasDirectRawSvg && (!candidatesOverride || candidatesOverride.length === 0)) {
         const retryRes = await callAgentLlm({
           systemPrompt: anatomySystemInstructions,
-          prompt: `Output ONLY valid JSON with "title", "layout" (stack|tube|rocket|engine|screen|dial|sphere|scene), and "layers" (${layerTargetCount} bottom-to-top physical layers; plus "primitives" if layout is "scene") for: "${input.prompt}"${priorContextHint}`,
+          prompt: `Output ONLY valid JSON with "title", "layout" (stack|tube|rocket|engine|screen|dial|sphere|bio|scene), and "layers" (${layerTargetCount} bottom-to-top physical layers; plus "primitives" if layout is "scene") for: "${input.prompt}"${priorContextHint}`,
           preferredProvider: 'flm/auto',
           timeoutMs: 20_000,
           isResearch: false,

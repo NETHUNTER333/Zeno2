@@ -14,9 +14,7 @@ function zenoStaticPrerenderPlugin() {
   const rootDir = import.meta.dirname;
   return {
     name: 'zeno-static-prerender',
-    buildStart() {
-      writeStaticSeoAndLegalAssets(rootDir);
-    },
+    apply: 'build' as const,
     closeBundle() {
       try {
         writeStaticSeoAndLegalAssets(rootDir);
@@ -71,7 +69,7 @@ export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss(), zenoStaticPrerenderPlugin()],
     resolve: {
-      dedupe: ['react', 'react-dom'],
+      dedupe: ['react', 'react-dom', '@base-ui/react'],
       alias: {
         '@': path.resolve(import.meta.dirname, './src'),
       },
@@ -83,6 +81,13 @@ export default defineConfig(() => {
         'react-dom/client',
         'react/jsx-runtime',
         'react/jsx-dev-runtime',
+        '@base-ui/react/button',
+        '@base-ui/react/input',
+        '@base-ui/react/menu',
+        '@base-ui/react/merge-props',
+        '@base-ui/react/use-render',
+        'class-variance-authority',
+        'cn',
         'three',
         'three/examples/jsm/environments/RoomEnvironment.js',
         '@livliv-dev/player',

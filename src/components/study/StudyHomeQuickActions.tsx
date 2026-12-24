@@ -9,6 +9,7 @@ import {
   Clock,
   Compass,
   Film,
+  GraduationCap,
   Layers,
   Link2,
   Mic2,
@@ -27,6 +28,7 @@ interface StudyHomeQuickActionsProps {
   setHomeDropdown: React.Dispatch<React.SetStateAction<'add' | 'labs' | 'tools' | null>>;
   resolvedTitle?: string;
   onOpenSnapSolve: () => void;
+  onOpenExamAgent: () => void;
   onOpenVideoStudio: () => void;
   onUploadFile: () => void;
   onOpenLinkModal: () => void;
@@ -59,6 +61,7 @@ export const StudyHomeQuickActions: React.FC<StudyHomeQuickActionsProps> = ({
   homeDropdown,
   setHomeDropdown,
   onOpenSnapSolve,
+  onOpenExamAgent,
   onOpenVideoStudio,
   onUploadFile,
   onOpenLinkModal,
@@ -93,18 +96,18 @@ export const StudyHomeQuickActions: React.FC<StudyHomeQuickActionsProps> = ({
 
   return (
     <>
-      {/* 3 Calm, Balanced Primary Actions — No Overlapping Dropdown Clutter */}
+      {/* 4 Calm, Balanced Primary Actions — 2×2 Mobile, 4×1 Desktop */}
       <div
-        className="grid grid-cols-3 gap-2 sm:gap-3"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3"
         data-testid="study-home-quick-actions"
       >
         <button
           type="button"
           onClick={() => {
             setHomeDropdown(null);
-            onOpenSnapSolve();
+            onOpenExamAgent();
           }}
-          data-testid="study-home-snap-solve-btn"
+          data-testid="study-home-exam-agent-btn"
           className={`group rounded-2xl border px-3 py-3 sm:px-4 sm:py-3.5 text-left transition-all cursor-pointer active:scale-[0.98] ${
             isDark
               ? 'bg-white text-black border-white hover:bg-neutral-100'
@@ -112,17 +115,38 @@ export const StudyHomeQuickActions: React.FC<StudyHomeQuickActionsProps> = ({
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <Camera className="w-3.5 h-3.5 shrink-0" />
+            <GraduationCap className="w-3.5 h-3.5 shrink-0" />
             <ArrowUpRight className="w-3 h-3 opacity-45 shrink-0 hidden sm:block" />
           </div>
           <div className="mt-2.5 text-xs sm:text-[13px] font-semibold tracking-tight truncate">
-            Snap &amp; Solve
+            Exam Agent
           </div>
           <div
             className={`text-[10px] sm:text-[11px] truncate mt-0.5 ${
               isDark ? 'text-black/65' : 'text-white/70'
             }`}
           >
+            PDFs &amp; mock tests
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setHomeDropdown(null);
+            onOpenSnapSolve();
+          }}
+          data-testid="study-home-snap-solve-btn"
+          className={`group rounded-2xl border px-3 py-3 sm:px-4 sm:py-3.5 text-left transition-all cursor-pointer active:scale-[0.98] ${tileBase}`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <Camera className="w-3.5 h-3.5 shrink-0 opacity-80" />
+            <ArrowUpRight className="w-3 h-3 opacity-35 shrink-0 hidden sm:block" />
+          </div>
+          <div className="mt-2.5 text-xs sm:text-[13px] font-semibold tracking-tight truncate">
+            Snap &amp; Solve
+          </div>
+          <div className={`text-[10px] sm:text-[11px] truncate mt-0.5 ${textMuted}`}>
             Scan problem
           </div>
         </button>

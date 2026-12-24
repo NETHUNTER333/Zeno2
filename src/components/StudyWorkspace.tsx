@@ -85,6 +85,7 @@ import { StudyFormulaScratchpad } from './StudyFormulaScratchpad';
 import { InstantSnapSolveModal } from './InstantSnapSolveModal';
 import { TwoHostPodcastStudio } from './TwoHostPodcastStudio';
 import { ArxivEditorialReader } from './ArxivEditorialReader';
+import { StudyExamAgentPage } from './StudyExamAgentPage';
 import { AgentRuns } from './ui/agent-runs';
 import { exportAnkiApkg, exportAnkiTxt } from '../lib/ankiExport';
 import { StudyLanguageDropdown } from './CustomSearchSelect';
@@ -577,6 +578,7 @@ export const StudyWorkspace: React.FC<StudyWorkspaceProps> = ({
     'code_extractor',
     'map',
     'arxiv_reader',
+    'exam_agent',
   ]);
 
   const openOrFocusTab = (type: WorkspaceTabType, customTitle?: string, moduleIndex?: number) => {
@@ -607,6 +609,7 @@ export const StudyWorkspace: React.FC<StudyWorkspaceProps> = ({
       plotter: customTitle || 'Curve Plotter',
       sketch_tutor: customTitle || 'Visual Whiteboard',
       arxiv_reader: customTitle || 'arXiv Reader',
+      exam_agent: customTitle || 'Exam Agent',
     };
     if (FULL_PAGE_TOOL_TYPES.has(type)) {
       setFullPageFeature({
@@ -2447,6 +2450,27 @@ ${fullTranscriptText}`;
             />
           )}
 
+          {fullPageFeature.type === 'exam_agent' && (
+            <StudyExamAgentPage
+              isDark={isDark}
+              initialTopic={homePromptDraft.trim() || (sourceType === 'topic' ? resolvedTitle : '')}
+              onBack={() => {
+                const ret = fullPageFeature.returnTo;
+                setFullPageFeature(null);
+                if (ret === 'home') setViewMode('home');
+              }}
+              onAskTutor={(prompt, topicOverride) => {
+                setFullPageFeature(null);
+                setViewMode('workspace');
+                openOrFocusTab('chat', 'Tutor');
+                handleSendStudyChat(prompt, {
+                  topicOverride,
+                  resetContext: Boolean(topicOverride),
+                });
+              }}
+            />
+          )}
+
           {fullPageFeature.type === 'sketch_tutor' && (
             <StudySketchTutor
               topicTitle={resolvedTitle}
@@ -2971,6 +2995,7 @@ ${fullTranscriptText}`;
                 setHomeDropdown={setHomeDropdown}
                 resolvedTitle={resolvedTitle}
                 onOpenSnapSolve={() => setSnapSolveModalOpen(true)}
+                onOpenExamAgent={() => openOrFocusTab('exam_agent', 'Exam Agent')}
                 onOpenVideoStudio={() =>
                   window.dispatchEvent(
                     new CustomEvent('kinich-open-video-gen', {

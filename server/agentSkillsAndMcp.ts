@@ -1179,10 +1179,12 @@ export async function listComposioMcpTools(options?: {
       : isMindcase
       ? process.env.MINDCASE_API_KEY
       : !isUibrik
-      ? process.env.COMPOSIO_API_KEY
+      ? process.env.COMPOSIO_API_KEY || process.env.COMPOSIO_CONSUMER_API_KEY
       : '') ||
     ''
   ).trim();
+  const isComposioConnect = /connect\.composio\.dev\/mcp/i.test(endpoint);
+  const isConsumerKey = /^ck_/i.test(apiKey);
   const startedAt = Date.now();
   const fallbackTools = isFlovia
     ? FLOVIA_BUILTIN_TOOL_DESCRIPTORS
@@ -1197,9 +1199,16 @@ export async function listComposioMcpTools(options?: {
     Accept: 'application/json, text/event-stream',
   };
   if (apiKey) {
-    headers.Authorization = `Bearer ${apiKey}`;
-    if (!isUibrik && !isMindcase && !isFlovia) {
-      headers['x-api-key'] = apiKey;
+    if (!isUibrik && !isMindcase && !isFlovia && (isComposioConnect || isConsumerKey)) {
+      headers['x-consumer-api-key'] = apiKey;
+      if (!isConsumerKey) {
+        headers['x-api-key'] = apiKey;
+      }
+    } else {
+      headers.Authorization = `Bearer ${apiKey}`;
+      if (!isUibrik && !isMindcase && !isFlovia) {
+        headers['x-api-key'] = apiKey;
+      }
     }
   }
 
@@ -1260,8 +1269,12 @@ export async function listComposioMcpTools(options?: {
         endpoint,
         requiresAuth: true,
         statusMessage: apiKey
-          ? `${providerLabel} returned HTTP ${response.status}. Check your Bearer token.`
-          : `${providerLabel} requires a Bearer token (HTTP ${response.status}).`,
+          ? providerLabel === 'Composio'
+            ? `Composio returned HTTP ${response.status}. Verify COMPOSIO_API_KEY (ck_ consumer key for connect.composio.dev/mcp or ak_ project key).`
+            : `${providerLabel} returned HTTP ${response.status}. Check your API key.`
+          : providerLabel === 'Composio'
+          ? `Add COMPOSIO_API_KEY in Settings → Secrets to connect Composio MCP (HTTP ${response.status}).`
+          : `${providerLabel} requires an API key (HTTP ${response.status}).`,
         tools: fallbackTools,
         latencyMs,
       };
@@ -1353,10 +1366,12 @@ export async function callComposioMcpTool(
       : isMindcase
       ? process.env.MINDCASE_API_KEY
       : !isUibrik
-      ? process.env.COMPOSIO_API_KEY
+      ? process.env.COMPOSIO_API_KEY || process.env.COMPOSIO_CONSUMER_API_KEY
       : '') ||
     ''
   ).trim();
+  const isComposioConnect = /connect\.composio\.dev\/mcp/i.test(endpoint);
+  const isConsumerKey = /^ck_/i.test(apiKey);
   const startedAt = Date.now();
 
   const headers: Record<string, string> = {
@@ -1364,9 +1379,16 @@ export async function callComposioMcpTool(
     Accept: 'application/json, text/event-stream',
   };
   if (apiKey) {
-    headers.Authorization = `Bearer ${apiKey}`;
-    if (!isUibrik && !isMindcase && !isFlovia) {
-      headers['x-api-key'] = apiKey;
+    if (!isUibrik && !isMindcase && !isFlovia && (isComposioConnect || isConsumerKey)) {
+      headers['x-consumer-api-key'] = apiKey;
+      if (!isConsumerKey) {
+        headers['x-api-key'] = apiKey;
+      }
+    } else {
+      headers.Authorization = `Bearer ${apiKey}`;
+      if (!isUibrik && !isMindcase && !isFlovia) {
+        headers['x-api-key'] = apiKey;
+      }
     }
   }
 

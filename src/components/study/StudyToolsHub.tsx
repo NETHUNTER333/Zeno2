@@ -53,6 +53,12 @@ export const StudyToolsHub: React.FC<StudyToolsHubProps> = ({
 }) => {
   const tools = [
     {
+      id: 'exam_agent',
+      label: 'Exam Agent',
+      sub: 'PDFs, mocks & retention',
+      onClick: () => onOpenTab('exam_agent', 'Exam Agent'),
+    },
+    {
       id: 'summary',
       label: 'Summary',
       sub: `${statementCount} key points`,

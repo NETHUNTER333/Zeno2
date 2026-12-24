@@ -2,6 +2,11 @@ import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
+  exportAnkiDeckTsv,
+  exportMarkdownToDocx,
+  exportMarkdownToPptx,
+} from '../lib/realExports';
+import {
   Copy,
   Check,
   RotateCcw,
@@ -3280,6 +3285,65 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
                       <span>Share</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const rawTitle = String(message.content || '').split('\n')[0].replace(/^#+\s*/, '').replace(/[*_`]/g, '').trim().slice(0, 56) || 'Untitled';
+                      window.dispatchEvent(new CustomEvent('kinich-open-canvas', { detail: { title: rawTitle, content: String(message.content || '') } }));
+                      setShowActionsOnTap(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2 min-h-[38px] rounded-[10px] text-[13px] leading-tight font-medium whitespace-nowrap transition-colors cursor-pointer text-left active:scale-[0.98] ${
+                      isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.05]'
+                    }`}
+                  >
+                    <span>Open in Canvas</span>
+                  </button>
+
+                  <div className={`mx-1.5 my-1 border-t ${isDark ? 'border-white/[0.08]' : 'border-black/[0.06]'}`} />
+
+                  <div className="flex items-center gap-0.5 px-1 pb-0.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const t = String(message.content || '').split('\n')[0].replace(/^#+\s*/, '').trim().slice(0, 48) || 'Document';
+                        void exportMarkdownToDocx(t, String(message.content || ''));
+                        setShowActionsOnTap(false);
+                      }}
+                      className={`flex-1 py-1.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${isDark ? 'text-neutral-300 hover:bg-white/[0.08]' : 'text-neutral-600 hover:bg-black/[0.05]'}`}
+                      title="Export Word (.docx)"
+                    >
+                      DOCX
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const t = String(message.content || '').split('\n')[0].replace(/^#+\s*/, '').trim().slice(0, 48) || 'Presentation';
+                        void exportMarkdownToPptx(t, String(message.content || ''));
+                        setShowActionsOnTap(false);
+                      }}
+                      className={`flex-1 py-1.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${isDark ? 'text-neutral-300 hover:bg-white/[0.08]' : 'text-neutral-600 hover:bg-black/[0.05]'}`}
+                      title="Export PowerPoint (.pptx)"
+                    >
+                      PPTX
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const t = String(message.content || '').split('\n')[0].replace(/^#+\s*/, '').trim().slice(0, 48) || 'Flashcards';
+                        exportAnkiDeckTsv(t, String(message.content || ''));
+                        setShowActionsOnTap(false);
+                      }}
+                      className={`flex-1 py-1.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${isDark ? 'text-neutral-300 hover:bg-white/[0.08]' : 'text-neutral-600 hover:bg-black/[0.05]'}`}
+                      title="Export Anki flashcards (.tsv)"
+                    >
+                      Anki
+                    </button>
+                  </div>
 
                   <button
                     type="button"

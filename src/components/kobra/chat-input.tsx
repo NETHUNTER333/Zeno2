@@ -41,6 +41,7 @@ interface ChatInputProps {
   onOpenSkillsConnectors?: () => void;
   showAgentBar?: boolean;
   onOpenSnapSolve?: () => void;
+  onOpenStudySpace?: () => void;
 }
 
 // Format file sizes into human-readable strings
@@ -317,6 +318,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   onSelectAgentMode,
   onOpenSkillsConnectors,
   onOpenSnapSolve,
+  onOpenStudySpace,
   onOpenUrlReader,
 }) => {
   const modelItems = useMemo<PromptInputModelItem[]>(
@@ -377,6 +379,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         onSelectAgentMode={onSelectAgentMode}
         onOpenSkillsConnectors={onOpenSkillsConnectors}
         onOpenSnapSolve={onOpenSnapSolve}
+        onOpenStudySpace={onOpenStudySpace}
         onOpenUrlReader={onOpenUrlReader ? () => onOpenUrlReader() : undefined}
         className="mx-auto"
       />

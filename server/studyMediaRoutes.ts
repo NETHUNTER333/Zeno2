@@ -6,6 +6,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 import { callAgentLlm } from './agentFramework';
 import { isGeminiAuthBlocked } from './aiSdkModels';
+import { registerExamPrepAgentRoutes } from './examPrepAgentRoutes';
 
 const ANKI_CARD_SCHEMA = z.object({
   front: z.string().min(1).max(6000),
@@ -506,6 +507,7 @@ function estimateWordCount(text: string): number {
 }
 
 export function registerStudyMediaRoutes(app: Express) {
+  registerExamPrepAgentRoutes(app);
   /**
    * POST /api/study/export-anki
    * Generates a real, spec-compliant Anki .apkg deck (SQLite collection.anki2 + media JSON).

@@ -57,7 +57,9 @@ import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { evaluateWebSearchIntent } from './lib/webSearchIntentRouter';
 
 import { GrokChatMessage } from './components/GrokChatMessage';
-import { StudySpaceButton, NewChatButton } from './components/TopWorkspaceActions';
+import { NewChatButton } from './components/TopWorkspaceActions';
+import { buildMemoryPromptBlock } from './lib/userMemoryStore';
+import { getActiveProjectSpace, retrieveProjectContextBlock } from './lib/projectSpacesStore';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
   factory: () => Promise<{ default: T }>
@@ -120,6 +122,18 @@ const DeepResearchModal = lazyWithRetry(() =>
 const PageExtractModal = lazyWithRetry(() =>
   import('./components/PageExtractModal').then((m) => ({ default: m.PageExtractModal }))
 );
+const WritingCanvasDrawer = lazyWithRetry(() =>
+  import('./components/WritingCanvasDrawer').then((m) => ({ default: m.WritingCanvasDrawer }))
+);
+const ProjectSpacesModal = lazyWithRetry(() =>
+  import('./components/ProjectSpacesModal').then((m) => ({ default: m.ProjectSpacesModal }))
+);
+const DataAnalyzerModal = lazyWithRetry(() =>
+  import('./components/DataAnalyzerModal').then((m) => ({ default: m.DataAnalyzerModal }))
+);
+const LiveVoiceModal = lazyWithRetry(() =>
+  import('./components/LiveVoiceModal').then((m) => ({ default: m.LiveVoiceModal }))
+);
 const InbuiltPdfViewer = lazyWithRetry(() =>
   import('./components/InbuiltPdfViewer').then((m) => ({ default: m.InbuiltPdfViewer }))
 );
@@ -147,6 +161,17 @@ const AgentSkillsConnectorsModal = lazyWithRetry(() =>
     default: m.AgentSkillsConnectorsModal,
   }))
 );
+const AutomationsPage = lazyWithRetry(() =>
+  import('./components/AutomationsPage').then((m) => ({
+    default: m.AutomationsPage,
+  }))
+);
+const DistillThreadsPage = lazyWithRetry(() =>
+  import('./components/DistillThreadsPage').then((m) => ({
+    default: m.DistillThreadsPage,
+  }))
+);
+import { ChatThreadsSwitcher } from './components/ChatThreadsSwitcher';
 import { getComposioSessionConfig } from './lib/workspaceToken';
 import { DeleteThreadConfirmDialog, DeleteThreadTarget } from './components/DeleteThreadConfirmDialog';
 import {
@@ -669,9 +694,12 @@ export default function App() {
     window.addEventListener('resize', handleViewportResize, { passive: true });
     return () => window.removeEventListener('resize', handleViewportResize);
   }, []);
-  const [currentView, setCurrentView] = useState<'chat' | 'account' | 'study' | 'hitaishi'>(() => {
+  const [currentView, setCurrentView] = useState<'chat' | 'account' | 'study' | 'hitaishi' | 'automations' | 'threads'>(() => {
     if (typeof window !== 'undefined') {
       const p = window.location.pathname.toLowerCase();
+      if (p === '/threads' || p.startsWith('/threads/')) {
+        return 'threads';
+      }
       if (p === '/hitaishi' || p.startsWith('/hitaishi/') || p === '/stage' || p.startsWith('/stage/')) {
         return 'hitaishi';
       }
@@ -1032,6 +1060,8 @@ export default function App() {
       document.title = clean.startsWith('/snap-solve')
         ? 'Snap & Solve · Kinich'
         : 'YouTube Study Workspace · Kinich';
+    } else if (currentView === 'threads' || clean === '/threads' || clean.startsWith('/threads/')) {
+      document.title = 'Threads · Kinich';
     } else if (currentView === 'account' || clean === '/account' || clean === '/settings') {
       document.title = 'Account & Settings · Kinich';
     } else if (clean === '/pricing' || clean.startsWith('/pricing/')) {
@@ -1277,6 +1307,46 @@ export default function App() {
     };
     window.addEventListener('kinich-open-study-workspace', handleOpenStudyWorkspace);
     return () => window.removeEventListener('kinich-open-study-workspace', handleOpenStudyWorkspace);
+  }, []);
+
+  // Core productivity workspace modals (Writing Canvas, Project Spaces, User Memory, Data Analyzer, Live Voice)
+  const [canvasState, setCanvasState] = useState<{ open: boolean; title: string; content: string }>({
+    open: false,
+    title: '',
+    content: '',
+  });
+  const [spacesModalState, setSpacesModalState] = useState<{ open: boolean; tab: 'spaces' | 'memory' }>({
+    open: false,
+    tab: 'spaces',
+  });
+  const [dataAnalyzerOpen, setDataAnalyzerOpen] = useState(false);
+  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
+
+  useEffect(() => {
+    const onCanvas = (e: any) => {
+      setCanvasState({
+        open: true,
+        title: String(e?.detail?.title || 'Draft'),
+        content: String(e?.detail?.content || ''),
+      });
+    };
+    const onSpaces = () => setSpacesModalState({ open: true, tab: 'spaces' });
+    const onMemory = () => setSpacesModalState({ open: true, tab: 'memory' });
+    const onData = () => setDataAnalyzerOpen(true);
+    const onVoice = () => setLiveVoiceOpen(true);
+
+    window.addEventListener('kinich-open-canvas', onCanvas);
+    window.addEventListener('kinich-open-spaces', onSpaces);
+    window.addEventListener('kinich-open-memory', onMemory);
+    window.addEventListener('kinich-open-data-analyzer', onData);
+    window.addEventListener('kinich-open-live-voice', onVoice);
+    return () => {
+      window.removeEventListener('kinich-open-canvas', onCanvas);
+      window.removeEventListener('kinich-open-spaces', onSpaces);
+      window.removeEventListener('kinich-open-memory', onMemory);
+      window.removeEventListener('kinich-open-data-analyzer', onData);
+      window.removeEventListener('kinich-open-live-voice', onVoice);
+    };
   }, []);
 
   // Automatically resize application container for any device screen, mobile keyboard, or browser window
@@ -2493,11 +2563,17 @@ export default function App() {
       const authHeaders = await getAuthHeaders();
       const clientClock = getClientRealTimeClock();
       const userPersonalization = UserAccountStore.getPersonalization();
-      const clockSystemPrompt = buildClientClockSystemDirective(
-        clientClock,
-        query,
-        userPersonalization?.preferredLanguage
-      );
+      const clockSystemPrompt = [
+        buildClientClockSystemDirective(
+          clientClock,
+          query,
+          userPersonalization?.preferredLanguage
+        ),
+        buildMemoryPromptBlock(),
+        retrieveProjectContextBlock(getActiveProjectSpace(), query),
+      ]
+        .filter(Boolean)
+        .join('\n\n');
       const response = await fetchKinichApi('/api/chat', {
         method: 'POST',
         headers: authHeaders,
@@ -3181,9 +3257,15 @@ export default function App() {
     try {
       const authHeaders = await getAuthHeaders();
       const clientClock = getClientRealTimeClock();
-      const clockSystemPrompt = buildClientClockSystemDirective(clientClock);
       const lastUserInContext = [...contextMessages].reverse().find((m) => m.role === 'user');
       const regenQuery = lastUserInContext ? stripInjectedClockNote(lastUserInContext.content) : '';
+      const clockSystemPrompt = [
+        buildClientClockSystemDirective(clientClock),
+        buildMemoryPromptBlock(),
+        retrieveProjectContextBlock(getActiveProjectSpace(), regenQuery),
+      ]
+        .filter(Boolean)
+        .join('\n\n');
       const isRegenClockQuery = isDateOrTimeClockQuery(regenQuery);
       const isRegenCasualOrGreeting =
         /^[\p{Extended_Pictographic}\p{Emoji}\s\u200d\ufe0f👋✋✌️🙌🤝✨💌🎉❤️]+$/u.test(regenQuery.trim()) ||
@@ -3694,7 +3776,13 @@ export default function App() {
     try {
       const authHeaders = await getAuthHeaders();
       const clientClock = getClientRealTimeClock();
-      const clockSystemPrompt = buildClientClockSystemDirective(clientClock);
+      const clockSystemPrompt = [
+        buildClientClockSystemDirective(clientClock),
+        buildMemoryPromptBlock(),
+        retrieveProjectContextBlock(getActiveProjectSpace(), query),
+      ]
+        .filter(Boolean)
+        .join('\n\n');
       const isEditClockQ = isDateOrTimeClockQuery(query);
       const isEditCasual =
         /^[\p{Extended_Pictographic}\p{Emoji}\s\u200d\ufe0f👋✋✌️🙌🤝✨💌🎉❤️]+$/u.test(query.trim()) ||
@@ -3844,7 +3932,7 @@ export default function App() {
         <>
           {/* Collapsible Sidebar */}
           <Sidebar
-            isOpen={isSidebarOpen}
+            isOpen={isSidebarOpen && currentView !== 'threads'}
             onClose={() => setIsSidebarOpen(false)}
             threads={threads}
             activeThreadId={activeThreadId}
@@ -3875,6 +3963,9 @@ export default function App() {
                 window.history.pushState({}, '', '/hitaishi');
               }
               setCurrentView('hitaishi');
+            }}
+            onOpenAutomations={() => {
+              setCurrentView('automations');
             }}
             onSelectPinnedMessage={(threadId, messageId, snippet) => {
               handleSelectThread(threadId);
@@ -3968,6 +4059,61 @@ export default function App() {
                 />
               </Suspense>
             </div>
+          ) : currentView === 'automations' ? (
+            <div className="flex-1 min-w-0 flex flex-col h-full overflow-y-auto relative z-10">
+              <Suspense fallback={<RouteSkeleton isDark={isDark} />}>
+                <AutomationsPage
+                  isDark={isDark}
+                  onBack={() => setCurrentView('chat')}
+                  onRunInChat={(promptText) => {
+                    if (!agentMode) setAgentMode('auto');
+                    setCurrentView('chat');
+                    void handleSend(promptText);
+                  }}
+                />
+              </Suspense>
+            </div>
+          ) : currentView === 'threads' ? (
+            <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative z-10">
+              <Suspense fallback={<RouteSkeleton isDark={isDark} />}>
+                <DistillThreadsPage
+                  isDark={isDark}
+                  selectedModel={selectedModel}
+                  onSelectModel={setSelectedModel}
+                  chatThreads={threads.map((t) => ({
+                    id: t.id,
+                    title: t.title,
+                    preview:
+                      t.preview ||
+                      (t.messages && t.messages.length > 0
+                        ? String(t.messages[t.messages.length - 1]?.content || '').slice(0, 180)
+                        : ''),
+                    createdAt: t.createdAt,
+                    updatedAt:
+                      t.messages && t.messages.length > 0
+                        ? Math.max(
+                            t.createdAt,
+                            ...t.messages.map((m) => Number((m as { timestamp?: number }).timestamp) || t.createdAt)
+                          )
+                        : t.createdAt,
+                    messageCount: Array.isArray(t.messages) ? t.messages.length : 0,
+                  }))}
+                  onSwitchToChat={() => {
+                    if (typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/threads')) {
+                      window.history.pushState({}, '', '/');
+                    }
+                    setCurrentView('chat');
+                  }}
+                  onOpenChatThread={(threadId) => {
+                    handleSelectThread(threadId);
+                    if (typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/threads')) {
+                      window.history.pushState({}, '', '/');
+                    }
+                    setCurrentView('chat');
+                  }}
+                />
+              </Suspense>
+            </div>
           ) : currentView === 'hitaishi' ? (
             <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative z-10">
               <Suspense fallback={<RouteSkeleton isDark={isDark} />}>
@@ -4004,10 +4150,10 @@ export default function App() {
               <div className="absolute top-[max(0.5rem,env(safe-area-inset-top))] lg:top-3.5 left-3 right-3 sm:left-4 sm:right-4 lg:left-6 lg:right-6 z-30 flex items-center justify-between gap-2 pointer-events-none">
                 <button
                   onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-                  className={`pointer-events-auto size-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
+                  className={`pointer-events-auto size-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer shrink-0 active:scale-[0.97] ${
                     isDark
-                      ? 'bg-[#09090b] hover:bg-white/[0.08] border-white/[0.14] text-white'
-                      : 'bg-white hover:bg-black/[0.05] border-black/[0.1] text-[#000000]'
+                      ? 'bg-[#09090b] hover:bg-white/[0.07] border-white/[0.12] text-neutral-200'
+                      : 'bg-white hover:bg-black/[0.04] border-black/[0.1] text-neutral-900'
                   }`}
                   title={isSidebarOpen ? 'Close sidebar' : 'Open sidebar'}
                   aria-label={isSidebarOpen ? 'Close sidebar' : 'Open sidebar'}
@@ -4016,10 +4162,10 @@ export default function App() {
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="1.9"
+                    strokeWidth="1.65"
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    className="w-4 h-4"
+                    className="w-3.5 h-3.5 opacity-80"
                   >
                     <rect x="3" y="3" width="18" height="18" rx="4.5" />
                     <path d="M9.5 3v18" />
@@ -4033,30 +4179,24 @@ export default function App() {
                   </svg>
                 </button>
 
-                {/* Separate standalone Study and New Chat action components */}
-                <div className="flex items-center gap-2 pointer-events-none">
-                  <StudySpaceButton
+                {/* Pill Chat | Threads Switcher */}
+                <div className="md:absolute md:left-1/2 md:-translate-x-1/2 pointer-events-none flex items-center justify-center min-w-0">
+                  <ChatThreadsSwitcher
+                    active="chat"
                     isDark={isDark}
-                    onClick={() => {
-                      const u = UserAccountStore.getUsage();
-                      if (u.pdfStudyUsed >= u.pdfStudyLimit) {
-                        setPricingModalState({
-                          isOpen: true,
-                          highlightPlan:
-                            UserAccountStore.getNormalizedPlan() === 'free' ? 'spark' : 'fire',
-                          limitReason: `Study Space limit reached (${u.pdfStudyUsed}/${u.pdfStudyLimit} sessions used). Upgrade to Spark ($3/mo) for 200 sessions/day or Fire ($9/mo) for Unlimited Study Space sessions.`,
-                        });
-                        return;
+                    onChange={(view) => {
+                      if (view === 'threads') {
+                        if (typeof window !== 'undefined' && !window.location.pathname.toLowerCase().startsWith('/threads')) {
+                          window.history.pushState({}, '', '/threads');
+                        }
+                        setCurrentView('threads');
                       }
-                      UserAccountStore.recordPdfStudySession();
-                      setActiveStudyVideo(null);
-                      setActiveStudySource(null);
-                      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/study')) {
-                        window.history.pushState({}, '', '/study');
-                      }
-                      setCurrentView('study');
                     }}
                   />
+                </div>
+
+                {/* Standalone New Chat action button */}
+                <div className="flex items-center gap-1.5 pointer-events-none">
                   <NewChatButton isDark={isDark} onClick={handleNewChat} />
                 </div>
               </div>
@@ -4157,6 +4297,25 @@ export default function App() {
                         onOpenSkillsConnectors={() => setIsSkillsConnectorsOpen(true)}
                         showAgentBar
                         onOpenSnapSolve={() => setIsSnapSolveOpen(true)}
+                        onOpenStudySpace={() => {
+                          const u = UserAccountStore.getUsage();
+                          if (u.pdfStudyUsed >= u.pdfStudyLimit) {
+                            setPricingModalState({
+                              isOpen: true,
+                              highlightPlan:
+                                UserAccountStore.getNormalizedPlan() === 'free' ? 'spark' : 'fire',
+                              limitReason: `Study Space limit reached (${u.pdfStudyUsed}/${u.pdfStudyLimit} sessions used). Upgrade to Spark ($3/mo) for 200 sessions/day or Fire ($9/mo) for Unlimited Study Space sessions.`,
+                            });
+                            return;
+                          }
+                          UserAccountStore.recordPdfStudySession();
+                          setActiveStudyVideo(null);
+                          setActiveStudySource(null);
+                          if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/study')) {
+                            window.history.pushState({}, '', '/study');
+                          }
+                          setCurrentView('study');
+                        }}
                         onOpenDeepResearch={(topic) => {
                           UserAccountStore.recordDeepResearchRun();
                           setDeepResearchState({
@@ -4336,6 +4495,25 @@ export default function App() {
                         onOpenSkillsConnectors={() => setIsSkillsConnectorsOpen(true)}
                         showAgentBar
                         onOpenSnapSolve={() => setIsSnapSolveOpen(true)}
+                        onOpenStudySpace={() => {
+                          const u = UserAccountStore.getUsage();
+                          if (u.pdfStudyUsed >= u.pdfStudyLimit) {
+                            setPricingModalState({
+                              isOpen: true,
+                              highlightPlan:
+                                UserAccountStore.getNormalizedPlan() === 'free' ? 'spark' : 'fire',
+                              limitReason: `Study Space limit reached (${u.pdfStudyUsed}/${u.pdfStudyLimit} sessions used). Upgrade to Spark ($3/mo) for 200 sessions/day or Fire ($9/mo) for Unlimited Study Space sessions.`,
+                            });
+                            return;
+                          }
+                          UserAccountStore.recordPdfStudySession();
+                          setActiveStudyVideo(null);
+                          setActiveStudySource(null);
+                          if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/study')) {
+                            window.history.pushState({}, '', '/study');
+                          }
+                          setCurrentView('study');
+                        }}
                         onOpenDeepResearch={(topic) => {
                           UserAccountStore.recordDeepResearchRun();
                           setDeepResearchState({
@@ -4461,6 +4639,54 @@ export default function App() {
                   }
                   setCurrentView('study');
                 }}
+              />
+            </Suspense>
+          )}
+
+          {/* Side-by-side Editable Writing Canvas (.docx / .pptx / .pdf / Anki / Citations) */}
+          {canvasState.open && (
+            <Suspense fallback={<ModalSkeleton isDark={isDark} />}>
+              <WritingCanvasDrawer
+                open={canvasState.open}
+                isDark={isDark}
+                initialTitle={canvasState.title}
+                initialContent={canvasState.content}
+                onClose={() => setCanvasState((prev) => ({ ...prev, open: false }))}
+              />
+            </Suspense>
+          )}
+
+          {/* Source-Locked Project Spaces & Persistent User Memory */}
+          {spacesModalState.open && (
+            <Suspense fallback={<ModalSkeleton isDark={isDark} />}>
+              <ProjectSpacesModal
+                open={spacesModalState.open}
+                isDark={isDark}
+                initialTab={spacesModalState.tab}
+                onClose={() => setSpacesModalState((prev) => ({ ...prev, open: false }))}
+              />
+            </Suspense>
+          )}
+
+          {/* Drop-a-CSV / Excel Data Analyzer & Interactive Recharts Visualizer */}
+          {dataAnalyzerOpen && (
+            <Suspense fallback={<ModalSkeleton isDark={isDark} />}>
+              <DataAnalyzerModal
+                open={dataAnalyzerOpen}
+                isDark={isDark}
+                onClose={() => setDataAnalyzerOpen(false)}
+                onAskAi={(prompt) => handleSend(prompt)}
+              />
+            </Suspense>
+          )}
+
+          {/* Hands-Free Two-Way Live Voice Mode */}
+          {liveVoiceOpen && (
+            <Suspense fallback={<ModalSkeleton isDark={isDark} />}>
+              <LiveVoiceModal
+                open={liveVoiceOpen}
+                isDark={isDark}
+                onClose={() => setLiveVoiceOpen(false)}
               />
             </Suspense>
           )}
@@ -5060,6 +5286,10 @@ export default function App() {
             onClose={() => setIsSkillsConnectorsOpen(false)}
             isDark={isDark}
             selectedModelName={`${selectedModel.name} (${selectedModel.geminiModel || selectedModel.id})`}
+            onOpenAutomations={() => {
+              setIsSkillsConnectorsOpen(false);
+              setCurrentView('automations');
+            }}
             onRunAgentPrompt={(promptText) => {
               if (!agentMode) {
                 setAgentMode('auto');

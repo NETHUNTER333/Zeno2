@@ -436,6 +436,53 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "userId", "kind", "title", "url", "savedAt", "updatedAt"]
+    },
+    "ExamAgentShard": {
+      "title": "Exam Agent Sync Shard",
+      "description": "Cross-device synced JSON payload shard for Exam Agent state (FSRS v6 mastery, settings, mocks, research packs, scanned notes, practice history)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "payloadJson": { "type": "string", "maxLength": 200000 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "userId", "payloadJson", "updatedAt"]
+    },
+    "AutomationRule": {
+      "title": "Automation Rule",
+      "description": "User-saved backend Composio automation recipe synced across devices",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "triggerLabel": { "type": "string", "maxLength": 60 },
+        "connectors": { "type": "array" },
+        "prompt": { "type": "string", "maxLength": 2000 },
+        "requiresApproval": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "lastRunAt": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "userId", "title", "triggerLabel", "connectors", "prompt", "requiresApproval", "enabled", "createdAt", "updatedAt"]
+    },
+    "AutomationLog": {
+      "title": "Automation Log",
+      "description": "Execution history entry for backend automation runs",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ruleId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "connectors": { "type": "array" },
+        "status": { "type": "string", "enum": ["completed", "needs_connection", "failed"] },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "ranAt": { "type": "number" }
+      },
+      "required": ["id", "userId", "title", "connectors", "status", "summary", "ranAt"]
     }
   },
   "firestore": {
@@ -518,6 +565,18 @@
     "/users/{userId}/preferences/{prefId}": {
       "schema": { "$ref": "#/entities/UserLocationPreference" },
       "description": "Stores user-chosen location awareness preferences (mode, city, timezone, opt-in persistence)"
+    },
+    "/users/{userId}/exam_agent/{shardId}": {
+      "schema": { "$ref": "#/entities/ExamAgentShard" },
+      "description": "Stores cross-device synced Exam Agent state shards (FSRS v6 mastery, settings, mocks, research packs, practice history)"
+    },
+    "/users/{userId}/automations/{ruleId}": {
+      "schema": { "$ref": "#/entities/AutomationRule" },
+      "description": "Stores saved Composio automation rules synced per user"
+    },
+    "/users/{userId}/automation_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AutomationLog" },
+      "description": "Stores recent backend automation run history entries"
     },
     "/shared_threads/{shareId}": {
       "schema": { "$ref": "#/entities/SharedThreadSnapshot" },

@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRef, useState, useEffect, useCallback } from "react";
 import {
   ArrowLeft,
+  BookOpen,
   Camera,
   ChevronRight,
   FileText,
@@ -83,108 +84,89 @@ function AgentModeIcon({
   mode: AgentOrchestrationMode | null;
   className?: string;
 }) {
-  const base = cn("size-3.5 shrink-0", className);
+  const base = cn("size-3 shrink-0 text-foreground/65", className);
   switch (mode) {
     case "auto":
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={cn(base, "text-[#FC4C01]")} aria-hidden="true">
-          <circle cx="12" cy="12" r="9.25" fill="currentColor" fillOpacity="0.18" stroke="currentColor" strokeWidth="1.9" />
+        <svg viewBox="0 0 24 24" fill="none" className={base} aria-hidden="true">
+          <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.5" />
           <path
-            d="M15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3Z"
-            fill="currentColor"
+            d="M15.6 8.4 13.6 13.6 8.4 15.6 10.4 10.4Z"
             stroke="currentColor"
-            strokeWidth="1.4"
+            strokeWidth="1.5"
             strokeLinejoin="round"
           />
-          <circle cx="12" cy="12" r="1.1" fill="var(--card-color, #fff)" />
         </svg>
       );
     case "research":
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={cn(base, "text-sky-500")} aria-hidden="true">
-          <circle cx="12" cy="12" r="9.25" fill="currentColor" fillOpacity="0.18" stroke="currentColor" strokeWidth="1.9" />
-          <ellipse cx="12" cy="12" rx="4.2" ry="9.25" stroke="currentColor" strokeWidth="1.8" />
-          <path d="M3.2 9.4h17.6M3.2 14.6h17.6" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+        <svg viewBox="0 0 24 24" fill="none" className={base} aria-hidden="true">
+          <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.5" />
+          <ellipse cx="12" cy="12" rx="4" ry="9" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M3.2 9.4h17.6M3.2 14.6h17.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
       );
     case "study":
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={cn(base, "text-emerald-500")} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" className={base} aria-hidden="true">
           <path
             d="M12 6.6C10.2 5 7.4 4.5 4.2 5.2a1.2 1.2 0 0 0-1 1.18v10.8a1.1 1.1 0 0 0 1.32 1.08c2.9-.58 5.45-.12 7.48 1.54 2.03-1.66 4.58-2.12 7.48-1.54a1.1 1.1 0 0 0 1.32-1.08V6.38a1.2 1.2 0 0 0-1-1.18C16.6 4.5 13.8 5 12 6.6Z"
-            fill="currentColor"
-            fillOpacity="0.18"
             stroke="currentColor"
-            strokeWidth="1.9"
+            strokeWidth="1.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <path d="M12 6.6v13.2" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" />
+          <path d="M12 6.6v13.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
       );
     case "council":
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={cn(base, "text-purple-500")} aria-hidden="true">
-          <circle cx="9.2" cy="8.4" r="3.3" fill="currentColor" fillOpacity="0.2" stroke="currentColor" strokeWidth="1.9" />
+        <svg viewBox="0 0 24 24" fill="none" className={base} aria-hidden="true">
+          <circle cx="9.2" cy="8.4" r="3.2" stroke="currentColor" strokeWidth="1.5" />
           <path
-            d="M3.2 19.2c0-2.9 2.7-4.8 6-4.8s6 1.9 6 4.8"
-            fill="currentColor"
-            fillOpacity="0.14"
+            d="M3.4 19c0-2.8 2.6-4.6 5.8-4.6s5.8 1.8 5.8 4.6"
             stroke="currentColor"
-            strokeWidth="1.9"
+            strokeWidth="1.5"
             strokeLinecap="round"
           />
-          <circle cx="16.8" cy="9.2" r="2.55" fill="currentColor" fillOpacity="0.14" stroke="currentColor" strokeWidth="1.8" />
-          <path
-            d="M16.9 14.7c2.2.35 3.9 1.9 3.9 4.2"
-            stroke="currentColor"
-            strokeWidth="1.85"
-            strokeLinecap="round"
-          />
+          <circle cx="16.8" cy="9.2" r="2.4" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M16.9 14.7c2.1.35 3.7 1.8 3.7 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
       );
     case "anatomy":
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={cn(base, "text-indigo-500")} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" className={base} aria-hidden="true">
           <path
             d="M12 3.4 20 7.8 12 12.2 4 7.8Z"
-            fill="currentColor"
-            fillOpacity="0.24"
             stroke="currentColor"
-            strokeWidth="1.85"
+            strokeWidth="1.5"
             strokeLinejoin="round"
           />
           <path
             d="M4 7.8v8.4l8 4.4v-8.4"
-            fill="currentColor"
-            fillOpacity="0.12"
             stroke="currentColor"
-            strokeWidth="1.85"
+            strokeWidth="1.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
           <path
             d="M20 7.8v8.4l-8 4.4"
             stroke="currentColor"
-            strokeWidth="1.85"
+            strokeWidth="1.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <circle cx="12" cy="7.8" r="1.35" fill="currentColor" />
         </svg>
       );
     default:
       return (
-        <svg viewBox="0 0 24 24" fill="none" className={cn(base, "text-neutral-500 dark:text-neutral-400")} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" className={cn(base, "text-foreground/50")} aria-hidden="true">
           <path
             d="M4.5 6.8A3.3 3.3 0 0 1 7.8 3.5h8.4a3.3 3.3 0 0 1 3.3 3.3v6.5a3.3 3.3 0 0 1-3.3 3.3H10l-4.2 3.4a.75.75 0 0 1-1.3-.56V6.8Z"
-            fill="currentColor"
-            fillOpacity="0.14"
             stroke="currentColor"
-            strokeWidth="1.9"
+            strokeWidth="1.5"
             strokeLinejoin="round"
           />
-          <path d="M8.5 8.8h7M8.5 12h4.4" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
         </svg>
       );
   }
@@ -319,17 +301,10 @@ function AgentGlyph({ className }: { className?: string }) {
       viewBox="0 0 24 24"
       fill="none"
       aria-hidden="true"
-      className={cn("size-3.5 shrink-0 text-[#FC4C01]", className)}
+      className={cn("size-3 shrink-0 text-foreground/65", className)}
     >
-      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.85" />
-      <path
-        d="M12 3a9 9 0 0 1 8.48 6"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <circle cx="12" cy="12" r="3.6" fill="currentColor" fillOpacity="0.22" stroke="currentColor" strokeWidth="1.85" />
-      <circle cx="20.4" cy="9" r="1.8" fill="currentColor" />
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="12" cy="12" r="2.75" stroke="currentColor" strokeWidth="1.5" />
     </svg>
   );
 }
@@ -568,6 +543,7 @@ export interface PromptInputProps {
   agentOptions?: PromptInputAgentOption[];
   onOpenSkillsConnectors?: () => void;
   onOpenSnapSolve?: () => void;
+  onOpenStudySpace?: () => void;
   onOpenUrlReader?: () => void;
   onFilesAdded?: (files: File[]) => void;
   defaultValue?: string;
@@ -590,6 +566,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
       agentOptions = DEFAULT_AGENT_OPTIONS,
       onOpenSkillsConnectors,
       onOpenSnapSolve,
+      onOpenStudySpace,
       onOpenUrlReader,
       onFilesAdded,
       defaultValue = "",
@@ -1523,7 +1500,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                     }));
                   }}
                   className={cn(
-                    "absolute bottom-full right-0 mb-2.5 z-50 w-36 sm:w-40 rounded-2xl border border-border bg-card/95 p-1 shadow-xl backdrop-blur-xl transition-all duration-300 cursor-default",
+                    "absolute bottom-full right-0 mb-2.5 z-50 w-44 max-h-[min(70vh,460px)] overflow-y-auto prompt-scrollbar rounded-xl border border-border bg-card p-1 shadow-xl transition-all duration-200 cursor-default",
                     isAgentSelectOpen
                       ? "opacity-100 scale-100 translate-y-0 pointer-events-auto ease-[cubic-bezier(0.34,1.56,0.64,1)]"
                       : "opacity-0 scale-95 translate-y-3 pointer-events-none ease-[cubic-bezier(0.175,0.885,0.32,1.275)]"
@@ -1532,7 +1509,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                   <div className="relative flex flex-col gap-0.5">
                     <div
                       style={agentHoverStyle}
-                      className="absolute left-0 right-0 top-0 h-8 -z-0 rounded-xl bg-accent pointer-events-none"
+                      className="absolute left-0 right-0 top-0 h-8 -z-0 rounded-lg bg-accent pointer-events-none"
                     />
                     {agentOptions.map((opt, idx) => {
                       const isSelected = opt.id === activeAgentMode;
@@ -1556,22 +1533,47 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                             handlePickAgent(opt.id);
                           }}
                           className={cn(
-                            "group relative z-10 flex h-8 w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs outline-none focus-visible:outline-none active:scale-[0.98] cursor-pointer transition-colors",
+                            "group relative z-10 flex h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs outline-none focus-visible:outline-none active:scale-[0.98] cursor-pointer transition-colors",
                             isSelected
                               ? "font-semibold text-foreground"
-                              : "font-medium text-foreground/75 hover:text-foreground"
+                              : "font-medium text-foreground/70 hover:text-foreground"
                           )}
                         >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <AgentModeIcon mode={opt.id} />
-                            <span className="truncate">{opt.label}</span>
-                          </span>
+                          <span className="truncate">{opt.label}</span>
                           {isSelected && (
-                            <span className="size-1.5 rounded-full bg-[#FC4C01] shrink-0" aria-hidden="true" />
+                            <span className="size-1 rounded-full bg-foreground shrink-0" aria-hidden="true" />
                           )}
                         </button>
                       );
                     })}
+                  </div>
+
+                  {/* Workspace tools placed directly beneath Anatomy (strict monochrome, no decorative icons) */}
+                  <div className="my-1 mx-1.5 border-t border-border/60" />
+                  <div className="flex flex-col gap-0.5">
+                    {[
+                      { label: "Writing Canvas", event: "kinich-open-canvas" },
+                      { label: "Project Spaces", event: "kinich-open-spaces" },
+                      { label: "Data Analyzer", event: "kinich-open-data-analyzer" },
+                      { label: "Live Voice", event: "kinich-open-live-voice" },
+                      { label: "User Memory", event: "kinich-open-memory" },
+                    ].map((tool) => (
+                      <button
+                        key={tool.event}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsModelSelectOpen(false);
+                          setIsAgentSelectOpen(false);
+                          window.dispatchEvent(new CustomEvent(tool.event));
+                        }}
+                        className="flex h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-foreground/70 hover:bg-accent hover:text-foreground outline-none focus-visible:outline-none active:scale-[0.98] cursor-pointer transition-colors"
+                      >
+                        <span className="truncate">{tool.label}</span>
+                        <ChevronRight className="size-3 text-foreground/30 shrink-0" />
+                      </button>
+                    ))}
                   </div>
 
                   {onOpenSkillsConnectors && (
@@ -1586,26 +1588,11 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                           setIsAgentSelectOpen(false);
                           onOpenSkillsConnectors();
                         }}
-                        className="group flex h-8 w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-foreground/75 hover:bg-accent hover:text-foreground outline-none focus-visible:outline-none active:scale-[0.98] cursor-pointer transition-colors"
+                        className="flex h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-foreground/70 hover:bg-accent hover:text-foreground outline-none focus-visible:outline-none active:scale-[0.98] cursor-pointer transition-colors"
                         aria-label="Manage agents, swarm, skills and connectors"
                       >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <svg
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            aria-hidden="true"
-                            className="size-3.5 shrink-0 text-amber-500"
-                          >
-                            <path d="M4 6.5h6M16 6.5h4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-                            <circle cx="13" cy="6.5" r="2.6" fill="currentColor" fillOpacity="0.22" stroke="currentColor" strokeWidth="1.85" />
-                            <path d="M4 12h3M13 12h7" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-                            <circle cx="10" cy="12" r="2.6" fill="currentColor" fillOpacity="0.22" stroke="currentColor" strokeWidth="1.85" />
-                            <path d="M4 17.5h8.5M18.5 17.5H20" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-                            <circle cx="15.5" cy="17.5" r="2.6" fill="currentColor" fillOpacity="0.22" stroke="currentColor" strokeWidth="1.85" />
-                          </svg>
-                          <span className="truncate">Manage</span>
-                        </span>
-                        <ChevronRight className="size-3.5 text-foreground/40 group-hover:text-foreground/75 transition-colors shrink-0" />
+                        <span className="truncate">Manage</span>
+                        <ChevronRight className="size-3 text-foreground/30 shrink-0" />
                       </button>
                     </>
                   )}
@@ -1760,6 +1747,29 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                         </span>
                         <ChevronRight className="size-3 text-muted-foreground shrink-0" />
                       </button>
+
+                      {onOpenStudySpace && (
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIsPlusMenuOpen(false);
+                            onOpenStudySpace();
+                          }}
+                          className="flex items-center gap-2.5 w-full rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.98]"
+                        >
+                          <span className="size-6 rounded-md bg-muted text-foreground/80 flex items-center justify-center shrink-0">
+                            <BookOpen className="size-3" strokeWidth={2} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block leading-tight font-semibold">Study Space</span>
+                            <span className="block text-[10.5px] text-muted-foreground">
+                              Open notes, videos & PDF studio
+                            </span>
+                          </span>
+                        </button>
+                      )}
 
                       {onOpenUrlReader && (
                         <button
