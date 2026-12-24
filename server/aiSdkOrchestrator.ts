@@ -1828,6 +1828,7 @@ export async function runMultiAgentOrchestration(
         `{`,
         `  "title": "Concise Technical Title",`,
         `  "subtitle": "Short Material / System Architecture Tag",`,
+        `  "layout": "stack|tube|rocket|engine|screen|dial|sphere|scene",`,
         `  "exploded": ${wantsExplodedView ? 'true' : 'false'},`,
         `  "layers": [`,
         `    {`,
@@ -1841,6 +1842,9 @@ export async function runMultiAgentOrchestration(
         `      "depthRatio": 0.9,`,
         `      "hasSignalFlow": false`,
         `    }`,
+        `  ],`,
+        `  "primitives": [ // REQUIRED ONLY when layout is "scene" (custom 3D object not covered by presets; 6-24 primitives)`,
+        `    { "kind": "box|cutaway_box|cyl_z|cutaway_cyl_z|frustum_z|cone_z|pyramid_z|cyl_x|cyl_y|ring_z|gear_z|fan_x|helix_z|sphere|dome_z|wire", "layerId": "kebab-id", "label": "Part Name", "palette": "silicon|oxide|copper|gold|emerald|crimson|steel|violet", "x": 0, "y": 0, "z": 0, "w": 40, "d": 40, "h": 24, "r": 20, "r2": 20, "count": 8, "opacity": 1, "explodeZ": 0 }`,
         `  ]${wantsInteractiveGenUi ? ',' : ''}`,
         ...(wantsInteractiveGenUi
           ? [
@@ -1859,7 +1863,16 @@ export async function runMultiAgentOrchestration(
             ]
           : []),
         `}`,
-        `RULES: Order "layers" STRICTLY from BOTTOM physical layer (index 0) to TOP outer layer (${layerTargetCount} distinct physical layers). Never repeat labels. Vary shapes ("slab", "cutaway_block", "wells", "ridge", "pins", "core", "fins") and palettes so the 30° isometric cutaway looks physically authentic. Set hasSignalFlow:true on the active working channel/core layer.`,
+        `LAYOUT PICKER (ALWAYS choose the shape matching the real physical object, NEVER default everything to "stack"!):`,
+        `- "tube": fluorescent/LED/neon/vacuum tubes, pipes, fiber optics, coax cables, syringes, horizontal cylinders.`,
+        `- "rocket": rockets, missiles, spacecraft, boosters, capsules, nuclear reactors, lighthouses, silos, towers.`,
+        `- "engine": piston IC engines, V6/V8, jet/turbofan engines, turbines, compressors, pumps, motors.`,
+        `- "screen": TVs, OLED/LCD monitors, smartphones, tablets, laptops, displays.`,
+        `- "dial": watches, wristwatches, wall clocks, chronographs, gauges, speedometers, compasses, camera lenses/optics.`,
+        `- "sphere": planets (Earth/Mars/Sun), globes, atoms/orbitals, biological cells, eyeballs, orbs.`,
+        `- "stack": microchips, transistors, PCBs, wafers, batteries, flat layered semiconductor/software stacks.`,
+        `- "scene": ANY OTHER object (car, house, bridge, guitar, microscope, coffee maker, drone, ship, airplane, heart, lungs, refrigerator, keyboard, chair, DNA, volcano, etc.). Compose a recognizable 3D silhouette using "primitives" (coords roughly x,y ∈ [-100,100], z ∈ [-40,140]) linked to "layers" via layerId!`,
+        `RULES: Order "layers" STRICTLY from inner/bottom physical layer (index 0) to outer/top layer (${layerTargetCount} distinct physical layers). Never repeat labels. Vary shapes and palettes so the 30° isometric cutaway looks physically authentic. Set hasSignalFlow:true on the active working channel/core/plasma layer. Omit "primitives" unless layout is "scene".`,
         `${langDirective}`,
       ].join('\n');
 
@@ -1908,7 +1921,7 @@ export async function runMultiAgentOrchestration(
       if (!parsedBlueprint && !hasDirectRawSvg && (!candidatesOverride || candidatesOverride.length === 0)) {
         const retryRes = await callAgentLlm({
           systemPrompt: anatomySystemInstructions,
-          prompt: `Output ONLY valid JSON with "title" and "layers" (${layerTargetCount} bottom-to-top physical layers) for: "${input.prompt}"${priorContextHint}`,
+          prompt: `Output ONLY valid JSON with "title", "layout" (stack|tube|rocket|engine|screen|dial|sphere|scene), and "layers" (${layerTargetCount} bottom-to-top physical layers; plus "primitives" if layout is "scene") for: "${input.prompt}"${priorContextHint}`,
           preferredProvider: 'flm/auto',
           timeoutMs: 20_000,
           isResearch: false,

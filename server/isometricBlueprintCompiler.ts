@@ -50,13 +50,76 @@ export interface BlueprintControl {
   targetLayerId?: string;
 }
 
+export type BlueprintLayout =
+  | 'stack'
+  | 'tube'
+  | 'rocket'
+  | 'engine'
+  | 'screen'
+  | 'dial'
+  | 'sphere'
+  | 'scene';
+
+export type ScenePrimitiveKind =
+  | 'box'
+  | 'cutaway_box'
+  | 'cyl_z'
+  | 'cutaway_cyl_z'
+  | 'frustum_z'
+  | 'cone_z'
+  | 'pyramid_z'
+  | 'cyl_x'
+  | 'cyl_y'
+  | 'ring_z'
+  | 'gear_z'
+  | 'fan_x'
+  | 'helix_z'
+  | 'sphere'
+  | 'dome_z'
+  | 'wire';
+
+export interface ScenePrimitive {
+  kind: ScenePrimitiveKind;
+  layerId?: string;
+  label?: string;
+  palette?: BlueprintPalette;
+  x?: number;
+  y?: number;
+  z?: number;
+  x2?: number;
+  y2?: number;
+  z2?: number;
+  w?: number;
+  d?: number;
+  h?: number;
+  r?: number;
+  r2?: number;
+  count?: number;
+  opacity?: number;
+  explodeX?: number;
+  explodeY?: number;
+  explodeZ?: number;
+}
+
 export interface IsometricBlueprint {
   title: string;
   subtitle?: string;
+  layout?: BlueprintLayout;
   exploded?: boolean;
   layers: BlueprintLayer[];
+  primitives?: ScenePrimitive[];
   controls?: BlueprintControl[];
 }
+
+import {
+  compileDialBlueprintToSvg,
+  compileEngineBlueprintToSvg,
+  compileRocketBlueprintToSvg,
+  compileSceneBlueprintToSvg,
+  compileScreenBlueprintToSvg,
+  compileSphereBlueprintToSvg,
+  detectUniversalLayout,
+} from './isometricUniversalLayouts';
 
 interface PaletteTones {
   top: string;
@@ -138,7 +201,12 @@ export function extractBlueprintJson(rawText: string): IsometricBlueprint | null
       .replace(/[\u2018\u2019]/g, "'");
     try {
       const parsed = JSON.parse(cleaned);
-      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.layers) && parsed.layers.length >= 2) {
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        ((Array.isArray(parsed.layers) && parsed.layers.length >= 2) ||
+          (Array.isArray(parsed.primitives) && parsed.primitives.length >= 2))
+      ) {
         return normalizeBlueprint(parsed);
       }
     } catch {}
@@ -147,13 +215,103 @@ export function extractBlueprintJson(rawText: string): IsometricBlueprint | null
   return null;
 }
 
+const VALID_SCENE_KINDS = new Set<string>([
+  'box',
+  'cutaway_box',
+  'cyl_z',
+  'cutaway_cyl_z',
+  'frustum_z',
+  'cone_z',
+  'pyramid_z',
+  'cyl_x',
+  'cyl_y',
+  'ring_z',
+  'gear_z',
+  'fan_x',
+  'helix_z',
+  'sphere',
+  'dome_z',
+  'wire',
+]);
+
+function normalizeLayoutName(rawLayout: string): BlueprintLayout | undefined {
+  const s = rawLayout.toLowerCase().trim();
+  if (!s) return undefined;
+  if (s === 'tube' || s === 'cylinder' || s === 'cylindrical' || s === 'pipe' || s === 'lamp') return 'tube';
+  if (s === 'rocket' || s === 'missile' || s === 'spacecraft' || s === 'booster' || s === 'tower') return 'rocket';
+  if (s === 'engine' || s === 'piston' || s === 'turbine' || s === 'turbofan' || s === 'jet' || s === 'motor') return 'engine';
+  if (s === 'screen' || s === 'tv' || s === 'monitor' || s === 'display' || s === 'phone' || s === 'smartphone' || s === 'tablet' || s === 'laptop') return 'screen';
+  if (s === 'dial' || s === 'watch' || s === 'clock' || s === 'gauge' || s === 'camera_lens' || s === 'lens' || s === 'optics') return 'dial';
+  if (s === 'sphere' || s === 'planet' || s === 'globe' || s === 'atom' || s === 'cell' || s === 'orb' || s === 'eye') return 'sphere';
+  if (s === 'scene' || s === 'custom' || s === 'freeform' || s === '3d') return 'scene';
+  if (s === 'stack' || s === 'chip' || s === 'slab' || s === 'pcb') return 'stack';
+  return undefined;
+}
+
 export function normalizeBlueprint(raw: any): IsometricBlueprint {
   const title = String(raw?.title || 'Isometric Technical Cutaway').trim().slice(0, 72);
   const subtitle = raw?.subtitle ? String(raw.subtitle).trim().slice(0, 64) : undefined;
   const exploded = Boolean(raw?.exploded);
+  const layout = normalizeLayoutName(String(raw?.layout || ''));
 
-  const rawLayers = Array.isArray(raw?.layers) ? raw.layers.slice(0, 8) : [];
+  const rawPrimitives = Array.isArray(raw?.primitives) ? raw.primitives.slice(0, 48) : [];
   const paletteCycle: BlueprintPalette[] = ['silicon', 'oxide', 'emerald', 'copper', 'gold', 'violet', 'steel', 'crimson'];
+
+  const primitives: ScenePrimitive[] = rawPrimitives
+    .filter((p: any) => p && typeof p === 'object')
+    .map((p: any, idx: number) => {
+      const kRaw = String(p.kind || p.type || 'box').toLowerCase();
+      const kind: ScenePrimitiveKind = VALID_SCENE_KINDS.has(kRaw)
+        ? (kRaw as ScenePrimitiveKind)
+        : 'box';
+      const pRaw = String(p.palette || '').toLowerCase();
+      const palette: BlueprintPalette = VALID_PALETTES.has(pRaw)
+        ? (pRaw as BlueprintPalette)
+        : paletteCycle[idx % paletteCycle.length];
+      return {
+        kind,
+        layerId: p.layerId ? slugId(String(p.layerId), `part-${idx + 1}`) : undefined,
+        label: p.label ? String(p.label).trim().slice(0, 32) : undefined,
+        palette,
+        x: Number.isFinite(Number(p.x)) ? Number(p.x) : 0,
+        y: Number.isFinite(Number(p.y)) ? Number(p.y) : 0,
+        z: Number.isFinite(Number(p.z)) ? Number(p.z) : 0,
+        x2: Number.isFinite(Number(p.x2)) ? Number(p.x2) : undefined,
+        y2: Number.isFinite(Number(p.y2)) ? Number(p.y2) : undefined,
+        z2: Number.isFinite(Number(p.z2)) ? Number(p.z2) : undefined,
+        w: Number.isFinite(Number(p.w)) ? Number(p.w) : undefined,
+        d: Number.isFinite(Number(p.d)) ? Number(p.d) : undefined,
+        h: Number.isFinite(Number(p.h)) ? Number(p.h) : undefined,
+        r: Number.isFinite(Number(p.r)) ? Number(p.r) : undefined,
+        r2: Number.isFinite(Number(p.r2)) ? Number(p.r2) : undefined,
+        count: Number.isFinite(Number(p.count)) ? Number(p.count) : undefined,
+        opacity: Number.isFinite(Number(p.opacity)) ? clamp(Number(p.opacity), 0.12, 1) : undefined,
+        explodeX: Number.isFinite(Number(p.explodeX)) ? Number(p.explodeX) : undefined,
+        explodeY: Number.isFinite(Number(p.explodeY)) ? Number(p.explodeY) : undefined,
+        explodeZ: Number.isFinite(Number(p.explodeZ)) ? Number(p.explodeZ) : undefined,
+      };
+    });
+
+  let rawLayers = Array.isArray(raw?.layers) ? raw.layers.slice(0, 8) : [];
+  if (rawLayers.length < 2 && primitives.length >= 2) {
+    const seen = new Set<string>();
+    rawLayers = primitives
+      .filter((p) => {
+        const key = p.layerId || p.label || '';
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 8)
+      .map((p, idx) => ({
+        id: p.layerId || slugId(p.label || `part-${idx + 1}`, `part-${idx + 1}`),
+        label: p.label || `Part ${idx + 1}`,
+        detail: `${p.label || `Component ${idx + 1}`} structural element.`,
+        palette: p.palette || paletteCycle[idx % paletteCycle.length],
+        shape: 'slab',
+        thickness: 1.2,
+      }));
+  }
 
   const layers: BlueprintLayer[] = rawLayers.map((l: any, idx: number) => {
     const label = String(l?.label || `Layer ${idx + 1}`).trim().slice(0, 32);
@@ -212,7 +370,15 @@ export function normalizeBlueprint(raw: any): IsometricBlueprint {
       };
     });
 
-  return { title, subtitle, exploded, layers, controls };
+  return {
+    title,
+    subtitle,
+    layout,
+    exploded,
+    layers,
+    ...(primitives.length > 0 ? { primitives } : {}),
+    controls,
+  };
 }
 
 // True 30-degree isometric projection: cos(30°) = 0.8660254, sin(30°) = 0.5
@@ -408,6 +574,506 @@ function clipCalloutLabel(raw: string, maxChars = 20): string {
   return `${s.slice(0, maxChars - 1).trim()}…`;
 }
 
+const TUBE_SUBJECT_RE =
+  /\b(fluorescent|tube\s*light|tubelight|neon\s*tube|led\s*tube|glass\s*tube|gas\s*discharge|vacuum\s*tube|cathode\s*ray|crt\s*tube|lamp\s*tube|fiber\s*optic|coaxial\s*cable|coax\s*cable|cylind(?:er|rical)|pipeline|water\s*pipe|heat\s*pipe|syringe|hydraulic\s*cylinder|pneumatic\s*cylinder|piston\s*cylinder)\b/i;
+
+function shouldUseTubeLayout(blueprint: IsometricBlueprint): boolean {
+  if (blueprint.layout === 'tube') return true;
+  if (blueprint.layout === 'stack') return false;
+  const combined = `${blueprint.title} ${blueprint.subtitle || ''} ${blueprint.layers.map((l) => l.label).join(' ')}`;
+  return TUBE_SUBJECT_RE.test(combined);
+}
+
+// Exact silhouette extremes for a cylinder along the 30° isometric X axis:
+// signed screen distance from axis ∝ cos(θ) - sin(θ) -> extremes at θ = -π/4 and θ = 3π/4.
+const ISO_TUBE_TOP_TAN = (3 * Math.PI) / 4;     // 135° (upper-left silhouette edge)
+const ISO_TUBE_BOT_TAN = -Math.PI / 4;          // -45° (lower-right silhouette edge)
+
+function cylinderArcPoints(
+  cx: number,
+  cy: number,
+  x: number,
+  radius: number,
+  thetaStart: number,
+  thetaEnd: number,
+  steps = 28
+): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = thetaStart + ((thetaEnd - thetaStart) * i) / steps;
+    pts.push(isoPt(cx, cy, x, Math.cos(t) * radius, Math.sin(t) * radius));
+  }
+  return pts;
+}
+
+/** Exact closed 30° isometric cylinder extruded from x0 (back) to x1 (front). */
+function buildIsoCylinderBodyPath(
+  cx: number,
+  cy: number,
+  x0: number,
+  x1: number,
+  radius: number,
+  steps = 28
+): string {
+  // Back semicircle (far side): 135° -> 315° (Wait: check which side faces away from viewer!)
+  // Viewer sees +x, +y, +z -> at θ = 45° (y>0,z>0) it's closer-top, at θ = -135° (y<0,z<0) it's lower-back!
+  // On screen: y=cos(t), z=sin(t). For x0 (far end, top-left), the outer silhouette arc goes from 135° (up-left?):
+  // Test x0=0:
+  //   t = -45°: y=+0.71, z=-0.71 -> dx=-0.61, dy=+1.06 (LOWER-LEFT? No, lower-front!)
+  //   t = 135°: y=-0.71, z=+0.71 -> dx=+0.61, dy=-1.06 (UPPER-RIGHT!)
+  //   t = 45°:  y=+0.71, z=+0.71 -> dx=-0.61, dy=-0.35 (upper-left, closer to x1)
+  //   t = 225°: y=-0.71, z=-0.71 -> dx=+0.61, dy=+0.35 (lower-right, away from x0)
+  // So the FAR-BACK outer arc at x0 goes from -45° down through -135° (225°? NO, through +45°! Wait: check dx*cos30 + dy*sin30!)
+  // Axis screen unit vector u = (+cos30, +sin30) = (+0.866, +0.5).
+  // Dot with u: dx*0.866 + dy*0.5 = (-y*cos30)*cos30 + (y*sin30 - z)*sin30
+  //   = -y*(0.75 - 0.25) - z*0.5 = -0.5*(y + z).
+  // For x0 (negative u end), the OUTER cap arc has negative dot with u -> (y + z) > 0 -> θ ∈ [-45°, +135°] (midpoint +45°)!
+  const backOuterArc = cylinderArcPoints(cx, cy, x0, radius, ISO_TUBE_BOT_TAN, ISO_TUBE_TOP_TAN, steps);
+  const frontOuterArc = cylinderArcPoints(cx, cy, x1, radius, ISO_TUBE_TOP_TAN, ISO_TUBE_BOT_TAN, steps);
+  return `M ${[...backOuterArc, ...frontOuterArc].map(([px, py]) => `${px},${py}`).join(' L ')} Z`;
+}
+
+/** Curved cutaway shell patch between angles [thetaStart..thetaEnd] from x0 to x1. */
+function buildTubeShellPath(
+  cx: number,
+  cy: number,
+  x0: number,
+  x1: number,
+  radius: number,
+  thetaStart: number,
+  thetaEnd: number,
+  steps = 24
+): string {
+  const arc0 = cylinderArcPoints(cx, cy, x0, radius, thetaStart, thetaEnd, steps);
+  const arc1 = cylinderArcPoints(cx, cy, x1, radius, thetaEnd, thetaStart, steps);
+  return `M ${[...arc0, ...arc1].map(([px, py]) => `${px},${py}`).join(' L ')} Z`;
+}
+
+function buildHelixFilamentPath(
+  cx: number,
+  cy: number,
+  xCenter: number,
+  axisDir: 1 | -1,
+  halfWidth = 10,
+  turns = 4
+): string {
+  const pts: Array<[number, number]> = [];
+  pts.push(isoPt(cx, cy, xCenter - axisDir * 14, -halfWidth * 0.9, -4));
+  pts.push(isoPt(cx, cy, xCenter - axisDir * 2, -halfWidth, 3));
+  const samples = turns * 4;
+  for (let i = 0; i <= samples; i++) {
+    const u = i / samples;
+    const ang = u * turns * Math.PI * 2;
+    const localX = xCenter + axisDir * 2.2 * Math.sin(ang * 0.5);
+    const localY = -halfWidth + u * halfWidth * 2;
+    const localZ = Math.cos(ang) * 4.5 + 3;
+    pts.push(isoPt(cx, cy, localX, localY, localZ));
+  }
+  pts.push(isoPt(cx, cy, xCenter - axisDir * 2, halfWidth, 3));
+  pts.push(isoPt(cx, cy, xCenter - axisDir * 14, halfWidth * 0.9, -4));
+  return `M ${pts.map(([px, py]) => `${px},${py}`).join(' L ')}`;
+}
+
+type TubePartRole = 'ballast' | 'endcap' | 'electrode' | 'plasma' | 'phosphor' | 'glass';
+
+function detectTubePartRole(layer: BlueprintLayer, idx: number, total: number): TubePartRole {
+  const text = `${layer.id} ${layer.label} ${layer.detail}`.toLowerCase();
+  if (/ballast|choke|inductor|starter|driver|transformer|coil\s*housing/.test(text)) return 'ballast';
+  if (/pin|cap|base|socket|ferrule|mount|collar|terminal/.test(text)) return 'endcap';
+  if (/electrode|filament|cathode|anode|tungsten|emitter|wire/.test(text)) return 'electrode';
+  if (/phosphor|coating|powder|sleeve|liner|cladding|insulat/.test(text)) return 'phosphor';
+  if (/gas|plasma|vapor|argon|mercury|uv|discharge|arc|core|beam|fluid|light/.test(text)) return 'plasma';
+  if (/glass|envelope|shell|casing|tube|pipe|outer|jacket|wall/.test(text)) return 'glass';
+  const fallbackOrder: TubePartRole[] = ['ballast', 'electrode', 'plasma', 'phosphor', 'glass', 'endcap'];
+  return fallbackOrder[Math.min(idx, fallbackOrder.length - 1)] || (idx === total - 1 ? 'glass' : 'phosphor');
+}
+
+function compileTubeBlueprintToSvg(
+  blueprint: IsometricBlueprint,
+  options?: { explodedOverride?: boolean; liveReadoutText?: string }
+): {
+  svg: string;
+  layerAnchors: Array<{ id: string; label: string; x: number; y: number; flowStart: [number, number]; flowEnd: [number, number] }>;
+} {
+  const isExploded = options?.explodedOverride ?? Boolean(blueprint.exploded);
+  const isFluorescent = /fluorescent|phosphor|ballast|mercury|argon|tube\s*light|tubelight|uv/i.test(
+    `${blueprint.title} ${blueprint.subtitle || ''} ${blueprint.layers.map((l) => `${l.label} ${l.detail}`).join(' ')}`
+  );
+
+  const cx = 382;
+  const cy = 194;
+  const halfLen = 122;
+  const outerR = 36;
+  const phosphorR = 31;
+  const plasmaR = 14;
+
+  const expCap = isExploded ? 26 : 0;
+  const expGlassZ = isExploded ? 18 : 0;
+  const expBallastZ = isExploded ? -22 : 0;
+
+  const leftCapInner = -halfLen - expCap;
+  const leftCapOuter = leftCapInner - 20;
+  const rightCapInner = halfLen + expCap;
+  const rightCapOuter = rightCapInner + 20;
+
+  const hasBallastLayer = blueprint.layers.some(
+    (l, idx) => detectTubePartRole(l, idx, blueprint.layers.length) === 'ballast'
+  );
+  const showBallast = hasBallastLayer || isFluorescent;
+
+  const roleAssignments = blueprint.layers.map((layer, index) => ({
+    layer,
+    index,
+    role: detectTubePartRole(layer, index, blueprint.layers.length),
+  }));
+
+  const findLayerId = (role: TubePartRole): string =>
+    roleAssignments.find((r) => r.role === role)?.layer.id || `tube-${role}`;
+
+  // Subtle grounded cast shadow aligned directly beneath tube & ballast
+  const balCy = cy + 92 - expBallastZ;
+  const sh0 = isoPt(cx, balCy + 16, -92, -32, 0);
+  const sh1 = isoPt(cx, balCy + 16, 92, -32, 0);
+  const sh2 = isoPt(cx, balCy + 16, 92, 32, 0);
+  const sh3 = isoPt(cx, balCy + 16, -92, 32, 0);
+  const groundShadow = `<g id="ground-shadow"><polygon points="${ptsAttr([sh0, sh1, sh2, sh3])}" fill="#090a0d" opacity="0.1"/></g>`;
+
+  const defs =
+    `<defs>` +
+      `<linearGradient id="tube-glass-shell" x1="0%" y1="0%" x2="100%" y2="100%">` +
+        `<stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.72"/>` +
+        `<stop offset="50%" stop-color="#7dd3fc" stop-opacity="0.34"/>` +
+        `<stop offset="100%" stop-color="#0284c7" stop-opacity="0.54"/>` +
+      `</linearGradient>` +
+      `<linearGradient id="tube-glass-inner" x1="0%" y1="0%" x2="0%" y2="100%">` +
+        `<stop offset="0%" stop-color="#f0f9ff" stop-opacity="0.22"/>` +
+        `<stop offset="100%" stop-color="#38bdf8" stop-opacity="0.12"/>` +
+      `</linearGradient>` +
+      `<linearGradient id="tube-phosphor-grad" x1="0%" y1="0%" x2="0%" y2="100%">` +
+        `<stop offset="0%" stop-color="#f8fafc" stop-opacity="0.96"/>` +
+        `<stop offset="55%" stop-color="#e2e8f0" stop-opacity="0.92"/>` +
+        `<stop offset="100%" stop-color="#94a3b8" stop-opacity="0.9"/>` +
+      `</linearGradient>` +
+      `<linearGradient id="tube-plasma-grad" x1="0%" y1="0%" x2="100%" y2="100%">` +
+        `<stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.45"/>` +
+        `<stop offset="30%" stop-color="#38bdf8" stop-opacity="0.72"/>` +
+        `<stop offset="50%" stop-color="#f0f9ff" stop-opacity="0.94"/>` +
+        `<stop offset="70%" stop-color="#38bdf8" stop-opacity="0.72"/>` +
+        `<stop offset="100%" stop-color="#8b5cf6" stop-opacity="0.45"/>` +
+      `</linearGradient>` +
+      `<linearGradient id="tube-cap-metal" x1="0%" y1="0%" x2="100%" y2="100%">` +
+        `<stop offset="0%" stop-color="#e4e4e7"/>` +
+        `<stop offset="48%" stop-color="#a1a1aa"/>` +
+        `<stop offset="100%" stop-color="#52525b"/>` +
+      `</linearGradient>` +
+      `<linearGradient id="tube-pin-brass" x1="0%" y1="0%" x2="0%" y2="100%">` +
+        `<stop offset="0%" stop-color="#fef08a"/>` +
+        `<stop offset="55%" stop-color="#f59e0b"/>` +
+        `<stop offset="100%" stop-color="#92400e"/>` +
+      `</linearGradient>` +
+    `</defs>`;
+
+  const renderBiPin = (xBase: number, xTip: number, yOff: number, zOff = 0): string => {
+    const rPin = 3.2;
+    const isRight = xTip > xBase;
+    const x0 = isRight ? xBase : xTip;
+    const x1 = isRight ? xTip : xBase;
+    const dx = yOff;
+    const shifted = (x: number, y: number, z: number) => isoPt(cx, cy, x, y + dx, z + zOff);
+    const arcBack: Array<[number, number]> = [];
+    const arcFront: Array<[number, number]> = [];
+    for (let i = 0; i <= 8; i++) {
+      const t = ISO_TUBE_BOT_TAN + ((ISO_TUBE_TOP_TAN - ISO_TUBE_BOT_TAN) * i) / 8;
+      arcBack.push(shifted(x0, Math.cos(t) * rPin, Math.sin(t) * rPin));
+    }
+    for (let i = 0; i <= 8; i++) {
+      const t = ISO_TUBE_TOP_TAN + ((ISO_TUBE_BOT_TAN - ISO_TUBE_TOP_TAN) * i) / 8;
+      arcFront.push(shifted(x1, Math.cos(t) * rPin, Math.sin(t) * rPin));
+    }
+    const tipFace: Array<[number, number]> = [];
+    if (isRight) {
+      for (let i = 0; i <= 14; i++) {
+        const t = (Math.PI * 2 * i) / 14;
+        tipFace.push(shifted(xTip, Math.cos(t) * rPin, Math.sin(t) * rPin));
+      }
+    }
+    return (
+      `<path d="M ${[...arcBack, ...arcFront].map(([px, py]) => `${px},${py}`).join(' L ')} Z" fill="url(#tube-pin-brass)" stroke="#18181b" stroke-width="1.1" stroke-linejoin="round"/>` +
+      (isRight ? `<polygon points="${ptsAttr(tipFace)}" fill="#fde68a" stroke="#18181b" stroke-width="1"/>` : '')
+    );
+  };
+
+  // Back wall of main glass envelope + intact left/right glass collars + lower cutaway trough
+  const gY = cy;
+  const fullTubeBody = buildIsoCylinderBodyPath(cx, gY, -halfLen, halfLen, outerR, 32);
+  const leftCollarBody = buildIsoCylinderBodyPath(cx, gY, -halfLen, -halfLen + 36, outerR, 28);
+  const rightCollarBody = buildIsoCylinderBodyPath(cx, gY, halfLen - 36, halfLen, outerR, 28);
+  const rightCollarFace = cylinderArcPoints(cx, gY, halfLen, outerR, 0, Math.PI * 2, 32);
+  const leftCutRing = cylinderArcPoints(cx, gY, -halfLen + 36, outerR, ISO_TUBE_TOP_TAN, ISO_TUBE_BOT_TAN + Math.PI * 2, 24);
+  const rightCutRing = cylinderArcPoints(cx, gY, halfLen - 36, outerR, ISO_TUBE_BOT_TAN, ISO_TUBE_TOP_TAN, 24);
+  const topHighlightA = isoPt(cx, gY, -halfLen + 8, Math.cos(Math.PI * 0.42) * outerR * 0.9, Math.sin(Math.PI * 0.42) * outerR * 0.9);
+  const topHighlightB = isoPt(cx, gY, halfLen - 8, Math.cos(Math.PI * 0.42) * outerR * 0.9, Math.sin(Math.PI * 0.42) * outerR * 0.9);
+
+  // Phosphor inner white powder sleeve (upper-back inner lining revealed cleanly by cutaway!)
+  const pY = cy - expGlassZ * 0.45;
+  const phosStartX = -halfLen + 34;
+  const phosEndX = halfLen - 34;
+  const phosUpperShell = buildTubeShellPath(cx, pY, phosStartX, phosEndX, phosphorR, Math.PI * 0.12, ISO_TUBE_TOP_TAN, 24);
+  const phosStrip = buildTubeShellPath(cx, pY, -24, 24, phosphorR + 0.5, ISO_TUBE_BOT_TAN + 0.25, ISO_TUBE_TOP_TAN - 0.15, 22);
+  const phosUpperEdgeA = isoPt(cx, pY, phosStartX, Math.cos(Math.PI * 0.12) * phosphorR, Math.sin(Math.PI * 0.12) * phosphorR);
+  const phosUpperEdgeB = isoPt(cx, pY, phosEndX, Math.cos(Math.PI * 0.12) * phosphorR, Math.sin(Math.PI * 0.12) * phosphorR);
+
+  // Gas discharge plasma core running between the two tungsten electrodes
+  const flowStart = isoPt(cx, cy, -halfLen + 30, 0, 0);
+  const flowEnd = isoPt(cx, cy, halfLen - 30, 0, 0);
+  const plasmaBody = buildIsoCylinderBodyPath(cx, cy, -halfLen + 26, halfLen - 26, plasmaR, 24);
+  const plasmaCore = buildIsoCylinderBodyPath(cx, cy, -halfLen + 28, halfLen - 28, plasmaR * 0.42, 18);
+  const uvRings = [-64, -22, 20, 62].map((xp) =>
+    cylinderArcPoints(cx, cy, xp, plasmaR + 5.5, 0, Math.PI * 2, 24)
+  );
+
+  // Tungsten electrodes & stem presses inside left and right ends
+  const leftStemPts = [
+    isoPt(cx, cy, -halfLen + 4, -13, -12),
+    isoPt(cx, cy, -halfLen + 22, -9, -4),
+    isoPt(cx, cy, -halfLen + 22, 9, -4),
+    isoPt(cx, cy, -halfLen + 4, 13, -12),
+  ];
+  const rightStemPts = [
+    isoPt(cx, cy, halfLen - 4, -13, -12),
+    isoPt(cx, cy, halfLen - 22, -9, -4),
+    isoPt(cx, cy, halfLen - 22, 9, -4),
+    isoPt(cx, cy, halfLen - 4, 13, -12),
+  ];
+  const leftFilament = buildHelixFilamentPath(cx, cy, -halfLen + 28, 1, 10, 4);
+  const rightFilament = buildHelixFilamentPath(cx, cy, halfLen - 28, -1, 10, 4);
+  const leftGlow = isoPt(cx, cy, -halfLen + 28, 0, 2);
+  const rightGlow = isoPt(cx, cy, halfLen - 28, 0, 2);
+
+  // End caps (exact tangent-hull cylinders, crisp machined faces & brass bi-pins!)
+  const leftCapBody = buildIsoCylinderBodyPath(cx, cy, leftCapOuter, leftCapInner, outerR + 1.5, 32);
+  const leftCapInnerFace = cylinderArcPoints(cx, cy, leftCapInner, outerR + 1.5, 0, Math.PI * 2, 32);
+  const leftCapInnerRim = cylinderArcPoints(cx, cy, leftCapInner, outerR + 1.5, ISO_TUBE_BOT_TAN, ISO_TUBE_TOP_TAN, 24);
+  const rightCapBody = buildIsoCylinderBodyPath(cx, cy, rightCapInner, rightCapOuter, outerR + 1.5, 32);
+  const rightCapFace = cylinderArcPoints(cx, cy, rightCapOuter, outerR + 1.5, 0, Math.PI * 2, 32);
+
+  // Ballast coil / magnetic choke assembly beneath tube + tidy wiring harness
+  const balLeftPin = isoPt(cx, cy, leftCapOuter - 6, 12, -4);
+  const balRightPin = isoPt(cx, cy, rightCapOuter + 10, 12, -4);
+  const balWireL = isoPt(cx, balCy, -52, 0, 12);
+  const balWireR = isoPt(cx, balCy, 52, 0, 12);
+  const ballastXml = showBallast
+    ? `<g id="${escapeXml(findLayerId('ballast'))}" data-layer="Ballast Coil">` +
+        `<path d="M ${balLeftPin[0]},${balLeftPin[1]} L ${balLeftPin[0] - 8},${balWireL[1]} L ${balWireL[0]},${balWireL[1]}" fill="none" stroke="#64748b" stroke-width="1.5" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `<path d="M ${balRightPin[0]},${balRightPin[1]} L ${balRightPin[0] + 6},${balWireR[1] + 8} L ${balWireR[0]},${balWireR[1]}" fill="none" stroke="#64748b" stroke-width="1.5" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round"/>` +
+        renderIsoPrism(cx, balCy, -54, 54, -22, 22, -4, 10, PALETTES.steel, 1.3) +
+        renderIsoPrism(cx, balCy, -38, -6, -18, 18, 6, 22, PALETTES.copper, 1.2) +
+        renderIsoPrism(cx, balCy, 6, 38, -18, 18, 6, 22, PALETTES.copper, 1.2) +
+        [-30, -22, -14, 14, 22, 30]
+          .map((wx) => {
+            const w0 = isoPt(cx, balCy, wx, -18, 22);
+            const w1 = isoPt(cx, balCy, wx, 18, 22);
+            return `<line x1="${w0[0]}" y1="${w0[1]}" x2="${w1[0]}" y2="${w1[1]}" stroke="#9a3412" stroke-width="1.05"/>`;
+          })
+          .join('') +
+        renderIsoPrism(cx, balCy, -48, 48, -9, 9, 21, 25, PALETTES.silicon, 1.1) +
+      `</g>`
+    : '';
+
+  const leftCapXml =
+    `<g id="${escapeXml(findLayerId('endcap'))}-l">` +
+      renderBiPin(leftCapOuter, leftCapOuter - 12, -12, 0) +
+      renderBiPin(leftCapOuter, leftCapOuter - 12, 12, 0) +
+      `<path d="${leftCapBody}" fill="url(#tube-cap-metal)" stroke="#18181b" stroke-width="1.35" stroke-linejoin="round"/>` +
+      (isExploded
+        ? `<polygon points="${ptsAttr(leftCapInnerFace)}" fill="#52525b" stroke="#18181b" stroke-width="1.25"/>`
+        : `<polyline points="${ptsAttr(leftCapInnerRim)}" fill="none" stroke="#18181b" stroke-width="1.2" stroke-opacity="0.7"/>`) +
+    `</g>`;
+
+  const rightCapXml =
+    `<g id="${escapeXml(findLayerId('endcap'))}" data-layer="End Caps">` +
+      `<path d="${rightCapBody}" fill="url(#tube-cap-metal)" stroke="#18181b" stroke-width="1.35" stroke-linejoin="round"/>` +
+      `<polygon points="${ptsAttr(rightCapFace)}" fill="#71717a" stroke="#18181b" stroke-width="1.3"/>` +
+      renderBiPin(rightCapOuter, rightCapOuter + 14, -12, 0) +
+      renderBiPin(rightCapOuter, rightCapOuter + 14, 12, 0) +
+    `</g>`;
+
+  const glassBackXml =
+    `<path d="${fullTubeBody}" fill="url(#tube-glass-inner)" stroke="#38bdf8" stroke-width="1.1" stroke-opacity="0.55"/>`;
+
+  const phosphorGroupXml =
+    `<g id="${escapeXml(findLayerId('phosphor'))}" data-layer="Phosphor Layer">` +
+      `<path d="${phosUpperShell}" fill="url(#tube-phosphor-grad)" stroke="#94a3b8" stroke-width="1.1"/>` +
+      `<path d="${phosStrip}" fill="#ffffff" fill-opacity="0.62" stroke="#64748b" stroke-width="0.95" stroke-dasharray="3 2"/>` +
+      `<line x1="${phosUpperEdgeA[0]}" y1="${phosUpperEdgeA[1]}" x2="${phosUpperEdgeB[0]}" y2="${phosUpperEdgeB[1]}" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round"/>` +
+    `</g>`;
+
+  const plasmaGroupXml =
+    `<g id="${escapeXml(findLayerId('plasma'))}" data-layer="Gas Discharge">` +
+      `<path d="${plasmaBody}" fill="url(#tube-plasma-grad)" opacity="0.82"/>` +
+      `<path d="${plasmaCore}" fill="#ffffff" opacity="0.9"/>` +
+      uvRings
+        .map(
+          (ring) =>
+            `<polygon points="${ptsAttr(ring)}" fill="none" stroke="#38bdf8" stroke-width="1" stroke-opacity="0.45" stroke-dasharray="2.5 3"/>`
+        )
+        .join('') +
+      `<line x1="${flowStart[0]}" y1="${flowStart[1]}" x2="${flowEnd[0]}" y2="${flowEnd[1]}" stroke="#fc4c01" stroke-width="1.9" stroke-dasharray="5 5" stroke-linecap="round" opacity="0.8"/>` +
+    `</g>`;
+
+  const electrodesGroupXml =
+    `<g id="${escapeXml(findLayerId('electrode'))}" data-layer="Electrodes">` +
+      `<polygon points="${ptsAttr(leftStemPts)}" fill="#94a3b8" fill-opacity="0.72" stroke="#334155" stroke-width="1.1" stroke-linejoin="round"/>` +
+      `<polygon points="${ptsAttr(rightStemPts)}" fill="#94a3b8" fill-opacity="0.72" stroke="#334155" stroke-width="1.1" stroke-linejoin="round"/>` +
+      `<circle cx="${leftGlow[0]}" cy="${leftGlow[1]}" r="8.5" fill="#fb923c" opacity="0.5"/>` +
+      `<circle cx="${rightGlow[0]}" cy="${rightGlow[1]}" r="8.5" fill="#fb923c" opacity="0.5"/>` +
+      `<path d="${leftFilament}" fill="none" stroke="#fde047" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>` +
+      `<path d="${rightFilament}" fill="none" stroke="#fde047" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `</g>`;
+
+  const glassFrontXml =
+    `<g id="${escapeXml(findLayerId('glass'))}" data-layer="Glass Tube">` +
+      `<path d="${leftCollarBody}" fill="url(#tube-glass-shell)" stroke="#18181b" stroke-width="1.25" stroke-linejoin="round"/>` +
+      `<polyline points="${ptsAttr(leftCutRing)}" fill="none" stroke="#0ea5e9" stroke-width="1.35" stroke-opacity="0.85"/>` +
+      `<path d="${rightCollarBody}" fill="url(#tube-glass-shell)" stroke="#18181b" stroke-width="1.25" stroke-linejoin="round"/>` +
+      `<polyline points="${ptsAttr(rightCutRing)}" fill="none" stroke="#0ea5e9" stroke-width="1.35" stroke-opacity="0.85"/>` +
+      `<polygon points="${ptsAttr(rightCollarFace)}" fill="none" stroke="#18181b" stroke-width="1" stroke-opacity="0.35"/>` +
+      `<line x1="${topHighlightA[0]}" y1="${topHighlightA[1]}" x2="${topHighlightB[0]}" y2="${topHighlightB[1]}" stroke="#ffffff" stroke-width="2.2" stroke-opacity="0.5" stroke-linecap="round"/>` +
+    `</g>`;
+
+  // Clean non-crossing anchor points per tube part
+  const anchorForRole = (role: TubePartRole): { x: number; y: number; side: 'left' | 'right' } => {
+    switch (role) {
+      case 'glass': {
+        const [x, y] = isoPt(cx, gY, 54, Math.cos(ISO_TUBE_TOP_TAN) * outerR, Math.sin(ISO_TUBE_TOP_TAN) * outerR);
+        return { x, y, side: 'right' };
+      }
+      case 'phosphor': {
+        const [x, y] = isoPt(cx, pY, -12, Math.cos(Math.PI * 0.48) * phosphorR, Math.sin(Math.PI * 0.48) * phosphorR);
+        return { x, y, side: 'left' };
+      }
+      case 'plasma': {
+        const [x, y] = isoPt(cx, cy, 4, 0, -plasmaR * 0.5);
+        return { x, y, side: 'left' };
+      }
+      case 'electrode': {
+        const [x, y] = isoPt(cx, cy, halfLen - 26, 4, 2);
+        return { x, y, side: 'right' };
+      }
+      case 'endcap': {
+        const [x, y] = isoPt(cx, cy, leftCapOuter + 8, Math.cos(ISO_TUBE_TOP_TAN) * outerR, Math.sin(ISO_TUBE_TOP_TAN) * outerR);
+        return { x, y, side: 'left' };
+      }
+      case 'ballast': {
+        const [x, y] = isoPt(cx, balCy, -32, 18, 12);
+        return { x, y, side: 'left' };
+      }
+    }
+  };
+
+  const calloutEntries = roleAssignments.map((r, idx) => {
+    const a = anchorForRole(r.role);
+    return { ...r, anchorX: a.x, anchorY: a.y, side: a.side, sortIdx: idx };
+  });
+
+  const leftItems = calloutEntries.filter((c) => c.side === 'left').sort((a, b) => a.anchorY - b.anchorY);
+  const rightItems = calloutEntries.filter((c) => c.side === 'right').sort((a, b) => a.anchorY - b.anchorY);
+  if (leftItems.length > rightItems.length + 2) {
+    const moved = leftItems.pop()!;
+    moved.side = 'right';
+    rightItems.push(moved);
+    rightItems.sort((a, b) => a.anchorY - b.anchorY);
+  }
+
+  const distributeY = (items: typeof leftItems): number[] => {
+    if (items.length === 0) return [];
+    const topBound = 88;
+    const bottomBound = 374;
+    const minSpacing = 54;
+    if (items.length === 1) return [clamp(items[0].anchorY, topBound, bottomBound)];
+    const step = Math.max(minSpacing, Math.floor((bottomBound - topBound) / Math.max(1, items.length - 1)));
+    const startY = Math.max(topBound, Math.round(230 - ((items.length - 1) * step) / 2));
+    return items.map((_, i) => Math.min(bottomBound, startY + i * step));
+  };
+
+  const leftYs = distributeY(leftItems);
+  const rightYs = distributeY(rightItems);
+
+  const callouts: string[] = [];
+  leftItems.forEach((item, i) => {
+    const labelY = leftYs[i];
+    const elbowX = Math.min(item.anchorX - 24, 210);
+    const labelX = 12;
+    const lineStartX = 176;
+    const tones = PALETTES[item.layer.palette] || PALETTES.silicon;
+    callouts.push(
+      `<g class="iso-callout" data-for="${escapeXml(item.layer.id)}">` +
+        `<polyline class="iso-callout-line" points="${item.anchorX},${item.anchorY} ${elbowX},${labelY} ${lineStartX},${labelY}" fill="none" stroke="#64748b" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `<circle cx="${item.anchorX}" cy="${item.anchorY}" r="3.4" fill="${tones.left}" stroke="#18181b" stroke-width="1.2"/>` +
+        `<rect class="iso-callout-box" x="${labelX}" y="${labelY - 12}" width="${lineStartX - labelX - 4}" height="24" rx="6" fill="#ffffff" fill-opacity="0.92" stroke="#cbd5e1" stroke-width="1"/>` +
+        `<circle cx="${labelX + 10}" cy="${labelY}" r="3.2" fill="${tones.left}"/>` +
+        `<text class="iso-callout-text" x="${labelX + 19}" y="${labelY + 4}" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="10.5" font-weight="600" fill="#18181b">${escapeXml(clipCalloutLabel(item.layer.label, 20))}</text>` +
+      `</g>`
+    );
+  });
+
+  rightItems.forEach((item, i) => {
+    const labelY = rightYs[i];
+    const elbowX = Math.max(item.anchorX + 24, 550);
+    const lineEndX = 584;
+    const labelX = 588;
+    const tones = PALETTES[item.layer.palette] || PALETTES.silicon;
+    callouts.push(
+      `<g class="iso-callout" data-for="${escapeXml(item.layer.id)}">` +
+        `<polyline class="iso-callout-line" points="${item.anchorX},${item.anchorY} ${elbowX},${labelY} ${lineEndX},${labelY}" fill="none" stroke="#64748b" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `<circle cx="${item.anchorX}" cy="${item.anchorY}" r="3.4" fill="${tones.left}" stroke="#18181b" stroke-width="1.2"/>` +
+        `<rect class="iso-callout-box" x="${labelX}" y="${labelY - 12}" width="160" height="24" rx="6" fill="#ffffff" fill-opacity="0.92" stroke="#cbd5e1" stroke-width="1"/>` +
+        `<circle cx="${labelX + 10}" cy="${labelY}" r="3.2" fill="${tones.left}"/>` +
+        `<text class="iso-callout-text" x="${labelX + 19}" y="${labelY + 4}" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="10.5" font-weight="600" fill="#18181b">${escapeXml(clipCalloutLabel(item.layer.label, 20))}</text>` +
+      `</g>`
+    );
+  });
+
+  const headerTag =
+    `<g id="diagram-legend">` +
+      `<text x="20" y="28" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#18181b" class="iso-title">${escapeXml(blueprint.title)}</text>` +
+      (blueprint.subtitle
+        ? `<text x="20" y="45" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="10.5" font-weight="500" fill="#64748b" class="iso-subtitle">${escapeXml(blueprint.subtitle)}</text>`
+        : '') +
+      (options?.liveReadoutText
+        ? `<text id="iso-live-readout" x="740" y="28" text-anchor="end" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="#fc4c01">${escapeXml(options.liveReadoutText)}</text>`
+        : `<text x="740" y="28" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#64748b" class="iso-subtitle">30° ISOMETRIC · TUBE CUTAWAY</text>`) +
+    `</g>`;
+
+  const svg =
+    `<svg viewBox="0 0 760 440" xmlns="http://www.w3.org/2000/svg" aria-label="${escapeXml(blueprint.title)}">` +
+      defs +
+      groundShadow +
+      ballastXml +
+      leftCapXml +
+      glassBackXml +
+      phosphorGroupXml +
+      plasmaGroupXml +
+      electrodesGroupXml +
+      glassFrontXml +
+      rightCapXml +
+      `<g id="callout-labels">${callouts.join('')}</g>` +
+      headerTag +
+    `</svg>`;
+
+  return {
+    svg,
+    layerAnchors: calloutEntries.map((c) => ({
+      id: c.layer.id,
+      label: c.layer.label,
+      x: c.anchorX,
+      y: c.anchorY,
+      flowStart,
+      flowEnd,
+    })),
+  };
+}
+
 export function compileBlueprintToSvg(
   blueprint: IsometricBlueprint,
   options?: { explodedOverride?: boolean; liveReadoutText?: string }
@@ -415,6 +1081,16 @@ export function compileBlueprintToSvg(
   svg: string;
   layerAnchors: Array<{ id: string; label: string; x: number; y: number; flowStart: [number, number]; flowEnd: [number, number] }>;
 } {
+  const universal = detectUniversalLayout(blueprint);
+  if (universal === 'rocket') return compileRocketBlueprintToSvg(blueprint, options);
+  if (universal === 'engine') return compileEngineBlueprintToSvg(blueprint, options);
+  if (universal === 'screen') return compileScreenBlueprintToSvg(blueprint, options);
+  if (universal === 'dial') return compileDialBlueprintToSvg(blueprint, options);
+  if (universal === 'sphere') return compileSphereBlueprintToSvg(blueprint, options);
+  if (universal === 'scene') return compileSceneBlueprintToSvg(blueprint, options);
+  if (shouldUseTubeLayout(blueprint)) {
+    return compileTubeBlueprintToSvg(blueprint, options);
+  }
   const isExploded = options?.explodedOverride ?? Boolean(blueprint.exploded);
   const cx = 380;
   const layers = blueprint.layers;
