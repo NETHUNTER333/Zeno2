@@ -15,11 +15,16 @@ import { searchWebReliable } from './searchProviders';
 import {
   formatDurationSeconds,
   parseVideoUrl,
-  PLATFORM_LABELS,
   type ThreadVideoInfo,
   type ThreadVideoSearchItem,
-  type VideoPlatform,
 } from '../src/lib/videoEmbeds';
+import {
+  runUnfumbleableDiscoverEngine,
+  searchThreadsVideosEngine,
+  type DiscoverFeedItem,
+} from './threadsDiscoverEngine';
+
+export type { DiscoverFeedItem };
 
 const INGEST_URL_SCHEMA = z.object({
   url: z.string().trim().url().max(2048),
@@ -62,7 +67,9 @@ const SIDECAR_BRIEF_SCHEMA = z.object({
 const DISCOVER_SCHEMA = z.object({
   topics: z.array(z.string().trim().min(1).max(40)).max(12).optional().default([]),
   activeTopic: z.string().trim().max(40).optional().default('for-you'),
-  limit: z.number().int().min(4).max(40).optional().default(24),
+  limit: z.number().int().min(10).max(220).optional().default(160),
+  minPerPlatform: z.number().int().min(5).max(25).optional().default(15),
+  forceRefresh: z.boolean().optional().default(false),
   customRssUrls: z.array(z.string().trim().url().max(512)).max(10).optional().default([]),
 });
 
@@ -77,127 +84,6 @@ export interface ThreadSourceCitation {
   snippet?: string;
   platform?: 'x' | 'reddit' | 'hn' | 'news' | 'web' | 'video';
 }
-
-export interface DiscoverFeedItem {
-  id: string;
-  platform: 'x' | 'reddit' | 'youtube' | 'rss' | 'hn' | 'news' | 'tiktok' | 'instagram';
-  platformLabel: string;
-  topic: string;
-  title: string;
-  snippet?: string;
-  url: string;
-  domain: string;
-  author?: string;
-  thumbnailUrl?: string;
-  score?: number;
-  comments?: number;
-  publishedAt?: number;
-  video?: ThreadVideoInfo;
-}
-
-const TOPIC_PRESET_MAP: Record<
-  string,
-  { label: string; subreddits: string[]; xQuery: string; webQuery: string; hnQuery: string }
-> = {
-  ai: {
-    label: 'AI',
-    subreddits: ['LocalLLaMA', 'artificial', 'singularity'],
-    xQuery: 'AI release LLM model site:x.com/status OR site:x.com',
-    webQuery: 'latest artificial intelligence model news',
-    hnQuery: 'AI LLM',
-  },
-  ml: {
-    label: 'Machine Learning',
-    subreddits: ['MachineLearning', 'deeplearning'],
-    xQuery: 'machine learning paper research site:x.com',
-    webQuery: 'machine learning paper breakthrough latest',
-    hnQuery: 'machine learning',
-  },
-  science: {
-    label: 'Science',
-    subreddits: ['science', 'physics', 'Futurology'],
-    xQuery: 'science discovery research site:x.com',
-    webQuery: 'latest science discovery research news',
-    hnQuery: 'science physics biology',
-  },
-  tech: {
-    label: 'Tech & News',
-    subreddits: ['technology', 'programming'],
-    xQuery: 'tech news launch site:x.com',
-    webQuery: 'top technology news today',
-    hnQuery: 'technology',
-  },
-  news: {
-    label: 'World News',
-    subreddits: ['worldnews', 'news'],
-    xQuery: 'breaking world news site:x.com',
-    webQuery: 'top world news headlines today',
-    hnQuery: 'news world',
-  },
-  world: {
-    label: 'World News',
-    subreddits: ['worldnews', 'geopolitics'],
-    xQuery: 'world news breaking site:x.com',
-    webQuery: 'latest global news today',
-    hnQuery: 'world news',
-  },
-  robotics: {
-    label: 'Robotics',
-    subreddits: ['robotics', 'autonomous'],
-    xQuery: 'humanoid robotics demo site:x.com',
-    webQuery: 'robotics news humanoid autonomous latest',
-    hnQuery: 'robotics',
-  },
-  startups: {
-    label: 'Startups',
-    subreddits: ['startups', 'Entrepreneur', 'SaaS'],
-    xQuery: 'startup launch funding founder site:x.com',
-    webQuery: 'startup funding launch tech news',
-    hnQuery: 'startup Show HN',
-  },
-  space: {
-    label: 'Space',
-    subreddits: ['space', 'SpaceX'],
-    xQuery: 'SpaceX rocket launch NASA site:x.com',
-    webQuery: 'space launch astronomy news latest',
-    hnQuery: 'SpaceX NASA rocket',
-  },
-  design: {
-    label: 'Design',
-    subreddits: ['UI_Design', 'web_design'],
-    xQuery: 'product design UI craft site:x.com',
-    webQuery: 'product UI design systems inspiration latest',
-    hnQuery: 'design UI',
-  },
-  hardware: {
-    label: 'Hardware',
-    subreddits: ['hardware', 'nvidia'],
-    xQuery: 'GPU chip semiconductor hardware site:x.com',
-    webQuery: 'semiconductor GPU hardware news latest',
-    hnQuery: 'chip GPU hardware',
-  },
-  markets: {
-    label: 'Markets',
-    subreddits: ['stocks', 'investing'],
-    xQuery: 'tech earnings markets AI stocks site:x.com',
-    webQuery: 'tech market finance news today',
-    hnQuery: 'finance economy markets',
-  },
-  math: {
-    label: 'Math',
-    subreddits: ['math', 'Physics'],
-    xQuery: 'mathematics theorem proof site:x.com',
-    webQuery: 'mathematics breakthrough research news',
-    hnQuery: 'mathematics theorem',
-  },
-  health: {
-    label: 'Health & Bio',
-    subreddits: ['longevity', 'biotech'],
-    xQuery: 'biotech longevity health science site:x.com',
-    webQuery: 'biotech health research news latest',
-    hnQuery: 'biotech health',
-  },
-};
 
 function needsLiveSearch(msg: string, forceSearch: boolean): boolean {
   if (forceSearch) return true;
@@ -1056,7 +942,7 @@ export function registerThreadsRoutes(app: Express): void {
     }
   });
 
-  // 4. Real multi-platform video puller across Reddit, Bilibili, X, Instagram, Threads, YouTube & TikTok
+  // 4. Unfumbleable multi-platform video puller across YouTube, TikTok, Reddit, Bilibili, X, Instagram & Threads
   app.post('/api/threads/videos/search', async (req: Request, res: Response) => {
     const parsed = VIDEO_SEARCH_SCHEMA.safeParse(req.body || {});
     if (!parsed.success) {
@@ -1076,604 +962,60 @@ export function registerThreadsRoutes(app: Express): void {
         directVideoUrl: directParsed.directVideoUrl,
         aspectRatio: directParsed.aspectRatio,
       };
-      return res.json({ ok: true, items: [single], sources: [directParsed.platform] });
+      return res.json({ ok: true, query, platform, items: [single], sources: [directParsed.platform] });
     }
 
-    const items: ThreadVideoSearchItem[] = [];
-    const seenUrls = new Set<string>();
-    const addUnique = (item: ThreadVideoSearchItem) => {
-      const key = item.url.split('?')[0].replace(/\/$/, '').toLowerCase();
-      if (seenUrls.has(key)) return;
-      seenUrls.add(key);
-      items.push(item);
-    };
-
-    const tasks: Array<Promise<void>> = [];
-
-    // Reddit public JSON video search
-    if (platform === 'all' || platform === 'reddit') {
-      tasks.push(
-        (async () => {
-          try {
-            const url = `https://www.reddit.com/search.json?q=${encodeURIComponent(
-              query
-            )}&type=link&sort=relevance&limit=14&raw_json=1`;
-            const r = await fetch(url, {
-              headers: {
-                'User-Agent': 'LivingThreads/1.0 (+https://example.com)',
-                Accept: 'application/json',
-              },
-              signal: AbortSignal.timeout(6500),
-            });
-            if (!r.ok) return;
-            const json: any = await r.json();
-            const children: any[] = json?.data?.children || [];
-            for (const c of children) {
-              const p = c?.data;
-              if (!p || p.over_18) continue;
-              const postUrl = `https://www.reddit.com${p.permalink || ''}`;
-              const rv = p.secure_media?.reddit_video || p.media?.reddit_video;
-              const extUrl = typeof p.url === 'string' ? p.url : '';
-              const extParsed = extUrl ? parseVideoUrl(extUrl) : null;
-              if (!p.is_video && !rv?.fallback_url && !extParsed) continue;
-              const parsedPost = parseVideoUrl(postUrl);
-              const thumbRaw =
-                p.preview?.images?.[0]?.source?.url ||
-                (typeof p.thumbnail === 'string' && /^https?:\/\//.test(p.thumbnail) ? p.thumbnail : '');
-              const thumb = thumbRaw ? decodeHtmlEntities(String(thumbRaw)) : undefined;
-              addUnique({
-                id: `reddit-${p.id}`,
-                platform: rv?.fallback_url || p.is_video ? 'reddit' : extParsed!.platform,
-                platformLabel: rv?.fallback_url || p.is_video ? 'Reddit' : extParsed!.platformLabel,
-                title: String(p.title || 'Reddit video'),
-                url: postUrl,
-                embedUrl: rv?.fallback_url ? parsedPost?.embedUrl : extParsed?.embedUrl || parsedPost?.embedUrl,
-                directVideoUrl: rv?.fallback_url
-                  ? decodeHtmlEntities(String(rv.fallback_url))
-                  : extParsed?.directVideoUrl,
-                thumbnailUrl: thumb,
-                author: [p.subreddit_name_prefixed, p.author ? `u/${p.author}` : ''].filter(Boolean).join(' · '),
-                duration: formatDurationSeconds(rv?.duration),
-                snippet: typeof p.selftext === 'string' ? p.selftext.slice(0, 180) : undefined,
-                score: typeof p.score === 'number' ? p.score : undefined,
-                aspectRatio: rv?.height > rv?.width ? '9/16' : '16/9',
-              });
-            }
-          } catch {
-            // graceful skip
-          }
-        })()
-      );
+    try {
+      const items = await searchThreadsVideosEngine(query, platform);
+      return res.json({
+        ok: true,
+        query,
+        platform,
+        items,
+      });
+    } catch {
+      return res.status(503).json({
+        ok: false,
+        error: 'Video search is temporarily unavailable.',
+      });
     }
-
-    // Bilibili public search API
-    if (platform === 'all' || platform === 'bilibili') {
-      tasks.push(
-        (async () => {
-          try {
-            const url = `https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=${encodeURIComponent(
-              query
-            )}&page=1&page_size=8`;
-            const r = await fetch(url, {
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
-                Referer: 'https://www.bilibili.com/',
-                Accept: 'application/json',
-              },
-              signal: AbortSignal.timeout(6500),
-            });
-            if (!r.ok) return;
-            const json: any = await r.json();
-            const list: any[] = json?.data?.result || [];
-            for (const v of list) {
-              const bvid = v?.bvid;
-              if (!bvid) continue;
-              const rawPic = typeof v.pic === 'string' ? v.pic : '';
-              const thumb = rawPic ? (rawPic.startsWith('//') ? `https:${rawPic}` : rawPic) : undefined;
-              const cleanTitle = stripHtmlToText(String(v.title || 'Bilibili video'));
-              addUnique({
-                id: `bili-${bvid}`,
-                platform: 'bilibili',
-                platformLabel: 'Bilibili',
-                title: cleanTitle,
-                url: `https://www.bilibili.com/video/${bvid}`,
-                embedUrl: `https://player.bilibili.com/player.html?bvid=${encodeURIComponent(
-                  bvid
-                )}&page=1&high_quality=1&danmaku=0`,
-                thumbnailUrl: thumb,
-                author: v.author ? String(v.author) : undefined,
-                duration: v.duration ? String(v.duration) : undefined,
-                snippet: v.description ? stripHtmlToText(String(v.description)).slice(0, 180) : undefined,
-                score: typeof v.play === 'number' ? v.play : undefined,
-                aspectRatio: '16/9',
-              });
-            }
-          } catch {
-            // graceful skip
-          }
-        })()
-      );
-    }
-
-    // Targeted social/video discovery via searchWebReliable (X, Instagram, Threads, YouTube, TikTok, Bilibili, Reddit)
-    const siteQueryMap: Record<string, string[]> = {
-      all: [
-        `${query} site:youtube.com OR site:bilibili.com`,
-        `${query} site:x.com/status OR site:instagram.com/reel OR site:threads.net OR site:tiktok.com`,
-      ],
-      reddit: [`${query} site:reddit.com/r/ video`],
-      x: [`${query} site:x.com video status`],
-      instagram: [`${query} site:instagram.com/reel OR site:instagram.com/p`],
-      threads: [`${query} site:threads.net/@ OR site:threads.com/@`],
-      bilibili: [`${query} site:bilibili.com/video`],
-      youtube: [`${query} site:youtube.com/watch OR site:youtube.com/shorts`],
-      tiktok: [`${query} site:tiktok.com/@ video`],
-    };
-
-    const webQueries = siteQueryMap[platform] || siteQueryMap.all;
-    for (const wq of webQueries) {
-      tasks.push(
-        (async () => {
-          try {
-            const outcome = await searchWebReliable(wq, 'organic', false);
-            for (const resItem of outcome.results || []) {
-              const p = parseVideoUrl(resItem.url);
-              if (!p) continue;
-              if (platform !== 'all' && p.platform !== (platform as VideoPlatform)) continue;
-              addUnique({
-                id: `${p.platform}-${p.videoId || shortStableId(resItem.url)}`,
-                platform: p.platform,
-                platformLabel: PLATFORM_LABELS[p.platform],
-                title: resItem.title || `${p.platformLabel} post`,
-                url: resItem.url,
-                embedUrl: p.embedUrl,
-                directVideoUrl: p.directVideoUrl,
-                snippet: resItem.snippet ? String(resItem.snippet).slice(0, 180) : undefined,
-                author: resItem.domain,
-                aspectRatio: p.aspectRatio,
-              });
-            }
-          } catch {
-            // graceful skip
-          }
-        })()
-      );
-    }
-
-    await Promise.allSettled(tasks);
-
-    return res.json({
-      ok: true,
-      query,
-      platform,
-      items: items.slice(0, 28),
-    });
   });
 
-  // 5. Personalized Discover feed pulling latest real posts from Reddit, X, Hacker News & Web News
+  // 5. Unfumbleable Discover feed pulling 15+ sources compulsory from YouTube, X, Reddit, RSS, News, HN & TikTok
   app.post('/api/threads/discover', async (req: Request, res: Response) => {
     const parsed = DISCOVER_SCHEMA.safeParse(req.body || {});
     if (!parsed.success) {
       return res.status(400).json({ ok: false, error: 'Invalid discover request.' });
     }
-    const { topics, activeTopic, limit } = parsed.data;
-    const requestedKeys =
-      activeTopic && activeTopic !== 'for-you'
-        ? [activeTopic]
-        : topics.length > 0
-          ? topics.slice(0, 4)
-          : ['ai', 'science', 'tech', 'startups'];
+    const { topics, activeTopic, limit, minPerPlatform, forceRefresh, customRssUrls } = parsed.data;
 
-    const items: DiscoverFeedItem[] = [];
-    const seen = new Set<string>();
-    const addItem = (item: DiscoverFeedItem) => {
-      const k = item.url.split('?')[0].replace(/\/$/, '').toLowerCase();
-      if (!k || seen.has(k)) return;
-      seen.add(k);
-      items.push(item);
-    };
+    try {
+      const result = await runUnfumbleableDiscoverEngine({
+        topics,
+        activeTopic,
+        limit,
+        minPerPlatform,
+        forceRefresh,
+        customRssUrls,
+      });
 
-    const tasks: Array<Promise<void>> = [];
-
-    for (const rawKey of requestedKeys) {
-      const key = rawKey.toLowerCase();
-      const preset = TOPIC_PRESET_MAP[key] || {
-        label: rawKey,
-        subreddits: [],
-        xQuery: `${rawKey} site:x.com`,
-        webQuery: `latest ${rawKey} news`,
-        hnQuery: rawKey,
-      };
-
-      // A) Reddit hot posts for the topic
-      const sub = preset.subreddits[0];
-      tasks.push(
-        (async () => {
-          try {
-            const url = sub
-              ? `https://www.reddit.com/r/${encodeURIComponent(sub)}/hot.json?limit=6&raw_json=1`
-              : `https://www.reddit.com/search.json?q=${encodeURIComponent(preset.label)}&sort=hot&t=week&limit=6&raw_json=1`;
-            const r = await fetch(url, {
-              headers: {
-                'User-Agent': 'LivingThreads/1.0 (+https://example.com)',
-                Accept: 'application/json',
-              },
-              signal: AbortSignal.timeout(6500),
-            });
-            if (!r.ok) return;
-            const json: any = await r.json();
-            const children: any[] = json?.data?.children || [];
-            for (const c of children) {
-              const p = c?.data;
-              if (!p || p.over_18 || p.stickied) continue;
-              const postUrl = `https://www.reddit.com${p.permalink || ''}`;
-              const rv = p.secure_media?.reddit_video || p.media?.reddit_video;
-              const thumbRaw =
-                p.preview?.images?.[0]?.source?.url ||
-                (typeof p.thumbnail === 'string' && /^https?:\/\//.test(p.thumbnail) ? p.thumbnail : '');
-              const thumb = thumbRaw ? decodeHtmlEntities(String(thumbRaw)) : undefined;
-              const extVid = typeof p.url === 'string' ? parseVideoUrl(p.url) : null;
-              const parsedPost = parseVideoUrl(postUrl);
-              const video: ThreadVideoInfo | undefined =
-                rv?.fallback_url
-                  ? {
-                      platform: 'reddit',
-                      platformLabel: 'Reddit',
-                      embedUrl: parsedPost?.embedUrl,
-                      directVideoUrl: decodeHtmlEntities(String(rv.fallback_url)),
-                      thumbnailUrl: thumb,
-                      duration: formatDurationSeconds(rv.duration),
-                      author: p.subreddit_name_prefixed,
-                      aspectRatio: rv.height > rv.width ? '9/16' : '16/9',
-                    }
-                  : extVid
-                    ? {
-                        platform: extVid.platform,
-                        platformLabel: extVid.platformLabel,
-                        embedUrl: extVid.embedUrl,
-                        directVideoUrl: extVid.directVideoUrl,
-                        thumbnailUrl: thumb,
-                        aspectRatio: extVid.aspectRatio,
-                      }
-                    : undefined;
-              addItem({
-                id: `reddit-${p.id}`,
-                platform: 'reddit',
-                platformLabel: p.subreddit_name_prefixed || 'Reddit',
-                topic: key,
-                title: String(p.title || 'Reddit post'),
-                snippet: typeof p.selftext === 'string' && p.selftext.trim()
-                  ? p.selftext.trim().slice(0, 180)
-                  : undefined,
-                url: postUrl,
-                domain: 'reddit.com',
-                author: p.author ? `u/${p.author}` : undefined,
-                thumbnailUrl: thumb,
-                score: typeof p.score === 'number' ? p.score : undefined,
-                comments: typeof p.num_comments === 'number' ? p.num_comments : undefined,
-                publishedAt: typeof p.created_utc === 'number' ? p.created_utc * 1000 : undefined,
-                video,
-              });
-            }
-          } catch {
-            // graceful skip
-          }
-        })()
-      );
-
-      // B) Hacker News Algolia live search
-      tasks.push(
-        (async () => {
-          try {
-            const hnUrl = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
-              preset.hnQuery
-            )}&tags=story&numericFilters=points>25&hitsPerPage=5`;
-            const r = await fetch(hnUrl, { signal: AbortSignal.timeout(5500) });
-            if (!r.ok) return;
-            const json: any = await r.json();
-            for (const h of json?.hits || []) {
-              const targetUrl = h?.url || `https://news.ycombinator.com/item?id=${h?.objectID}`;
-              if (!targetUrl || !h?.title) continue;
-              addItem({
-                id: `hn-${h.objectID}`,
-                platform: 'hn',
-                platformLabel: 'Hacker News',
-                topic: key,
-                title: String(h.title),
-                url: String(targetUrl),
-                domain: normalizeDomain(String(targetUrl)),
-                author: h.author ? String(h.author) : undefined,
-                score: typeof h.points === 'number' ? h.points : undefined,
-                comments: typeof h.num_comments === 'number' ? h.num_comments : undefined,
-                publishedAt: h.created_at_i ? Number(h.created_at_i) * 1000 : undefined,
-              });
-            }
-          } catch {
-            // graceful skip
-          }
-        })()
-      );
-
-      // C) X posts via searchWebReliable
-      tasks.push(
-        (async () => {
-          try {
-            const outcome = await searchWebReliable(preset.xQuery, 'organic', false);
-            for (const r of (outcome.results || []).slice(0, 4)) {
-              const isX = /x\.com|twitter\.com/i.test(r.url || '');
-              const parsedVid = r.url ? parseVideoUrl(r.url) : null;
-              addItem({
-                id: `x-${shortStableId(r.url || r.title)}`,
-                platform: isX ? 'x' : 'news',
-                platformLabel: isX ? 'X' : (r.domain || normalizeDomain(r.url)),
-                topic: key,
-                title: String(r.title || 'X post').slice(0, 180),
-                snippet: r.snippet ? String(r.snippet).slice(0, 200) : undefined,
-                url: r.url,
-                domain: r.domain || normalizeDomain(r.url),
-                video: parsedVid
-                  ? {
-                      platform: parsedVid.platform,
-                      platformLabel: parsedVid.platformLabel,
-                      embedUrl: parsedVid.embedUrl,
-                      directVideoUrl: parsedVid.directVideoUrl,
-                      aspectRatio: parsedVid.aspectRatio,
-                    }
-                  : undefined,
-              });
-            }
-          } catch {
-            // graceful skip
-          }
-        })()
-      );
-
-      // E) Open RSS / Atom & YouTube Atom feeds (default built-in 15 feeds prioritized)
-      const curatedForTopic = getCuratedFeedsForTopics([key]);
-      const rssSliceCount = requestedKeys.length === 1 ? 6 : 3;
-      for (const feedSrc of curatedForTopic.slice(0, rssSliceCount)) {
-        tasks.push(
-          (async () => {
-            const parsedFeed = await fetchSafeRssFeed(feedSrc.url, {
-              sourceLabel: feedSrc.label,
-              topic: key,
-              kind: feedSrc.kind,
-              limit: 3,
-              timeoutMs: 5500,
-            });
-            if (!parsedFeed.ok) return;
-            for (const item of parsedFeed.items) {
-              const parsedVid = item.kind === 'youtube' ? parseVideoUrl(item.url) : null;
-              addItem({
-                id: item.id,
-                platform: item.kind === 'youtube' ? 'youtube' : 'rss',
-                platformLabel: feedSrc.label,
-                topic: key,
-                title: item.title,
-                snippet: item.snippet,
-                url: item.url,
-                domain: item.domain,
-                author: item.author,
-                thumbnailUrl: item.thumbnailUrl,
-                publishedAt: item.publishedAt,
-                video: parsedVid
-                  ? {
-                      platform: parsedVid.platform,
-                      platformLabel: parsedVid.platformLabel,
-                      embedUrl: parsedVid.embedUrl,
-                      directVideoUrl: parsedVid.directVideoUrl,
-                      thumbnailUrl: item.thumbnailUrl,
-                      author: item.author || feedSrc.label,
-                      aspectRatio: parsedVid.aspectRatio,
-                    }
-                  : undefined,
-              });
-            }
-          })()
-        );
-      }
-
-      // F) Live Monid HQ social pull (YouTube search, Reddit, TikTok) when MONID_API_KEY is set on server
-      if (isMonidConfigured() && (requestedKeys.length <= 2 || key === requestedKeys[0])) {
-        tasks.push(
-          (async () => {
-            const ytRes = await runMonidFreeTool(
-              'youtube_search',
-              { query: `${preset.label} latest`, limit: 4 },
-              { timeoutMs: 8500, maxPollAttempts: 5, pollIntervalMs: 800 }
-            ).catch(() => null);
-            const rawYt: any[] = ytRes?.ok
-              ? Array.isArray((ytRes.data as any)?.items)
-                ? (ytRes.data as any).items
-                : Array.isArray((ytRes.data as any)?.videos)
-                  ? (ytRes.data as any).videos
-                  : Array.isArray((ytRes.data as any)?.results)
-                    ? (ytRes.data as any).results
-                    : Array.isArray(ytRes.data)
-                      ? (ytRes.data as any[])
-                      : []
-              : [];
-            for (const v of rawYt.slice(0, 4)) {
-              const vUrl = String(v?.url || (v?.id ? `https://www.youtube.com/watch?v=${v.id}` : '')).trim();
-              if (!vUrl || !/^https?:\/\//i.test(vUrl)) continue;
-              const pVid = parseVideoUrl(vUrl);
-              const thumb = v?.thumbnail || v?.thumbnails?.[0]?.url || (pVid?.videoId ? `https://i.ytimg.com/vi/${pVid.videoId}/hqdefault.jpg` : undefined);
-              addItem({
-                id: `youtube-${shortStableId(vUrl)}`,
-                platform: 'youtube',
-                platformLabel: String(v?.channel?.name || v?.channelName || v?.author || 'YouTube'),
-                topic: key,
-                title: String(v?.title || 'YouTube video').slice(0, 180),
-                snippet: typeof v?.description === 'string' ? v.description.slice(0, 180) : undefined,
-                url: vUrl,
-                domain: 'youtube.com',
-                author: v?.channel?.name || v?.author ? String(v?.channel?.name || v?.author) : undefined,
-                thumbnailUrl: typeof thumb === 'string' ? thumb : undefined,
-                score: typeof v?.views === 'number' ? v.views : undefined,
-                video: pVid
-                  ? {
-                      platform: pVid.platform,
-                      platformLabel: pVid.platformLabel,
-                      embedUrl: pVid.embedUrl,
-                      directVideoUrl: pVid.directVideoUrl,
-                      thumbnailUrl: typeof thumb === 'string' ? thumb : undefined,
-                      duration: typeof v?.duration === 'string' ? v.duration : undefined,
-                      author: v?.channel?.name || v?.author ? String(v?.channel?.name || v?.author) : undefined,
-                      aspectRatio: pVid.aspectRatio,
-                    }
-                  : undefined,
-              });
-            }
-          })()
-        );
-
-        tasks.push(
-          (async () => {
-            const ttRes = await runMonidFreeTool(
-              'tiktok_search',
-              { query: preset.label, limit: 3 },
-              { timeoutMs: 8500, maxPollAttempts: 5, pollIntervalMs: 800 }
-            ).catch(() => null);
-            const rawTt: any[] = ttRes?.ok
-              ? Array.isArray((ttRes.data as any)?.items)
-                ? (ttRes.data as any).items
-                : Array.isArray((ttRes.data as any)?.videos)
-                  ? (ttRes.data as any).videos
-                  : Array.isArray((ttRes.data as any)?.results)
-                    ? (ttRes.data as any).results
-                    : Array.isArray(ttRes.data)
-                      ? (ttRes.data as any[])
-                      : []
-              : [];
-            for (const v of rawTt.slice(0, 3)) {
-              const vUrl = String(v?.url || v?.shareUrl || '').trim();
-              if (!vUrl || !/^https?:\/\//i.test(vUrl)) continue;
-              const pVid = parseVideoUrl(vUrl);
-              addItem({
-                id: `tiktok-${shortStableId(vUrl)}`,
-                platform: 'tiktok',
-                platformLabel: v?.author?.uniqueId ? `@${v.author.uniqueId}` : 'TikTok',
-                topic: key,
-                title: String(v?.desc || v?.title || 'TikTok video').slice(0, 180),
-                url: vUrl,
-                domain: normalizeDomain(vUrl),
-                thumbnailUrl: typeof v?.cover === 'string' ? v.cover : undefined,
-                score: typeof v?.stats?.playCount === 'number' ? v.stats.playCount : undefined,
-                video: pVid
-                  ? {
-                      platform: pVid.platform,
-                      platformLabel: pVid.platformLabel,
-                      embedUrl: pVid.embedUrl,
-                      directVideoUrl: pVid.directVideoUrl,
-                      thumbnailUrl: typeof v?.cover === 'string' ? v.cover : undefined,
-                      aspectRatio: '9/16',
-                    }
-                  : undefined,
-              });
-            }
-          })()
-        );
-      }
+      return res.json({
+        ok: true,
+        activeTopic: result.activeTopic,
+        topics: result.topics,
+        monidActive: result.monidActive,
+        minPerPlatform: result.minPerPlatform,
+        platformCounts: result.platformCounts,
+        durationMs: result.durationMs,
+        fromCache: result.fromCache,
+        items: result.items,
+      });
+    } catch {
+      return res.status(503).json({
+        ok: false,
+        error: 'Discover feed engine is temporarily unavailable.',
+      });
     }
-
-    // G) User's custom subscribed RSS / Atom / YouTube / Subreddit feeds
-    const customUrls = (parsed.data.customRssUrls || []).slice(0, 6);
-    for (const cUrl of customUrls) {
-      tasks.push(
-        (async () => {
-          const parsedFeed = await fetchSafeRssFeed(cUrl, {
-            topic: 'custom',
-            limit: 4,
-            timeoutMs: 5500,
-          });
-          if (!parsedFeed.ok) return;
-          for (const item of parsedFeed.items) {
-            const parsedVid = item.kind === 'youtube' ? parseVideoUrl(item.url) : null;
-            addItem({
-              id: item.id,
-              platform: item.kind === 'youtube' ? 'youtube' : 'rss',
-              platformLabel: parsedFeed.feedTitle || item.sourceLabel,
-              topic: 'custom',
-              title: item.title,
-              snippet: item.snippet,
-              url: item.url,
-              domain: item.domain,
-              author: item.author,
-              thumbnailUrl: item.thumbnailUrl,
-              publishedAt: item.publishedAt,
-              video: parsedVid
-                ? {
-                    platform: parsedVid.platform,
-                    platformLabel: parsedVid.platformLabel,
-                    embedUrl: parsedVid.embedUrl,
-                    directVideoUrl: parsedVid.directVideoUrl,
-                    thumbnailUrl: item.thumbnailUrl,
-                    aspectRatio: parsedVid.aspectRatio,
-                  }
-                : undefined,
-            });
-          }
-        })()
-      );
-    }
-
-    // Ensure built-in world news RSS feeds (The Hindu, BBC, Al Jazeera, NYT, NPR) are always represented on For You
-    if (!activeTopic || activeTopic === 'for-you') {
-      const worldDefaults = DEFAULT_BUILTIN_RSS_FEEDS.filter((f) => f.topics.includes('world'));
-      for (const wf of worldDefaults) {
-        tasks.push(
-          (async () => {
-            const parsedFeed = await fetchSafeRssFeed(wf.url, {
-              sourceLabel: wf.label,
-              topic: 'news',
-              kind: 'rss',
-              limit: 2,
-              timeoutMs: 5500,
-            });
-            if (!parsedFeed.ok) return;
-            for (const item of parsedFeed.items) {
-              addItem({
-                id: item.id,
-                platform: 'rss',
-                platformLabel: wf.label,
-                topic: 'news',
-                title: item.title,
-                snippet: item.snippet,
-                url: item.url,
-                domain: item.domain,
-                author: item.author,
-                thumbnailUrl: item.thumbnailUrl,
-                publishedAt: item.publishedAt,
-              });
-            }
-          })()
-        );
-      }
-    }
-
-    await Promise.allSettled(tasks);
-
-    // Interleave platforms so X, YouTube, Reddit, RSS, News, HN & TikTok mix naturally
-    const order = ['x', 'youtube', 'reddit', 'rss', 'news', 'hn', 'tiktok', 'instagram'] as const;
-    const byPlatform: Record<string, DiscoverFeedItem[]> = {};
-    for (const p of order) {
-      byPlatform[p] = items.filter((i) => i.platform === p);
-    }
-    const mixed: DiscoverFeedItem[] = [];
-    const maxLen = Math.max(...order.map((p) => byPlatform[p].length), 0);
-    for (let i = 0; i < maxLen; i++) {
-      for (const p of order) {
-        if (byPlatform[p][i]) mixed.push(byPlatform[p][i]);
-      }
-    }
-
-    return res.json({
-      ok: true,
-      activeTopic,
-      topics: requestedKeys,
-      monidActive: isMonidConfigured(),
-      items: mixed.slice(0, limit),
-    });
   });
 
   // 5. Safe RSS/Atom/YouTube feed validator & preview for user subscriptions

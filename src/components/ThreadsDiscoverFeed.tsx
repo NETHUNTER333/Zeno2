@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   Bookmark,
@@ -50,13 +50,14 @@ export interface DiscoverFeedItem {
 
 const FILTER_TABS: Array<{ id: 'all' | DiscoverPlatform; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'x', label: 'X' },
   { id: 'youtube', label: 'YouTube' },
+  { id: 'x', label: 'X' },
   { id: 'reddit', label: 'Reddit' },
   { id: 'rss', label: 'RSS' },
-  { id: 'hn', label: 'HN' },
   { id: 'news', label: 'News' },
+  { id: 'hn', label: 'HN' },
   { id: 'tiktok', label: 'TikTok' },
+  { id: 'instagram', label: 'Instagram' },
 ];
 
 const BUILTIN_DEFAULT_RSS: Array<{ label: string; url: string; category: string }> = [
@@ -198,20 +199,40 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
   onDownloaded,
 }) => {
   const [platformFilter, setPlatformFilter] = useState<'all' | DiscoverPlatform>('all');
+  const [visibleAllLimit, setVisibleAllLimit] = useState(30);
   const [rssOpen, setRssOpen] = useState(false);
   const [rssUrlDraft, setRssUrlDraft] = useState('');
   const [rssBusy, setRssBusy] = useState(false);
   const [rssErr, setRssErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setVisibleAllLimit(30);
+  }, [topicLabel]);
 
   const muted = isDark ? 'text-zinc-400' : 'text-zinc-500';
   const cardSurface = isDark
     ? 'bg-[#111114] border-white/[0.09] hover:border-white/[0.17]'
     : 'bg-white border-black/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-black/[0.15]';
 
-  const visibleItems = useMemo(() => {
+  const platformCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const it of items) {
+      counts.set(it.platform, (counts.get(it.platform) || 0) + 1);
+    }
+    return counts;
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
     if (platformFilter === 'all') return items;
     return items.filter((it) => it.platform === platformFilter);
   }, [items, platformFilter]);
+
+  const visibleItems = useMemo(() => {
+    if (platformFilter === 'all') return filteredItems.slice(0, visibleAllLimit);
+    return filteredItems;
+  }, [filteredItems, platformFilter, visibleAllLimit]);
+
+  const remainingAllCount = platformFilter === 'all' ? Math.max(0, filteredItems.length - visibleItems.length) : 0;
 
   const handleDownloadItem = (item: DiscoverFeedItem) => {
     const md = itemToMarkdown(item);
@@ -264,12 +285,8 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
   };
 
   const availableFilterTabs = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const it of items) {
-      counts.set(it.platform, (counts.get(it.platform) || 0) + 1);
-    }
-    return FILTER_TABS.filter((t) => t.id === 'all' || (counts.get(t.id) || 0) > 0);
-  }, [items]);
+    return FILTER_TABS.filter((t) => t.id === 'all' || (platformCounts.get(t.id) || 0) > 0);
+  }, [platformCounts]);
 
   if (loading && items.length === 0) {
     return (
@@ -278,7 +295,7 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
           <Thinking
             size="sm"
             isDark={isDark}
-            words={['Pulling X posts', 'Checking YouTube & Reddit', 'Reading RSS feeds', 'Scanning HN']}
+            words={['Pulling YouTube & TikTok', 'Checking X & Reddit', 'Reading News & RSS', 'Scanning Hacker News']}
           />
         </div>
         <div className="grid grid-cols-2 gap-3 sm:gap-3.5">
@@ -502,13 +519,17 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-0.5 pb-0.5">
           {availableFilterTabs.map((tab) => {
             const active = platformFilter === tab.id;
+            const count = tab.id === 'all' ? items.length : platformCounts.get(tab.id) || 0;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setPlatformFilter(tab.id)}
+                onClick={() => {
+                  setPlatformFilter(tab.id);
+                  if (tab.id === 'all') setVisibleAllLimit(30);
+                }}
                 className={cn(
-                  'shrink-0 h-7.5 px-3 rounded-full text-[11.5px] font-bold border transition-colors cursor-pointer',
+                  'shrink-0 h-7.5 px-3 rounded-full text-[11.5px] font-bold border transition-colors cursor-pointer inline-flex items-center gap-1.5',
                   active
                     ? isDark
                       ? 'bg-white text-zinc-950 border-white'
@@ -518,7 +539,12 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
                       : 'bg-transparent text-zinc-600 border-black/[0.08] hover:text-zinc-950'
                 )}
               >
-                {tab.label}
+                <span>{tab.label}</span>
+                {count > 0 && (
+                  <span className={cn('text-[10.5px] font-semibold tabular-nums', active ? 'opacity-70' : 'opacity-60')}>
+                    {count}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -700,6 +726,23 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
           );
         })}
       </div>
+
+      {remainingAllCount > 0 && (
+        <div className="flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={() => setVisibleAllLimit((n) => n + 30)}
+            className={cn(
+              'h-9 px-5 rounded-full border text-[12px] font-bold transition-colors cursor-pointer',
+              isDark
+                ? 'border-white/[0.14] bg-[#111114] text-zinc-100 hover:bg-white/[0.08]'
+                : 'border-black/[0.1] bg-white text-zinc-900 hover:bg-zinc-100'
+            )}
+          >
+            Load more ({remainingAllCount} left)
+          </button>
+        </div>
+      )}
     </div>
   );
 };

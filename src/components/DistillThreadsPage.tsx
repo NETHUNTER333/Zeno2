@@ -289,7 +289,8 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
   const fetchDiscoverFeed = async (
     topicKey: string,
     topicsOverride?: string[],
-    customRssOverride?: string[]
+    customRssOverride?: string[],
+    forceRefresh = false
   ) => {
     const topicsList = topicsOverride && topicsOverride.length > 0 ? topicsOverride : state.selectedTopics;
     const rssUrls = customRssOverride ?? state.rssFeeds.map((f) => f.url);
@@ -304,7 +305,9 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
         body: JSON.stringify({
           topics: topicsList,
           activeTopic: topicKey,
-          limit: 24,
+          limit: 160,
+          minPerPlatform: 15,
+          forceRefresh,
           customRssUrls: rssUrls,
         }),
       });
@@ -2144,7 +2147,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                       error={discoverError}
                       topicLabel={
                         activeFeedTab === 'for-you'
-                          ? 'For you · X, YouTube, Reddit & RSS'
+                          ? 'For you · YouTube, X, Reddit, RSS, News, HN & TikTok'
                           : `${getTopicLabel(activeFeedTab)} · Live`
                       }
                       isDark={isDark}
@@ -2155,15 +2158,15 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                           created.url,
                           ...state.rssFeeds.filter((f) => f.id !== created.id).map((f) => f.url),
                         ];
-                        void fetchDiscoverFeed(activeFeedTab, undefined, nextUrls);
+                        void fetchDiscoverFeed(activeFeedTab, undefined, nextUrls, true);
                       }}
                       onRemoveRssFeed={(id) => {
                         const nextUrls = state.rssFeeds.filter((f) => f.id !== id).map((f) => f.url);
                         DistillThreadsStore.removeRssFeed(id);
                         showNotice('Removed RSS feed');
-                        void fetchDiscoverFeed(activeFeedTab, undefined, nextUrls);
+                        void fetchDiscoverFeed(activeFeedTab, undefined, nextUrls, true);
                       }}
-                      onRefresh={() => void fetchDiscoverFeed(activeFeedTab)}
+                      onRefresh={() => void fetchDiscoverFeed(activeFeedTab, undefined, undefined, true)}
                       onRead={openReaderForDiscover}
                       onDiscuss={(item) => void handleDiscussDiscoverItem(item)}
                       onBookmark={handleBookmarkDiscoverItem}
