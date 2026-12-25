@@ -26,6 +26,7 @@ const INGEST_URL_SCHEMA = z.object({
   listName: z.string().trim().max(80).optional().default('Everything'),
   memoryContext: z.string().trim().max(3000).optional().default(''),
   selectedModel: z.string().trim().max(160).optional(),
+  skipSummary: z.boolean().optional().default(false),
 });
 
 const VIDEO_SEARCH_SCHEMA = z.object({
@@ -282,6 +283,89 @@ function stripHtmlToText(html: string): string {
   ).trim();
 }
 
+const BOILERPLATE_LINE_RE =
+  /^(advertisement|sponsored|subscribe|sign up|log in|sign in|cookie settings|accept cookies|manage preferences|read more|share this|follow us|related articles|comments|leave a comment|newsletter)$/i;
+
+function extractReadableArticleMarkdown(html: string): {
+  articleMarkdown: string;
+  plainText: string;
+  readingMinutes: number;
+} {
+  // Remove non-content regions first
+  let scoped = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<template[\s\S]*?<\/template>/gi, ' ')
+    .replace(/<(nav|footer|aside|form)[\s\S]*?<\/\1>/gi, ' ');
+
+  // Prefer <article> or <main> container when substantial
+  const articleMatch = scoped.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
+  const mainMatch = scoped.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
+  const candidate =
+    articleMatch && stripHtmlToText(articleMatch[1]).length > 350
+      ? articleMatch[1]
+      : mainMatch && stripHtmlToText(mainMatch[1]).length > 350
+        ? mainMatch[1]
+        : scoped;
+
+  const blocks: string[] = [];
+  const seen = new Set<string>();
+  const blockRe = /<(h1|h2|h3|h4|p|blockquote|li|pre)[^>]*>([\s\S]*?)<\/\1>/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = blockRe.exec(candidate)) !== null) {
+    const tag = match[1].toLowerCase();
+    const inner = match[2]
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/?strong[^>]*>/gi, '**')
+      .replace(/<\/?b[^>]*>/gi, '**')
+      .replace(/<\/?em[^>]*>/gi, '*')
+      .replace(/<\/?i[^>]*>/gi, '*')
+      .replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, '`$1`')
+      .replace(/<[^>]+>/g, ' ');
+    const text = decodeHtmlEntities(inner).replace(/[ \t]+/g, ' ').replace(/\n\s+/g, '\n').trim();
+    if (!text) continue;
+    const plainCheck = text.replace(/[*`]/g, '').trim();
+    if (plainCheck.length < (tag.startsWith('h') ? 4 : 22)) continue;
+    if (BOILERPLATE_LINE_RE.test(plainCheck)) continue;
+    const normKey = plainCheck.toLowerCase().slice(0, 120);
+    if (seen.has(normKey)) continue;
+    seen.add(normKey);
+
+    if (tag === 'h1' || tag === 'h2') blocks.push(`## ${plainCheck}`);
+    else if (tag === 'h3' || tag === 'h4') blocks.push(`### ${plainCheck}`);
+    else if (tag === 'blockquote') blocks.push(`> ${plainCheck}`);
+    else if (tag === 'li') blocks.push(`- ${text}`);
+    else if (tag === 'pre') blocks.push(`\`\`\`\n${plainCheck}\n\`\`\``);
+    else blocks.push(text);
+
+    if (blocks.join('\n\n').length > 14_000) break;
+  }
+
+  // Fallback paragraph split if semantic tags were sparse
+  if (blocks.length < 2) {
+    const fallbackText = stripHtmlToText(candidate);
+    if (fallbackText.length > 60) {
+      return {
+        articleMarkdown: fallbackText.slice(0, 14_000),
+        plainText: fallbackText.slice(0, 14_000),
+        readingMinutes: Math.max(1, Math.round(fallbackText.split(/\s+/).length / 220)),
+      };
+    }
+  }
+
+  const articleMarkdown = blocks.join('\n\n').slice(0, 14_000);
+  const plainText = articleMarkdown.replace(/^#{1,4}\s+|^>\s+|^-\s+/gm, '');
+  const wordCount = plainText.split(/\s+/).filter(Boolean).length;
+  return {
+    articleMarkdown,
+    plainText,
+    readingMinutes: Math.max(1, Math.round(wordCount / 220)),
+  };
+}
+
 function extractSuggestedTodos(raw: string): { cleanReply: string; todos: string[] } {
   const match = raw.match(/\[SUGGESTED_TODOS\]([\s\S]*?)\[\/SUGGESTED_TODOS\]/i);
   if (!match) return { cleanReply: raw.trim(), todos: [] };
@@ -295,7 +379,7 @@ function extractSuggestedTodos(raw: string): { cleanReply: string; todos: string
 }
 
 export function registerThreadsRoutes(app: Express): void {
-  // 1. Safely ingest a public URL into link preview metadata + AI one-breath summary
+  // 1. Safely ingest a public URL into link preview metadata + full readable article + optional AI summary
   app.post('/api/threads/ingest-url', async (req: Request, res: Response) => {
     const parsed = INGEST_URL_SCHEMA.safeParse(req.body || {});
     if (!parsed.success) {
@@ -317,6 +401,11 @@ export function registerThreadsRoutes(app: Express): void {
     let description = '';
     let image = '';
     let bodySnippet = '';
+    let articleMarkdown = '';
+    let author = '';
+    let siteName = '';
+    let publishedTime = '';
+    let readingMinutes = 1;
     let fetchWarning: string | undefined;
     let videoInfo: ThreadVideoInfo | undefined = parsedVideo
       ? {
@@ -328,9 +417,34 @@ export function registerThreadsRoutes(app: Express): void {
         }
       : undefined;
 
-    // Platform-specific rich enrichment (Reddit JSON, Bilibili API, X oEmbed)
+    // Platform-specific rich enrichment (Reddit JSON + comments, Bilibili API, X oEmbed, HN Algolia)
     try {
-      if (parsedVideo?.platform === 'reddit' && !targetUrl.includes('v.redd.it')) {
+      if (domain.includes('news.ycombinator.com') && urlCheck.url.searchParams.get('id')) {
+        const hnId = urlCheck.url.searchParams.get('id')!;
+        const hnRes = await fetch(`https://hn.algolia.com/api/v1/items/${encodeURIComponent(hnId)}`, {
+          signal: AbortSignal.timeout(7000),
+        });
+        if (hnRes.ok) {
+          const hn: any = await hnRes.json();
+          if (hn?.title) title = String(hn.title);
+          if (hn?.author) author = String(hn.author);
+          siteName = 'Hacker News';
+          if (hn?.created_at) publishedTime = String(hn.created_at);
+          const parts: string[] = [];
+          if (hn?.text) parts.push(stripHtmlToText(String(hn.text)));
+          if (Array.isArray(hn?.children) && hn.children.length > 0) {
+            parts.push('### Top Discussion');
+            for (const ch of hn.children.slice(0, 8)) {
+              const txt = ch?.text ? stripHtmlToText(String(ch.text)) : '';
+              if (txt) parts.push(`**${ch.author || 'anon'}**: ${txt}`);
+            }
+          }
+          if (parts.length > 0) {
+            articleMarkdown = parts.join('\n\n').slice(0, 14_000);
+            bodySnippet = articleMarkdown;
+          }
+        }
+      } else if (parsedVideo?.platform === 'reddit' && !targetUrl.includes('v.redd.it')) {
         const cleanJsonUrl = `${targetUrl.split('?')[0].replace(/\/$/, '')}.json?raw_json=1`;
         const safeReddit = validateSafePublicUrl(cleanJsonUrl);
         if (safeReddit.valid && safeReddit.url) {
@@ -344,15 +458,40 @@ export function registerThreadsRoutes(app: Express): void {
           if (rRes.ok) {
             const payload: any = await rRes.json();
             const post = payload?.[0]?.data?.children?.[0]?.data;
+            const comments = Array.isArray(payload?.[1]?.data?.children)
+              ? payload[1].data.children
+              : [];
             if (post) {
               if (post.title) title = String(post.title);
-              if (post.selftext) bodySnippet = String(post.selftext).slice(0, 4000);
-              if (post.subreddit_name_prefixed || post.author) {
-                const author = [post.subreddit_name_prefixed, post.author ? `u/${post.author}` : '']
-                  .filter(Boolean)
-                  .join(' · ');
-                if (videoInfo) videoInfo.author = author;
+              if (post.subreddit_name_prefixed) siteName = String(post.subreddit_name_prefixed);
+              if (post.author) author = `u/${post.author}`;
+              const authorLabel = [siteName, author].filter(Boolean).join(' · ');
+              if (videoInfo && authorLabel) videoInfo.author = authorLabel;
+              if (post.created_utc) {
+                publishedTime = new Date(Number(post.created_utc) * 1000).toISOString();
               }
+
+              const mdParts: string[] = [];
+              if (post.selftext) {
+                mdParts.push(String(post.selftext).slice(0, 8000));
+              }
+              if (comments.length > 0) {
+                const topComments = comments
+                  .map((c: any) => c?.data)
+                  .filter((c: any) => c && typeof c.body === 'string' && c.body.trim() && c.body !== '[deleted]')
+                  .slice(0, 8);
+                if (topComments.length > 0) {
+                  mdParts.push('### Top Community Comments');
+                  for (const c of topComments) {
+                    mdParts.push(`**u/${c.author || 'redditor'}** (${c.score ?? 0} pts): ${String(c.body).trim()}`);
+                  }
+                }
+              }
+              if (mdParts.length > 0) {
+                articleMarkdown = mdParts.join('\n\n').slice(0, 14_000);
+                bodySnippet = articleMarkdown.slice(0, 5000);
+              }
+
               const previewImg =
                 post.preview?.images?.[0]?.source?.url ||
                 (typeof post.thumbnail === 'string' && /^https?:\/\//.test(post.thumbnail)
@@ -394,7 +533,12 @@ export function registerThreadsRoutes(app: Express): void {
           const d = bJson?.data;
           if (d) {
             if (d.title) title = String(d.title);
-            if (d.desc) description = String(d.desc).slice(0, 480);
+            if (d.desc) {
+              description = String(d.desc).slice(0, 480);
+              articleMarkdown = String(d.desc).slice(0, 4000);
+            }
+            siteName = 'Bilibili';
+            if (d.owner?.name) author = String(d.owner.name);
             if (d.pic && typeof d.pic === 'string') {
               image = d.pic.startsWith('//') ? `https:${d.pic}` : d.pic;
             }
@@ -404,7 +548,7 @@ export function registerThreadsRoutes(app: Express): void {
               embedUrl: parsedVideo.embedUrl,
               thumbnailUrl: image || undefined,
               duration: formatDurationSeconds(d.duration),
-              author: d.owner?.name ? String(d.owner.name) : undefined,
+              author: author || undefined,
               aspectRatio: '16/9',
             };
           }
@@ -416,22 +560,27 @@ export function registerThreadsRoutes(app: Express): void {
         );
         if (oRes.ok) {
           const oJson: any = await oRes.json();
-          const author = oJson?.author_name ? String(oJson.author_name) : '';
-          const caption = oJson?.html ? stripHtmlToText(String(oJson.html)).slice(0, 800) : '';
-          if (author) title = `${author} on X`;
+          const xAuthor = oJson?.author_name ? String(oJson.author_name) : '';
+          const caption = oJson?.html ? stripHtmlToText(String(oJson.html)).slice(0, 1400) : '';
+          siteName = 'X';
+          if (xAuthor) {
+            author = xAuthor;
+            title = `${xAuthor} on X`;
+          }
           if (caption) {
             description = caption.slice(0, 420);
             bodySnippet = caption;
+            articleMarkdown = `> ${caption}`;
           }
-          if (videoInfo && author) videoInfo.author = author;
+          if (videoInfo && xAuthor) videoInfo.author = xAuthor;
         }
       }
     } catch {
       // Fall through to general HTML metadata fetch
     }
 
-    // Standard guarded HTML fetch for og:title, og:image, og:video, etc.
-    if (title === domain || !image || !bodySnippet) {
+    // Standard guarded HTML fetch for full readable article, og:title, og:image, author, publishedTime
+    if (title === domain || !image || !articleMarkdown) {
       try {
         let currentUrl = targetUrl;
         let response: globalThis.Response | null = null;
@@ -440,10 +589,12 @@ export function registerThreadsRoutes(app: Express): void {
             method: 'GET',
             redirect: 'manual',
             headers: {
-              'User-Agent': 'Mozilla/5.0 (compatible; LivingThreadsBot/1.0)',
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
               Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+              'Accept-Language': 'en-US,en;q=0.9',
             },
-            signal: AbortSignal.timeout(9000),
+            signal: AbortSignal.timeout(9500),
           });
           if (response.status >= 300 && response.status < 400) {
             const loc = response.headers.get('location');
@@ -475,11 +626,12 @@ export function registerThreadsRoutes(app: Express): void {
 
         const contentType = response ? (response.headers.get('content-type') || '').toLowerCase() : '';
         if (response && response.ok && (contentType.includes('text/html') || contentType.includes('text/plain'))) {
-          const rawText = (await response.text()).slice(0, 120_000);
+          const rawText = (await response.text()).slice(0, 260_000);
           if (contentType.includes('text/html')) {
             if (title === domain) {
               title =
                 extractMetaContent(rawText, /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
+                extractMetaContent(rawText, /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+name=["']twitter:title["'][^>]+content=["']([^"']+)["']/i) ||
                 extractMetaContent(rawText, /<title[^>]*>([^<]+)<\/title>/i) ||
                 domain;
@@ -487,14 +639,33 @@ export function registerThreadsRoutes(app: Express): void {
             if (!description) {
               description =
                 extractMetaContent(rawText, /<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i) ||
+                extractMetaContent(rawText, /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
                 '';
             }
-            if (!image) {
-              const rawImg = extractMetaContent(
+            if (!siteName) {
+              siteName = extractMetaContent(
                 rawText,
-                /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i
+                /<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i
               );
+            }
+            if (!author) {
+              author =
+                extractMetaContent(rawText, /<meta[^>]+name=["']author["'][^>]+content=["']([^"']+)["']/i) ||
+                extractMetaContent(rawText, /<meta[^>]+property=["']article:author["'][^>]+content=["']([^"']+)["']/i) ||
+                '';
+            }
+            if (!publishedTime) {
+              publishedTime = extractMetaContent(
+                rawText,
+                /<meta[^>]+property=["']article:published_time["'][^>]+content=["']([^"']+)["']/i
+              );
+            }
+            if (!image) {
+              const rawImg =
+                extractMetaContent(rawText, /<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i) ||
+                extractMetaContent(rawText, /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image(?::secure_url)?["']/i) ||
+                extractMetaContent(rawText, /<meta[^>]+name=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i);
               if (rawImg) {
                 try {
                   const resolved = new URL(rawImg, currentUrl);
@@ -528,25 +699,37 @@ export function registerThreadsRoutes(app: Express): void {
                 // ignore invalid og:video
               }
             }
-            if (!bodySnippet) {
-              bodySnippet = stripHtmlToText(rawText).slice(0, 5000);
+            if (!articleMarkdown) {
+              const extracted = extractReadableArticleMarkdown(rawText);
+              articleMarkdown = extracted.articleMarkdown;
+              bodySnippet = extracted.plainText.slice(0, 5000);
+              readingMinutes = extracted.readingMinutes;
             }
           } else {
-            if (!bodySnippet) {
-              bodySnippet = rawText.trim().slice(0, 5000);
-              title = bodySnippet.split(/\r?\n/)[0]?.slice(0, 120) || domain;
+            if (!articleMarkdown) {
+              const trimmed = rawText.trim().slice(0, 14_000);
+              articleMarkdown = trimmed;
+              bodySnippet = trimmed.slice(0, 5000);
+              readingMinutes = Math.max(1, Math.round(trimmed.split(/\s+/).length / 220));
+              if (title === domain) {
+                title = bodySnippet.split(/\r?\n/)[0]?.slice(0, 120) || domain;
+              }
             }
           }
         } else if (!videoInfo) {
           fetchWarning = response
-            ? `Saved link (remote returned HTTP ${response.status}).`
-            : 'Saved link (too many redirects).';
+            ? `Publisher returned HTTP ${response.status} — showing available excerpt.`
+            : 'Too many redirects — showing available excerpt.';
         }
       } catch {
         if (!videoInfo) {
-          fetchWarning = 'Saved link metadata (site blocked direct preview fetch).';
+          fetchWarning = 'Publisher blocked full page extraction — showing available summary.';
         }
       }
+    }
+
+    if (articleMarkdown && readingMinutes <= 1) {
+      readingMinutes = Math.max(1, Math.round(articleMarkdown.split(/\s+/).length / 220));
     }
 
     if (videoInfo && image && !videoInfo.thumbnailUrl) {
@@ -557,45 +740,53 @@ export function registerThreadsRoutes(app: Express): void {
       description ||
       bodySnippet.slice(0, 260) ||
       (videoInfo ? `Playable ${videoInfo.platformLabel} video from ${domain}.` : `Saved from ${domain}.`);
-    try {
-      const llm = await callThreadsLlmWithFallback({
-        selectedModel: parsed.data.selectedModel,
-        timeoutMs: 14_000,
-        systemPrompt: [
-          'You are Archimedes, the concise reading and video synthesizer inside a personal Living Threads workspace.',
-          'Write a crisp, high-signal takeaway with:',
-          '1) A bold one-breath takeaway sentence.',
-          '2) 2-3 short bullets explaining what matters most in the context of the user’s active list and personal history.',
-          'Keep it under 120 words. Plain markdown, no filler or hype.',
-        ].join(' '),
-        prompt: [
-          `URL: ${targetUrl}`,
-          `Domain: ${domain}`,
-          videoInfo ? `Platform: ${videoInfo.platformLabel}${videoInfo.duration ? ` (${videoInfo.duration})` : ''}` : '',
-          videoInfo?.author ? `Creator: ${videoInfo.author}` : '',
-          `Title: ${title}`,
-          `Description: ${description}`,
-          `Active list: ${parsed.data.listName}`,
-          parsed.data.memoryContext ? `User context:\n${parsed.data.memoryContext}` : '',
-          bodySnippet ? `Page excerpt:\n${bodySnippet.slice(0, 3200)}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n'),
-      });
-      if (llm?.text?.trim()) {
-        summary = llm.text.trim();
+
+    if (!parsed.data.skipSummary) {
+      try {
+        const llm = await callThreadsLlmWithFallback({
+          selectedModel: parsed.data.selectedModel,
+          timeoutMs: 14_000,
+          systemPrompt: [
+            'You are Archimedes, the concise reading and video synthesizer inside a personal Living Threads workspace.',
+            'Write a crisp, high-signal takeaway with:',
+            '1) A bold one-breath takeaway sentence.',
+            '2) 2-3 short bullets explaining what matters most in the context of the user’s active list and personal history.',
+            'Keep it under 120 words. Plain markdown, no filler or hype.',
+          ].join(' '),
+          prompt: [
+            `URL: ${targetUrl}`,
+            `Domain: ${domain}`,
+            videoInfo ? `Platform: ${videoInfo.platformLabel}${videoInfo.duration ? ` (${videoInfo.duration})` : ''}` : '',
+            videoInfo?.author ? `Creator: ${videoInfo.author}` : '',
+            `Title: ${title}`,
+            `Description: ${description}`,
+            `Active list: ${parsed.data.listName}`,
+            parsed.data.memoryContext ? `User context:\n${parsed.data.memoryContext}` : '',
+            bodySnippet ? `Page excerpt:\n${bodySnippet.slice(0, 3200)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+        });
+        if (llm?.text?.trim()) {
+          summary = llm.text.trim();
+        }
+      } catch {
+        // Keep fallback metadata summary
       }
-    } catch {
-      // Keep fallback metadata summary
     }
 
     return res.json({
       ok: true,
       url: targetUrl,
       domain,
+      siteName: siteName || undefined,
+      author: author || undefined,
+      publishedTime: publishedTime || undefined,
+      readingMinutes,
       title: title.slice(0, 240),
       description: description.slice(0, 480),
-      excerpt: bodySnippet.slice(0, 700),
+      excerpt: bodySnippet.slice(0, 900),
+      articleMarkdown: articleMarkdown || undefined,
       image: image || undefined,
       summary,
       video: videoInfo,

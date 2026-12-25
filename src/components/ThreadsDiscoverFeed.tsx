@@ -140,6 +140,32 @@ function itemToMarkdown(item: DiscoverFeedItem): string {
     .join('\n');
 }
 
+interface SafeFeedThumbnailProps {
+  src: string;
+}
+
+const SafeFeedThumbnail: React.FC<SafeFeedThumbnailProps> = ({ src }) => {
+  const [hidden, setHidden] = useState(false);
+  if (hidden || !src) return null;
+  return (
+    <div className="mt-3 overflow-hidden rounded-2xl aspect-[16/9] bg-zinc-100 dark:bg-white/[0.04]">
+      <img
+        src={src}
+        alt=""
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        onLoad={(e) => {
+          if (e.currentTarget.naturalWidth <= 2 || e.currentTarget.naturalHeight <= 2) {
+            setHidden(true);
+          }
+        }}
+        onError={() => setHidden(true)}
+        className="size-full object-cover grayscale contrast-[1.03]"
+      />
+    </div>
+  );
+};
+
 interface ThreadsDiscoverFeedProps {
   items: DiscoverFeedItem[];
   loading: boolean;
@@ -150,6 +176,7 @@ interface ThreadsDiscoverFeedProps {
   onAddRssFeed?: (feed: { title: string; url: string }) => void;
   onRemoveRssFeed?: (id: string) => void;
   onRefresh: () => void;
+  onRead?: (item: DiscoverFeedItem) => void;
   onDiscuss: (item: DiscoverFeedItem) => void;
   onBookmark: (item: DiscoverFeedItem) => void;
   onDownloaded?: (msg: string) => void;
@@ -165,6 +192,7 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
   onAddRssFeed,
   onRemoveRssFeed,
   onRefresh,
+  onRead,
   onDiscuss,
   onBookmark,
   onDownloaded,
@@ -532,8 +560,10 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
                 y: 0,
                 transition: { duration: 0.2, delay: Math.min(idx * 0.02, 0.14), ease: EASE_OUT },
               }}
+              onClick={() => onRead?.(item)}
               className={cn(
                 'rounded-[28px] border p-4 sm:p-5 flex flex-col justify-between transition-colors duration-150 min-h-[176px]',
+                onRead && 'cursor-pointer',
                 isWide ? 'col-span-2' : 'col-span-2 min-[430px]:col-span-1',
                 cardSurface
               )}
@@ -583,20 +613,10 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
                   </p>
                 )}
 
-                {item.thumbnailUrl && !item.video && (
-                  <div className="mt-3 overflow-hidden rounded-2xl aspect-[16/9] bg-zinc-100 dark:bg-white/[0.04]">
-                    <img
-                      src={item.thumbnailUrl}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      loading="lazy"
-                      className="size-full object-cover grayscale contrast-[1.03]"
-                    />
-                  </div>
-                )}
+                {item.thumbnailUrl && !item.video && <SafeFeedThumbnail src={item.thumbnailUrl} />}
 
                 {item.video && (
-                  <div className="mt-3">
+                  <div className="mt-3" onClick={(e) => e.stopPropagation()}>
                     <ThreadVideoPlayer
                       url={item.url}
                       title={item.title}
@@ -612,6 +632,7 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
 
               {/* Action bar: Discuss, Bookmark, Download (.md), Open */}
               <div
+                onClick={(e) => e.stopPropagation()}
                 className={cn(
                   'mt-3.5 pt-2.5 border-t flex items-center justify-between gap-2 text-[11.5px] font-semibold',
                   isDark ? 'border-white/[0.07]' : 'border-black/[0.06]'

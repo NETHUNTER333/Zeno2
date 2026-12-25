@@ -1,50 +1,35 @@
 {
-  "updatedAt": 1798024885558,
+  "updatedAt": 1798173799788,
   "records": {
     "ip:127.0.0.1": {
-      "quotaDate": "2026-12-23",
+      "quotaDate": "2026-12-25",
       "principalKey": "ip:127.0.0.1",
       "uid": null,
       "plan": "free",
       "billingCycle": "monthly",
-      "messagesUsed": 0,
-      "filesUploaded": 4,
-      "searchesUsed": 1,
+      "messagesUsed": 2,
+      "filesUploaded": 0,
+      "searchesUsed": 0,
       "deepResearchUsed": 0,
       "pdfStudyUsed": 0,
-      "tokensUsed": 26156,
-      "updatedAt": 1798024885558,
-      "windowStartAt": 1798008214523
-    },
-    "ip:169.254.169.126": {
-      "quotaDate": "2026-12-23",
-      "principalKey": "ip:169.254.169.126",
-      "uid": null,
-      "plan": "spark",
-      "billingCycle": "monthly",
-      "messagesUsed": 14,
-      "filesUploaded": 1,
-      "searchesUsed": 11,
-      "deepResearchUsed": 3,
-      "pdfStudyUsed": 14,
-      "tokensUsed": 93544,
-      "updatedAt": 1798023414421,
-      "windowStartAt": 1798019862096
+      "tokensUsed": 0,
+      "updatedAt": 1798173799788,
+      "windowStartAt": 1798171255713
     },
     "uid:P7EonrPnXhRxt6AYG2dUqvDp0c82": {
-      "quotaDate": "2026-12-23",
+      "quotaDate": "2026-12-25",
       "principalKey": "uid:P7EonrPnXhRxt6AYG2dUqvDp0c82",
       "uid": "P7EonrPnXhRxt6AYG2dUqvDp0c82",
       "plan": "spark",
       "billingCycle": "monthly",
       "messagesUsed": 14,
-      "filesUploaded": 1,
-      "searchesUsed": 11,
+      "filesUploaded": 4,
+      "searchesUsed": 17,
       "deepResearchUsed": 3,
-      "pdfStudyUsed": 14,
-      "tokensUsed": 93544,
-      "updatedAt": 1798024325583,
-      "windowStartAt": 1798023070943
+      "pdfStudyUsed": 28,
+      "tokensUsed": 127240,
+      "updatedAt": 1798172697806,
+      "windowStartAt": 1798172582333
     }
   },
   "plans": {

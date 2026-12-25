@@ -11,6 +11,12 @@ import {
   type HitaishiActionId, type HitaishiCatalogCharacter, type HitaishiStageCharacter,
 } from './hitaishiCatalog';
 import { HitaishiAvatarCanvas, type HitaishiSpeechClipRequest } from './HitaishiAvatarCanvas';
+import {
+  COMPANION_MOTION_CLIPS,
+  VALID_COMPANION_CLIP_IDS,
+  type CompanionClipGroup,
+  type CompanionClipId,
+} from './motionLibrary';
 import { HitaishiWardrobeModal, type WardrobeTabId } from './HitaishiWardrobeModal';
 import {
   compressPortraitToDataUrl,
@@ -109,7 +115,11 @@ const MIC_PCM_HANGOVER_MS = 1_800;
 export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, onOpenStudySpace, onOpenSideChat }) => {
   const [character, setCharacter] = useState<HitaishiStageCharacter>(() => {
     const savedId = typeof window !== 'undefined' ? localStorage.getItem('hitaishi_active_char_id') : null;
-    const cat = (savedId && HITAISHI_CATALOG.find((c) => c.id === savedId)) || HITAISHI_CATALOG.find((c) => c.id === 'n01') || HITAISHI_CATALOG[0];
+    const cat =
+      (savedId && HITAISHI_CATALOG.find((c) => c.id === savedId)) ||
+      HITAISHI_CATALOG.find((c) => c.id === 'neuro-3d') ||
+      HITAISHI_CATALOG.find((c) => c.id === 'aira-3d') ||
+      HITAISHI_CATALOG[0];
     const ch = createStageCharacterFromCatalog(cat, 0.5, 1, 0);
     ch.isSpeaking = false; ch.activeExpression = null;
     ch.currentSubtitle = cat.greetingLines[0] || `Hi, I'm ${cat.name}. Tap the mic or type to talk with me!`;
@@ -126,7 +136,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     limitPerMinute: 15, remainingPerMinute: 15, resetAtMs: Date.now() + 60_000, retryAfterSec: 0,
     dailyUsed: 0, dailyLimit: 10, dailyRemaining: 10, plan: 'free',
   });
-  const [sparkPlanBlocked, setSparkPlanBlocked] = useState(false);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [speechClip, setSpeechClip] = useState<HitaishiSpeechClipRequest | null>(null);
   const updateCharacter = useCallback((patch: Partial<HitaishiStageCharacter>) => {
@@ -167,6 +176,9 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
   const [backgroundId, setBackgroundId] = useState<string>(() => (character.catalogId === 'x402' ? 'obsidian' : 'cozy-twilight'));
   const [captionsEnabled, setCaptionsEnabled] = useState(true);
   const [audioMuted, setAudioMuted] = useState(false);
+  const [activeAjianClipId, setActiveAjianClipId] = useState<CompanionClipId | null>(null);
+  const [ajianDockOpen, setAjianDockOpen] = useState(false);
+  const [clipGroupFilter, setClipGroupFilter] = useState<'All' | CompanionClipGroup>('All');
   const [chatInput, setChatInput] = useState('');
   const [isGeneratingTurn, setIsGeneratingTurn] = useState(false);
   const [liveDuplexActive, setLiveDuplexActive] = useState(false);
@@ -278,7 +290,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
           const d = await res.json();
           if (d?.rateLimit) {
             setRateLimitInfo(d.rateLimit);
-            setSparkPlanBlocked(d.rateLimit.plan === 'spark' || d.rateLimit.code === 'hitaishi/not_in_spark_plan');
           }
         }
       } catch {}
@@ -329,14 +340,16 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     }, 45);
   }, [audioMuted, character.catalogId, character.muted, character.voiceLanguage, character.voiceSpeed, character.voiceVolume]);
 
-  const speakLine = useCallback(async (lineText: string, expressionOverride?: string | null, actionOverride?: HitaishiActionId | null) => {
+  const speakLine = useCallback(async (lineText: string, expressionOverride?: string | null, actionOverride?: HitaishiActionId | null, ajianClipOverride?: CompanionClipId | null) => {
     if (lipSyncTimerRef.current) { window.clearInterval(lipSyncTimerRef.current); lipSyncTimerRef.current = null; }
     try { window.speechSynthesis?.cancel(); } catch {}
     const normalizedExpr = expressionOverride === undefined ? character.activeExpression : expressionOverride === 'neutral' ? null : expressionOverride;
     isSpeakingRef.current = true;
+    const nowSeq = Date.now();
     setCharacter((p) => ({
       ...p, isSpeaking: true, currentSubtitle: lineText, activeExpression: normalizedExpr,
-      activeAction: actionOverride ? { id: actionOverride, seq: Date.now() } : p.activeAction,
+      activeAction: actionOverride ? { id: actionOverride, seq: nowSeq } : p.activeAction,
+      activeAjianClip: ajianClipOverride ? { id: ajianClipOverride, seq: nowSeq, loop: false } : p.activeAjianClip,
     }));
     if (audioMuted || character.muted || character.voiceVolume <= 0.01) { speakWithFallbackSynth(lineText); return; }
     try {
@@ -379,13 +392,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       });
       const data = await res.json().catch(() => ({}));
       if (data?.rateLimit) setRateLimitInfo(data.rateLimit);
-      if (res.status === 403 && (data?.code === 'hitaishi/not_in_spark_plan' || data?.rateLimit?.plan === 'spark')) {
-        setSparkPlanBlocked(true);
-        const msg = data?.error || 'Hitaishi Live 3D Voice Companion is not included in the Spark plan. Upgrade to Fire Unlimited ($9/mo) to unlock unlimited Hitaishi.';
-        setMicStatusError(msg);
-        setCharacter((p) => ({ ...p, currentSubtitle: msg, isSpeaking: false, activeExpression: 'shy' }));
-        return;
-      }
       if (res.status === 429) {
         const waitSec = Number(data?.retryAfterSeconds || data?.rateLimit?.retryAfterSec || 10);
         setCooldownSeconds(waitSec);
@@ -397,6 +403,9 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
         const apiExpr = data.expression === 'neutral' || data.expression === null ? null : ['smile', 'shy', 'playful', 'angry', 'sad'].includes(data.expression) ? data.expression : null;
         const expr = apiExpr ?? inferAutoEmotionFromText(replyText) ?? 'smile';
         const act = (['nod', 'shake', 'tilt', 'hop', 'shy', 'wave', 'cheer', 'think', 'groove'].includes(data.action) ? data.action : null) as HitaishiActionId | null;
+        const ajianClip = typeof data.ajianClip === 'string' && VALID_COMPANION_CLIP_IDS.has(data.ajianClip)
+          ? (data.ajianClip as CompanionClipId)
+          : null;
         const actualUserText = String(data.userTranscript || userPromptText || '').trim();
         if (actualUserText || replyText) {
           setChatHistory((prev) => {
@@ -409,10 +418,10 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
             return next;
           });
           if (syncToWorkspaces && actualUserText && replyText) {
-            syncHitaishiTurnAcrossWorkspaces({ characterName: character.name, userText: actualUserText, replyText, syncToMainChat: workspaceScope === 'all' || workspaceScope === 'chat', syncToStudyChat: workspaceScope === 'all' || workspaceScope === 'study' });
+            syncHitaishiTurnAcrossWorkspaces({ characterName: character.name, userText: actualUserText, replyText, syncToMainChat: false, syncToStudyChat: workspaceScope === 'all' || workspaceScope === 'study' });
           }
         }
-        if (replyText) { await speakLine(replyText, expr, act); return; }
+        if (replyText) { await speakLine(replyText, expr, act, ajianClip); return; }
       }
       await speakLine(HITAISHI_CATALOG.find((c) => c.id === character.catalogId)?.greetingLines[0] || `I'm listening—what's on your mind?`, 'smile', 'nod');
     } catch {
@@ -459,12 +468,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
   }, [stopDuplexListening]);
 
   const startDuplexListening = useCallback(async () => {
-    if (rateLimitInfo.plan === 'spark' || sparkPlanBlocked) {
-      setSparkPlanBlocked(true);
-      setLiveDuplexActive(false); liveDuplexActiveRef.current = false; setIsListeningMic(false);
-      setMicStatusError('Hitaishi Live Voice Companion is not included in the Spark plan. Upgrade to Fire Unlimited.');
-      return;
-    }
     setMicStatusError(null); setMicAutoEndCountdown(null); stopCurrentSpeech();
     geminiLiveAudioReceivedRef.current = false;
     const startedAt = Date.now();
@@ -659,7 +662,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       setMicStatusError(err?.message || 'Microphone access blocked. Please allow microphone permission in your browser.');
       setLiveDuplexActive(false); liveDuplexActiveRef.current = false; setIsListeningMic(false);
     }
-  }, [character.catalogId, character.name, character.persona, character.voiceLanguage, rateLimitInfo.plan, sparkPlanBlocked, stopCurrentSpeech, stopDuplexListening, triggerAiResponse, workspaceSnapshot.activeChatThread?.title, workspaceSnapshot.activeStudySpace?.title]);
+  }, [character.catalogId, character.name, character.persona, character.voiceLanguage, stopCurrentSpeech, stopDuplexListening, triggerAiResponse, workspaceSnapshot.activeChatThread?.title, workspaceSnapshot.activeStudySpace?.title]);
 
   const handleToggleLiveDuplex = useCallback(() => {
     if (liveDuplexActive) {
@@ -689,6 +692,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       if (pref.keshinConfig) nextChar.keshinConfig = pref.keshinConfig;
     }
     setCharacter(nextChar);
+    setActiveAjianClipId(null);
     if (cat.id === 'x402' || cat.proceduralPreset === 'x402') setBackgroundId('obsidian');
     setCharDropdownOpen(false);
     try { localStorage.setItem('hitaishi_active_char_id', cat.id); window.dispatchEvent(new Event('hitaishi-char-changed')); } catch {}
@@ -705,7 +709,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     deleteCustomCharacter(id);
     setCustomCharacters((prev) => prev.filter((c) => c.id !== id));
     if (character.catalogId === id) {
-      const fallback = HITAISHI_CATALOG.find((c) => c.id === 'n01') || HITAISHI_CATALOG[0];
+      const fallback = HITAISHI_CATALOG.find((c) => c.id === 'aira-3d') || HITAISHI_CATALOG[0];
       handleSelectCatalogCharacter(fallback);
     }
   }, [character.catalogId, handleSelectCatalogCharacter]);
@@ -901,33 +905,16 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
         </header>
 
         <div className="absolute inset-0 z-10 pointer-events-auto" onClick={() => setCharDropdownOpen(false)}>
-          <HitaishiAvatarCanvas character={character} speechClip={speechClip} />
+          <HitaishiAvatarCanvas
+            character={character}
+            speechClip={speechClip}
+            onAjianClipChange={setActiveAjianClipId}
+          />
         </div>
 
         <div className="absolute inset-x-0 bottom-0 h-60 bg-gradient-to-t from-black/90 via-black/45 to-transparent pointer-events-none z-20" />
 
         <div className="mt-auto relative z-30 px-5 pb-[max(18px,env(safe-area-inset-bottom))] pt-2 flex flex-col gap-3.5">
-          {(sparkPlanBlocked || rateLimitInfo.plan === 'spark') && (
-            <div className="mx-auto px-3.5 py-2 rounded-2xl bg-black/80 backdrop-blur-xl border border-[#FC4C01]/40 text-xs text-white flex flex-wrap items-center justify-center gap-2.5 shadow-lg">
-              <ShieldAlert className="w-3.5 h-3.5 text-[#FC4C01] shrink-0" />
-              <span>Hitaishi is not included in Spark.</span>
-              <button
-                type="button"
-                onClick={() => {
-                  window.dispatchEvent(new CustomEvent('kinich-open-pricing', {
-                    detail: {
-                      highlightPlan: 'fire',
-                      reason: 'Hitaishi Live 3D Voice Companion is excluded from Spark. Upgrade to Fire Unlimited ($9/mo) to unlock unlimited Hitaishi.',
-                    },
-                  }));
-                }}
-                className="px-2.5 py-1 rounded-lg bg-[#FC4C01] hover:bg-[#e04300] text-white text-[11px] font-semibold cursor-pointer transition-colors"
-              >
-                Upgrade to Fire 🔥
-              </button>
-            </div>
-          )}
-
           {(cooldownSeconds > 0 || micStatusError) && (
             <div className="mx-auto px-3.5 py-1.5 rounded-full bg-black/70 backdrop-blur-xl border border-white/15 text-xs text-amber-200 flex items-center gap-2 shadow-lg">
               <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -963,6 +950,100 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
               </motion.div>
             )}
           </AnimatePresence>
+
+          {(character.format === '3d-ajian' || character.format === '3d-neuro-fbx') && (
+            <div className="flex flex-col items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAjianDockOpen((o) => !o)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0f1118]/90 hover:bg-[#171a24] border border-white/15 text-[11px] font-medium text-white/85 cursor-pointer transition-colors"
+              >
+                <Layers className="w-3 h-3 text-white/70" />
+                <span>
+                  {activeAjianClipId
+                    ? COMPANION_MOTION_CLIPS.find((c) => c.id === activeAjianClipId)?.label || 'Playing'
+                    : `3D Motions (${COMPANION_MOTION_CLIPS.length})`}
+                </span>
+                <ChevronDown className={`w-3 h-3 text-white/55 transition-transform ${ajianDockOpen ? 'rotate-180' : ''}`} />
+              </button>
+              <AnimatePresence>
+                {ajianDockOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6, height: 0 }}
+                    animate={{ opacity: 1, y: 0, height: 'auto' }}
+                    exit={{ opacity: 0, y: 4, height: 0 }}
+                    transition={{ duration: 0.18, ease: 'easeOut' }}
+                    className="w-full overflow-hidden flex flex-col gap-1.5"
+                  >
+                    <div className="flex items-center justify-center gap-1 px-0.5">
+                      {(['All', 'Companion', 'Gesture', 'Locomotion', 'Step'] as const).map((g) => (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => setClipGroupFilter(g)}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            clipGroupFilter === g
+                              ? 'bg-white/20 text-white border border-white/25'
+                              : 'bg-[#0f1118]/75 text-white/55 hover:text-white/85 border border-transparent'
+                          }`}
+                        >
+                          {g === 'Locomotion' ? 'Move' : g}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveAjianClipId(null);
+                          updateCharacter({
+                            activeExpression: null,
+                            activeAjianClip: { id: 'idle', seq: Date.now(), loop: false },
+                          });
+                        }}
+                        className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                          activeAjianClipId === null
+                            ? 'bg-white text-zinc-950 border-white font-semibold'
+                            : 'bg-[#0f1118]/90 border-white/12 text-white/75 hover:text-white hover:bg-[#1a1d28]'
+                        }`}
+                      >
+                        Idle
+                      </button>
+                      {COMPANION_MOTION_CLIPS.filter(
+                        (clip) => clipGroupFilter === 'All' || clip.group === clipGroupFilter
+                      ).map((clip) => {
+                        const isActive = activeAjianClipId === clip.id;
+                        return (
+                          <button
+                            key={clip.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveAjianClipId(clip.id);
+                              updateCharacter({
+                                activeExpression: clip.expression !== undefined ? clip.expression : character.activeExpression,
+                                activeAjianClip: {
+                                  id: clip.id,
+                                  seq: Date.now(),
+                                  loop: clip.loop,
+                                },
+                              });
+                            }}
+                            className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                              isActive
+                                ? 'bg-white text-zinc-950 border-white font-semibold'
+                                : 'bg-[#0f1118]/90 border-white/12 text-white/75 hover:text-white hover:bg-[#1a1d28]'
+                            }`}
+                          >
+                            {clip.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
 
           <form onSubmit={handleSendMessage} className="flex items-center gap-2.5 w-full">
             <div className="flex-1 h-13 rounded-full bg-white/10 backdrop-blur-3xl border border-white/20 focus-within:border-white/45 focus-within:bg-white/15 pl-5 pr-2 flex items-center gap-2 shadow-[0_10px_40px_rgba(0,0,0,0.5)] transition-all">
@@ -1130,13 +1211,11 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
                         </div>
                       )}
 
-                      <div className="pt-4 border-t border-white/[0.08]"><SwitchRow title="Sync to Study & Chat" subtitle="Mirror companion replies across workspaces" checked={syncToWorkspaces} onToggle={() => setSyncToWorkspaces((v) => !v)} /></div>
+                      <div className="pt-4 border-t border-white/[0.08]"><SwitchRow title="Sync to Study Space" subtitle="Mirror companion turns into active Study Space" checked={syncToWorkspaces} onToggle={() => setSyncToWorkspaces((v) => !v)} /></div>
                       <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
                         <span className="capitalize font-medium text-zinc-300">{rateLimitInfo.plan} plan</span>
                         <span>
-                          {rateLimitInfo.plan === 'spark'
-                            ? 'Not included (Fire Unlimited required)'
-                            : rateLimitInfo.plan === 'fire' || rateLimitInfo.dailyLimit >= 999999
+                          {rateLimitInfo.plan === 'fire' || rateLimitInfo.dailyLimit >= 999999
                             ? `Unlimited daily · ${rateLimitInfo.remainingPerMinute}/${rateLimitInfo.limitPerMinute} rpm`
                             : `${rateLimitInfo.dailyRemaining} / ${rateLimitInfo.dailyLimit} today · ${rateLimitInfo.remainingPerMinute}/${rateLimitInfo.limitPerMinute} rpm`}
                         </span>

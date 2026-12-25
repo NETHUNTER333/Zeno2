@@ -752,7 +752,7 @@ export default function App() {
   const [isSkillsConnectorsOpen, setIsSkillsConnectorsOpen] = useState(false);
   const [isSideChatOpen, setIsSideChatOpen] = useState(false);
 
-  // Listen for cross-workspace Hitaishi launches and thread syncs
+  // Listen for explicit Hitaishi launches (never auto-sync Hitaishi turns into Main Chat)
   useEffect(() => {
     const handleOpenHitaishi = () => {
       setCurrentView('hitaishi');
@@ -760,22 +760,9 @@ export default function App() {
         window.history.pushState({}, '', '/hitaishi');
       }
     };
-    const handleThreadsSynced = () => {
-      try {
-        const saved = localStorage.getItem('kinich_threads_v2') || localStorage.getItem('kinich_threads');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) setThreads(parsed);
-        }
-        const active = localStorage.getItem('kinich_active_thread');
-        if (active) setActiveThreadId(active);
-      } catch {}
-    };
     window.addEventListener('kinich-open-hitaishi', handleOpenHitaishi);
-    window.addEventListener('hitaishi-threads-synced', handleThreadsSynced);
     return () => {
       window.removeEventListener('kinich-open-hitaishi', handleOpenHitaishi);
-      window.removeEventListener('hitaishi-threads-synced', handleThreadsSynced);
     };
   }, []);
 

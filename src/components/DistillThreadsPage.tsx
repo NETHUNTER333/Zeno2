@@ -59,6 +59,7 @@ import { Trace, TraceCollapsible, TraceLine } from './ui/trace';
 import { parseVideoUrl, type ThreadVideoSearchItem } from '@/lib/videoEmbeds';
 import { ThreadVideoPlayer } from './ThreadVideoPlayer';
 import { ThreadVideosView } from './ThreadVideosView';
+import { ThreadsReaderView, type ThreadsReaderTarget } from './ThreadsReaderView';
 
 type CenterMode = 'home' | 'list' | 'videos' | 'planner' | 'bookmarks' | 'chats';
 type PlannerFilter = 'today' | 'scheduled' | 'all' | 'completed';
@@ -130,6 +131,31 @@ async function safeReadJson(res: Response): Promise<{ ok: boolean; data: any; er
   }
 }
 
+const SafeEntryLinkThumb: React.FC<{ src: string; monoTile: string }> = ({ src, monoTile }) => {
+  const [failed, setFailed] = useState(false);
+  if (failed || !src) {
+    return (
+      <div className={`size-8 rounded-full flex items-center justify-center shrink-0 border ${monoTile}`}>
+        <Link2 className="size-3.5 opacity-75" strokeWidth={2} />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      referrerPolicy="no-referrer"
+      onLoad={(e) => {
+        if (e.currentTarget.naturalWidth <= 2 || e.currentTarget.naturalHeight <= 2) {
+          setFailed(true);
+        }
+      }}
+      onError={() => setFailed(true)}
+      className="w-12 h-9 rounded-xl object-cover shrink-0 grayscale contrast-105"
+    />
+  );
+};
+
 export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
   isDark,
   chatThreads,
@@ -194,6 +220,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
 
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [readerTarget, setReaderTarget] = useState<ThreadsReaderTarget | null>(null);
 
   // Modals
   const [editingAgent, setEditingAgent] = useState<DistillAgent | null>(null);
@@ -642,12 +669,11 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
     }
   };
 
-  const handleSidecarReply = async (entry: ThreadEntry) => {
-    const text = sidecarReplyText.trim();
-    if (!text || sidecarReplyBusy) return;
+  const sendReplyTextToEntry = async (entry: ThreadEntry, rawText: string) => {
+    const text = rawText.trim();
+    if (!text) return;
     setSidecarReplyBusy(true);
     setEntryPending(entry.id, true);
-    setSidecarReplyText('');
 
     DistillThreadsStore.addReply(entry.id, { role: 'user', text });
     const ag = pickRelevantAgent(text, state.agents, entry.agentId);
@@ -711,6 +737,86 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
     }
   };
 
+  const handleSidecarReply = async (entry: ThreadEntry) => {
+    const text = sidecarReplyText.trim();
+    if (!text || sidecarReplyBusy) return;
+    setSidecarReplyText('');
+    await sendReplyTextToEntry(entry, text);
+  };
+
+  const openReaderForDiscover = (item: DiscoverFeedItem) => {
+    setReaderTarget({
+      kind: 'discover',
+      id: item.id,
+      title: item.title,
+      url: item.url,
+      domain: item.domain,
+      platform: item.platform,
+      platformLabel: item.platformLabel,
+      topic: item.topic,
+      author: item.author,
+      publishedAt: item.publishedAt,
+      snippet: item.snippet,
+      imageUrl: item.thumbnailUrl,
+      video: item.video,
+    });
+  };
+
+  const openReaderForEntry = (entry: ThreadEntry) => {
+    const linkVid = entry.link?.video || (entry.link?.url ? parseVideoUrl(entry.link.url) : null);
+    setReaderTarget({
+      kind: 'entry',
+      id: entry.id,
+      title: entry.link?.title || entry.text.split('\n')[0].slice(0, 140),
+      url: entry.link?.url,
+      domain: entry.link?.domain,
+      platformLabel: listById.get(entry.listId)?.name || 'Threads',
+      publishedAt: entry.createdAt,
+      snippet: entry.link?.summary || entry.link?.description || entry.text,
+      summary: entry.link?.summary,
+      imageUrl: entry.link?.image,
+      video: linkVid
+        ? {
+            platform: linkVid.platform,
+            platformLabel: linkVid.platformLabel,
+            embedUrl: linkVid.embedUrl,
+            directVideoUrl: linkVid.directVideoUrl,
+            thumbnailUrl: entry.link?.image,
+            aspectRatio: linkVid.aspectRatio,
+          }
+        : undefined,
+      entry,
+    });
+  };
+
+  const openReaderForBookmark = (b: SavedLibraryItem) => {
+    const domain = extractDomain(b.url);
+    const vid = parseVideoUrl(b.url);
+    setReaderTarget({
+      kind: 'bookmark',
+      id: b.id,
+      title: b.title,
+      url: b.url,
+      domain,
+      platformLabel: domain,
+      topic: b.tags?.[0],
+      publishedAt: b.savedAt || b.updatedAt,
+      snippet: b.notes || b.text,
+      summary: b.text,
+      imageUrl: b.thumbnail,
+      video: vid
+        ? {
+            platform: vid.platform,
+            platformLabel: vid.platformLabel,
+            embedUrl: vid.embedUrl,
+            directVideoUrl: vid.directVideoUrl,
+            thumbnailUrl: b.thumbnail,
+            aspectRatio: vid.aspectRatio,
+          }
+        : undefined,
+    });
+  };
+
   const handleBookmarkDiscoverItem = (item: DiscoverFeedItem) => {
     void SavedItemsStore.saveItem({
       title: item.title,
@@ -722,12 +828,12 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
     showNotice(`Bookmarked from ${item.platformLabel}`);
   };
 
-  const handleDiscussDiscoverItem = async (item: DiscoverFeedItem) => {
+  const handleDiscussDiscoverItem = async (item: DiscoverFeedItem, customQuestion?: string) => {
     const targetListId = activeListId || 'ideas';
     const targetListName = listById.get(targetListId)?.name || 'Ideas';
-    const chosenAgent = pickRelevantAgent(`${item.title} ${item.snippet || ''}`, state.agents, composerAgentId === 'auto' ? undefined : composerAgentId);
+    const chosenAgent = pickRelevantAgent(`${item.title} ${item.snippet || ''} ${customQuestion || ''}`, state.agents, composerAgentId === 'auto' ? undefined : composerAgentId);
     const created = DistillThreadsStore.addEntry({
-      text: item.title,
+      text: customQuestion ? `${item.title}\n\nQuestion: ${customQuestion}` : item.title,
       listId: targetListId,
       agentId: chosenAgent.id,
       tags: [item.platform, item.topic],
@@ -764,7 +870,9 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
           agentGoals: chosenAgent.goals,
           engagementStyle: chosenAgent.engagementStyle,
           listName: targetListName,
-          userMessage: `Let's discuss this ${item.platformLabel} post: "${item.title}" (${item.url}).${item.snippet ? ` Context: ${item.snippet}` : ''} Give a sharp, concise breakdown and one smart follow-up question.`,
+          userMessage: customQuestion
+            ? `Regarding this ${item.platformLabel} post "${item.title}" (${item.url}): ${customQuestion}${item.snippet ? `\nContext: ${item.snippet}` : ''}`
+            : `Let's discuss this ${item.platformLabel} post: "${item.title}" (${item.url}).${item.snippet ? ` Context: ${item.snippet}` : ''} Give a sharp, concise breakdown and one smart follow-up question.`,
           unifiedMemory,
           selectedModel: activeModel.geminiModel || activeModel.id,
         }),
@@ -1380,16 +1488,15 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                     <div className="space-y-1">
                       <div className={`text-[11px] font-medium px-0.5 ${muted}`}>Bookmarks</div>
                       {sidecarSearchResults.bookmarks.map((b) => (
-                        <a
+                        <button
                           key={b.id}
-                          href={b.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={`block p-2.5 rounded-xl border ${surfaceBg}`}
+                          type="button"
+                          onClick={() => openReaderForBookmark(b)}
+                          className={`w-full text-left block p-2.5 rounded-xl border cursor-pointer transition-colors ${surfaceBg}`}
                         >
                           <div className="font-medium truncate">{b.title}</div>
                           <div className={`text-[11px] truncate ${muted}`}>{extractDomain(b.url)}</div>
-                        </a>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -2057,6 +2164,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                         void fetchDiscoverFeed(activeFeedTab, undefined, nextUrls);
                       }}
                       onRefresh={() => void fetchDiscoverFeed(activeFeedTab)}
+                      onRead={openReaderForDiscover}
                       onDiscuss={(item) => void handleDiscussDiscoverItem(item)}
                       onBookmark={handleBookmarkDiscoverItem}
                       onDownloaded={(msg) => showNotice(msg)}
@@ -2148,7 +2256,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                                     y: 0,
                                     transition: { duration: 0.2, delay: Math.min(idx * 0.025, 0.14), ease: EASE_OUT },
                                   }}
-                                  onClick={() => openEntryTab(entry)}
+                                  onClick={() => openReaderForEntry(entry)}
                                   className={`rounded-[28px] border p-4 sm:p-5 flex flex-col justify-between min-h-[176px] cursor-pointer transition-colors duration-150 ${
                                     isWide ? 'col-span-2' : 'col-span-2 min-[430px]:col-span-1'
                                   } ${surfaceBg} ${
@@ -2214,20 +2322,15 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                                         );
                                       }
                                       return (
-                                        <a
-                                          href={entry.link.url}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          onClick={(e) => e.stopPropagation()}
-                                          className={`mt-3 flex items-center gap-2.5 p-2.5 rounded-2xl border transition-colors ${elevatedBg}`}
+                                        <div
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openReaderForEntry(entry);
+                                          }}
+                                          className={`mt-3 flex items-center gap-2.5 p-2.5 rounded-2xl border transition-colors cursor-pointer ${elevatedBg}`}
                                         >
                                           {entry.link.image ? (
-                                            <img
-                                              src={entry.link.image}
-                                              alt=""
-                                              referrerPolicy="no-referrer"
-                                              className="w-12 h-9 rounded-xl object-cover shrink-0 grayscale contrast-105"
-                                            />
+                                            <SafeEntryLinkThumb src={entry.link.image} monoTile={monoTile} />
                                           ) : (
                                             <div
                                               className={`size-8 rounded-full flex items-center justify-center shrink-0 border ${monoTile}`}
@@ -2239,8 +2342,17 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                                             <div className="text-[12px] font-bold truncate">{entry.link.title}</div>
                                             <div className={`text-[10.5px] truncate ${muted}`}>{entry.link.domain}</div>
                                           </div>
-                                          <ExternalLink className="size-3 shrink-0 opacity-50" strokeWidth={2} />
-                                        </a>
+                                          <a
+                                            href={entry.link.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            onClick={(e) => e.stopPropagation()}
+                                            aria-label="Open original page"
+                                            className={`size-7 rounded-full flex items-center justify-center shrink-0 ${subtleBtn}`}
+                                          >
+                                            <ExternalLink className="size-3 opacity-60" strokeWidth={2} />
+                                          </a>
+                                        </div>
                                       );
                                     })()}
                                   </div>
@@ -2288,7 +2400,13 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                                           {lastAgentReply.text.replace(/[#*`]/g, '')}
                                         </BubbleContent>
                                       </Bubble>
-                                      <div className={`flex items-center justify-between mt-2 px-1 text-[11px] font-semibold tabular-nums ${muted}`}>
+                                      <div
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openEntryTab(entry);
+                                        }}
+                                        className={`flex items-center justify-between mt-2 px-1 text-[11px] font-semibold tabular-nums hover:underline ${muted}`}
+                                      >
                                         <span>
                                           {entry.replies.length > 1
                                             ? `${entry.replies.length} replies`
@@ -2494,27 +2612,36 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                       {filteredBookmarks.map((b) => (
                         <div
                           key={b.id}
-                          className={`col-span-2 min-[430px]:col-span-1 p-4 sm:p-5 rounded-[28px] border flex flex-col justify-between min-h-[168px] gap-2 ${surfaceBg}`}
+                          onClick={() => openReaderForBookmark(b)}
+                          className={`col-span-2 min-[430px]:col-span-1 p-4 sm:p-5 rounded-[28px] border flex flex-col justify-between min-h-[168px] gap-2 cursor-pointer transition-colors ${surfaceBg} ${
+                            isDark ? 'hover:border-white/[0.18]' : 'hover:border-black/[0.15]'
+                          }`}
                         >
                           <div className="space-y-2">
                             <div className="flex items-start justify-between gap-2">
-                              <a
-                                href={b.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[13.5px] font-bold hover:underline line-clamp-2 flex items-start gap-1 leading-snug"
-                              >
-                                <span>{b.title}</span>
-                                <ExternalLink className="size-3 shrink-0 mt-1 opacity-55" />
-                              </a>
-                              <button
-                                type="button"
-                                onClick={() => void SavedItemsStore.removeItem(b.id)}
-                                className={`size-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${subtleBtn}`}
-                                aria-label="Delete bookmark"
-                              >
-                                <Trash2 className="size-3.5 opacity-60" />
-                              </button>
+                              <span className="text-[13.5px] font-bold line-clamp-2 leading-snug">
+                                {b.title}
+                              </span>
+                              <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                <a
+                                  href={b.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className={`size-7 rounded-full flex items-center justify-center shrink-0 ${subtleBtn}`}
+                                  aria-label="Open original page"
+                                  title="Open original page"
+                                >
+                                  <ExternalLink className="size-3.5 opacity-60" />
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => void SavedItemsStore.removeItem(b.id)}
+                                  className={`size-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${subtleBtn}`}
+                                  aria-label="Delete bookmark"
+                                >
+                                  <Trash2 className="size-3.5 opacity-60" />
+                                </button>
+                              </div>
                             </div>
                             {b.text && (
                               <p className={`text-[12px] line-clamp-3 leading-relaxed ${muted}`}>
@@ -2917,6 +3044,65 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
               }
               showNotice('Updated feed topics');
               void fetchDiscoverFeed('for-you', topics);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Full-Screen Editorial In-App Reader */}
+      <AnimatePresence>
+        {readerTarget && (
+          <ThreadsReaderView
+            target={
+              readerTarget.kind === 'entry' && readerTarget.entry
+                ? {
+                    ...readerTarget,
+                    entry: state.entries.find((e) => e.id === readerTarget.entry!.id) || readerTarget.entry,
+                  }
+                : readerTarget
+            }
+            isDark={isDark}
+            isBookmarked={Boolean(readerTarget.url && bookmarks.some((b) => b.url === readerTarget.url))}
+            selectedModel={activeModel.geminiModel || activeModel.id}
+            onClose={() => setReaderTarget(null)}
+            onNotice={showNotice}
+            onBookmark={() => {
+              if (!readerTarget.url) return;
+              void SavedItemsStore.saveItem({
+                title: readerTarget.title,
+                url: readerTarget.url,
+                text: readerTarget.summary || readerTarget.snippet || readerTarget.title,
+                thumbnail: readerTarget.imageUrl,
+                tags: [readerTarget.topic || 'threads', 'reader'],
+              });
+              showNotice('Saved to Bookmarks');
+            }}
+            onReplyEntry={sendReplyTextToEntry}
+            onDiscuss={(customQuestion) => {
+              const cur = readerTarget;
+              setReaderTarget(null);
+              if (cur.kind === 'entry' && cur.entry) {
+                const freshEntry = state.entries.find((e) => e.id === cur.entry!.id) || cur.entry;
+                openEntryTab(freshEntry);
+                if (customQuestion) {
+                  void sendReplyTextToEntry(freshEntry, customQuestion);
+                }
+                return;
+              }
+              const discoverLike: DiscoverFeedItem = {
+                id: cur.id,
+                platform: (cur.platform as DiscoverFeedItem['platform']) || 'news',
+                platformLabel: cur.platformLabel || cur.domain || 'Web',
+                topic: cur.topic || 'reading',
+                title: cur.title,
+                snippet: cur.snippet,
+                url: cur.url || '',
+                domain: cur.domain || '',
+                author: cur.author,
+                thumbnailUrl: cur.imageUrl,
+                video: cur.video,
+              };
+              void handleDiscussDiscoverItem(discoverLike, customQuestion);
             }}
           />
         )}

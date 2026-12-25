@@ -13,6 +13,8 @@ import {
 import { Procedural3dBody } from './Procedural3dBody';
 import { Keshin2dLiveBody } from './Keshin2dLiveBody';
 import { VrmaEnhancedVrmBody } from './VrmaEnhancedVrmBody';
+import { Ajian3dCompanionBody, type AjianClipId } from './Ajian3dCompanionBody';
+import { NeuroFbx3dBody } from './NeuroFbx3dBody';
 
 export interface HitaishiSpeechClipRequest {
   seq: number;
@@ -26,6 +28,7 @@ interface HitaishiAvatarCanvasProps {
   character: HitaishiStageCharacter;
   speechClip?: HitaishiSpeechClipRequest | null;
   onTrackingStatusChange?: (uid: string, status: { active: boolean; mode: string; error?: string }) => void;
+  onAjianClipChange?: (clipId: AjianClipId | null) => void;
 }
 
 type AnyLivLivPlayer = Player | BodyPlayer;
@@ -52,11 +55,15 @@ const safeCall = (fn?: (() => void) | null) => {
   try { fn?.(); } catch {}
 };
 
-export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ character, speechClip, onTrackingStatusChange }) => {
+export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ character, speechClip, onTrackingStatusChange, onAjianClipChange }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerRef = useRef<AnyLivLivPlayer | null>(null);
   const keshinBodyRef = useRef<Keshin2dLiveBody | null>(null);
   const vrmBodyRef = useRef<VrmaEnhancedVrmBody | null>(null);
+  const ajianBodyRef = useRef<Ajian3dCompanionBody | null>(null);
+  const neuroBodyRef = useRef<NeuroFbx3dBody | null>(null);
+  const orbitDragRef = useRef<{ active: boolean; lastX: number; moved: boolean }>({ active: false, lastX: 0, moved: false });
+  const lastAjianSeqRef = useRef(0);
   const speechRef = useRef<Speech | null>(null);
   const trackingStopRef = useRef<(() => void) | null>(null);
   const exprDriverStopRef = useRef<(() => void) | null>(null);
@@ -79,6 +86,8 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
   useEffect(() => {
     loopMotionRef.current = character.loopMotion || 'idle';
     vrmBodyRef.current?.setLoopMotion(character.loopMotion || 'idle');
+    ajianBodyRef.current?.setLoopMotion(character.loopMotion || 'idle');
+    neuroBodyRef.current?.setLoopMotion(character.loopMotion || 'idle');
   }, [character.loopMotion]);
 
   useEffect(() => {
@@ -107,6 +116,8 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
     prevExpressionRef.current = undefined;
     keshinBodyRef.current = null;
     vrmBodyRef.current = null;
+    ajianBodyRef.current = null;
+    neuroBodyRef.current = null;
     safeCall(trackingStopRef.current); trackingStopRef.current = null;
     safeCall(exprDriverStopRef.current); exprDriverStopRef.current = null;
     safeCall(motionDriverStopRef.current); motionDriverStopRef.current = null;
@@ -114,7 +125,15 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
 
     let player: AnyLivLivPlayer;
     try {
-      if (character.format === '3d-procedural') {
+      if (character.format === '3d-neuro-fbx') {
+        const neuroBody = new NeuroFbx3dBody(character.neuroVariant || 'neuro', onAjianClipChange);
+        neuroBodyRef.current = neuroBody;
+        player = new BodyPlayer(canvas, neuroBody);
+      } else if (character.format === '3d-ajian') {
+        const ajianBody = new Ajian3dCompanionBody(character.ajianTheme || 'aira', onAjianClipChange);
+        ajianBodyRef.current = ajianBody;
+        player = new BodyPlayer(canvas, ajianBody);
+      } else if (character.format === '3d-procedural') {
         player = new BodyPlayer(canvas, new Procedural3dBody(character.proceduralPreset || 'nova'));
       } else if (character.format === 'vrm') {
         const vrmBody = new VrmaEnhancedVrmBody();
@@ -239,6 +258,10 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
 
     const source = character.customFiles?.size
       ? character.customFiles
+      : character.format === '3d-neuro-fbx'
+      ? new Map<string, Blob>([['model.json', new Blob([JSON.stringify({ engine: 'neuro-fbx', variant: character.neuroVariant || 'neuro' })], { type: 'application/json' })]])
+      : character.format === '3d-ajian'
+      ? new Map<string, Blob>([['model.json', new Blob([JSON.stringify({ engine: 'ajian-motion', theme: character.ajianTheme || 'aira' })], { type: 'application/json' })]])
       : character.format === '3d-procedural'
       ? new Map<string, Blob>([['model.json', new Blob([JSON.stringify({ preset: character.proceduralPreset || 'nova' })], { type: 'application/json' })]])
       : character.format === 'keshin2d' || character.format === 'png'
@@ -273,8 +296,10 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
       if (playerRef.current === player) playerRef.current = null;
       keshinBodyRef.current = null;
       vrmBodyRef.current = null;
+      ajianBodyRef.current = null;
+      neuroBodyRef.current = null;
     };
-  }, [character.uid, character.format, character.modelUrl, character.proceduralPreset, character.customFiles]);
+  }, [character.uid, character.format, character.modelUrl, character.proceduralPreset, character.ajianTheme, character.neuroVariant, character.customFiles]);
 
   useEffect(() => {
     const sp = speechRef.current;
@@ -358,6 +383,8 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
     lastActionSeqRef.current = character.activeAction.seq;
     const actId = character.activeAction.id;
     vrmBodyRef.current?.triggerGesture(actId);
+    ajianBodyRef.current?.triggerGesture(actId);
+    neuroBodyRef.current?.triggerGesture(actId);
     if (BUILTIN_LIVLIV_ACTIONS.has(actId)) {
       safeCall(() => player.act(actId as any));
     } else {
@@ -370,6 +397,15 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
       else if (actId === 'wave') safeCall(() => player.act('tilt'));
     }
   }, [loadState, character.activeAction]);
+
+  useEffect(() => {
+    const req = character.activeAjianClip;
+    if (!req || loadState !== 'ready' || req.seq === lastAjianSeqRef.current) return;
+    lastAjianSeqRef.current = req.seq;
+    const clipId = req.id === 'idle' || !req.id ? null : (req.id as AjianClipId);
+    if (ajianBodyRef.current) void ajianBodyRef.current.playAjianClip(clipId, req.loop);
+    if (neuroBodyRef.current) void neuroBodyRef.current.playClip(clipId, req.loop);
+  }, [loadState, character.activeAjianClip]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -468,6 +504,11 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
       <canvas
         ref={canvasRef}
         onPointerDown={(e) => {
+          if (ajianBodyRef.current || neuroBodyRef.current) {
+            orbitDragRef.current = { active: true, lastX: e.clientX, moved: false };
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            return;
+          }
           const p = playerRef.current as any;
           const c = canvasRef.current;
           if (!p || !c || typeof p.canvasToModel !== 'function' || typeof p.poke !== 'function') return;
@@ -477,7 +518,32 @@ export const HitaishiAvatarCanvas: React.FC<HitaishiAvatarCanvasProps> = ({ char
             p.poke(mx, my, 1.0);
           });
         }}
-        className="relative z-10 w-full h-full block transition-[filter] duration-300"
+        onPointerMove={(e) => {
+          if (!orbitDragRef.current.active || (!ajianBodyRef.current && !neuroBodyRef.current)) return;
+          const dx = e.clientX - orbitDragRef.current.lastX;
+          orbitDragRef.current.lastX = e.clientX;
+          if (Math.abs(dx) > 1) orbitDragRef.current.moved = true;
+          ajianBodyRef.current?.setOrbitYawDelta(dx * 0.011);
+          neuroBodyRef.current?.setOrbitYawDelta(dx * 0.011);
+        }}
+        onPointerUp={(e) => {
+          if (orbitDragRef.current.active) {
+            orbitDragRef.current.active = false;
+            e.currentTarget.releasePointerCapture?.(e.pointerId);
+          }
+        }}
+        onPointerCancel={() => {
+          orbitDragRef.current.active = false;
+        }}
+        onDoubleClick={() => {
+          ajianBodyRef.current?.resetOrbitYaw();
+          neuroBodyRef.current?.resetOrbitYaw();
+        }}
+        className={`relative z-10 w-full h-full block transition-[filter] duration-300 ${
+          character.format === '3d-ajian' || character.format === '3d-neuro-fbx'
+            ? 'cursor-grab active:cursor-grabbing touch-none'
+            : ''
+        }`}
         style={{ filter: combinedFilter }}
       />
 

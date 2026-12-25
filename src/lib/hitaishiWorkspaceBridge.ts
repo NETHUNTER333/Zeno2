@@ -278,8 +278,8 @@ export function saveHitaishiHistory(turns: PersistedHitaishiTurn[]): void {
 }
 
 /**
- * Syncs a Hitaishi voice/text exchange back to the user's Main Chat threads and/or Study Space tutor chat
- * so all workspaces stay unified in real time.
+ * Syncs a Hitaishi voice/text exchange to the Study Space tutor chat when enabled,
+ * without pushing Hitaishi messages into Main Chat threads.
  */
 export function syncHitaishiTurnAcrossWorkspaces(params: {
   characterName: string;
@@ -289,10 +289,10 @@ export function syncHitaishiTurnAcrossWorkspaces(params: {
   syncToStudyChat?: boolean;
 }): void {
   if (typeof window === 'undefined') return;
-  const { characterName, userText, replyText, syncToMainChat, syncToStudyChat } = params;
+  const { characterName, userText, replyText, syncToStudyChat } = params;
   if (!userText.trim() && !replyText.trim()) return;
 
-  // 1. Always update Study Space chat snapshot if study space exists and syncToStudyChat is enabled
+  // Update Study Space chat snapshot if study space exists and syncToStudyChat is enabled
   if (syncToStudyChat) {
     try {
       const currentStudy = getStudyWorkspaceFromHitaishiBridge();
@@ -308,52 +308,6 @@ export function syncHitaishiTurnAcrossWorkspaces(params: {
           ...currentStudy,
           studyChatTurns: nextTurns,
         });
-      }
-    } catch {}
-  }
-
-  // 2. Optionally append to active or dedicated Hitaishi thread in kinich_threads_v2 / kinich_threads
-  if (syncToMainChat) {
-    try {
-      const rawThreads = localStorage.getItem('kinich_threads_v2') || localStorage.getItem('kinich_threads');
-      const threads = rawThreads ? JSON.parse(rawThreads) : [];
-      if (Array.isArray(threads)) {
-        const now = Date.now();
-        const userMsg = {
-          id: `hitaishi-u-${now}`,
-          role: 'user',
-          content: userText.trim(),
-          timestamp: new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        };
-        const aiMsg = {
-          id: `hitaishi-a-${now + 1}`,
-          role: 'assistant',
-          content: `**${characterName} (Hitaishi Stage):** ${replyText.trim()}`,
-          timestamp: new Date(now + 1).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        };
-
-        const activeId = localStorage.getItem('kinich_active_thread');
-        const idx = threads.findIndex((t: any) => t && t.id === activeId);
-        if (idx >= 0) {
-          threads[idx] = {
-            ...threads[idx],
-            updatedAt: now,
-            messages: [...(Array.isArray(threads[idx].messages) ? threads[idx].messages : []), userMsg, aiMsg],
-          };
-        } else {
-          const newThreadId = `thread-hitaishi-${now}`;
-          threads.unshift({
-            id: newThreadId,
-            title: `${characterName}: ${userText.trim().slice(0, 36)}`,
-            updatedAt: now,
-            messages: [userMsg, aiMsg],
-          });
-          localStorage.setItem('kinich_active_thread', newThreadId);
-        }
-        const serialized = JSON.stringify(threads.slice(0, 50));
-        localStorage.setItem('kinich_threads_v2', serialized);
-        localStorage.setItem('kinich_threads', serialized);
-        window.dispatchEvent(new CustomEvent('hitaishi-threads-synced'));
       }
     } catch {}
   }

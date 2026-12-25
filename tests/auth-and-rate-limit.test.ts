@@ -318,22 +318,22 @@ describe('Phase 2 & 3 — Cryptographic Firebase Token Verification & Rate Limit
       .set('Authorization', `Bearer ${sparkToken}`);
     expect(statusRes.status).toBe(200);
     expect(statusRes.body.rateLimit.plan).toBe('spark');
-    expect(statusRes.body.rateLimit.hitaishiAllowed).toBe(false);
-    expect(statusRes.body.rateLimit.code).toBe('hitaishi/not_in_spark_plan');
+    expect(statusRes.body.rateLimit.hitaishiAllowed).toBe(true);
+    expect(statusRes.body.rateLimit.dailyLimit).toBe(1500);
 
     const companionRes = await request(app)
       .post('/api/hitaishi/companion')
       .set('Authorization', `Bearer ${sparkToken}`)
       .send({ userMessage: 'Hello Hitaishi' });
-    expect(companionRes.status).toBe(403);
-    expect(companionRes.body.code).toBe('hitaishi/not_in_spark_plan');
+    expect(companionRes.status).not.toBe(403);
+    expect(companionRes.body.code).not.toBe('hitaishi/not_in_spark_plan');
 
     const createCharRes = await request(app)
       .post('/api/hitaishi/create-character')
       .set('Authorization', `Bearer ${sparkToken}`)
       .send({ mode: 'prompt', prompt: 'Friendly tutor' });
-    expect(createCharRes.status).toBe(403);
-    expect(createCharRes.body.code).toBe('hitaishi/not_in_spark_plan');
+    expect(createCharRes.status).not.toBe(403);
+    expect(createCharRes.body.code).not.toBe('hitaishi/not_in_spark_plan');
 
     // Free tier user retains trial access
     const freeStatusRes = await request(app).get('/api/hitaishi/status');

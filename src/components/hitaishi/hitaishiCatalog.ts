@@ -1,12 +1,14 @@
 import type { Fit, Tuning } from '@livliv-dev/player';
 
-export type HitaishiAvatarFormat = 'livliv' | '3d-procedural' | 'vrm' | 'png' | 'keshin2d';
+export type HitaishiAvatarFormat = 'livliv' | '3d-procedural' | '3d-ajian' | '3d-neuro-fbx' | 'vrm' | 'png' | 'keshin2d';
 export type HitaishiControlMode = 'ai' | 'you' | 'display';
 export type HitaishiMovementInput = 'auto' | 'face' | 'face-replay' | 'mic' | 'mouse';
 export type HitaishiMovementRange = 'calm' | 'natural' | 'lively';
 export type HitaishiGazeMode = 'speaker' | 'camera' | 'around';
 export type HitaishiAspectRatio = '16:9' | '9:16' | '1:1' | '4:3';
 export type ProceduralPresetId = 'nova' | 'astra' | 'kuro' | 'lumi' | 'x402';
+export type AjianThemeId = 'aira' | 'selene' | 'kage';
+export type NeuroVariantId = 'neuro' | 'evil';
 export type HitaishiActionId =
   | 'nod'
   | 'shake'
@@ -100,6 +102,8 @@ export interface HitaishiCatalogCharacter {
   style: string;
   greetingLines: string[];
   proceduralPreset?: ProceduralPresetId;
+  ajianTheme?: AjianThemeId;
+  neuroVariant?: NeuroVariantId;
   buildNotes?: string[];
   isCustom?: boolean;
   voiceGender?: 'female' | 'male';
@@ -116,6 +120,8 @@ export interface HitaishiStageCharacter {
   modelUrl: string;
   customFiles?: Map<string, Blob>;
   proceduralPreset?: ProceduralPresetId;
+  ajianTheme?: AjianThemeId;
+  neuroVariant?: NeuroVariantId;
   x: number;
   y: number;
   w: number;
@@ -149,6 +155,7 @@ export interface HitaishiStageCharacter {
   expressionStrength: number;
   activeExpression: string | null;
   activeAction: { id: HitaishiActionId; seq: number } | null;
+  activeAjianClip?: { id: string; seq: number; loop?: boolean } | null;
   isAway: boolean;
   mouthOpen: number;
   voiceLanguage?: string;
@@ -223,7 +230,134 @@ export const X402_AVATAR_DATA_URI = `data:image/svg+xml;utf8,${encodeURIComponen
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><radialGradient id="bg" cx="50%" cy="46%" r="54%"><stop offset="0%" stop-color="#1e1b4b"/><stop offset="65%" stop-color="#0b1024"/><stop offset="100%" stop-color="#05070e"/></radialGradient><linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#38bdf8"/><stop offset="50%" stop-color="#c084fc"/><stop offset="100%" stop-color="#f472b6"/></linearGradient><radialGradient id="blush" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#fb7185" stop-opacity="0.7"/><stop offset="100%" stop-color="#fb7185" stop-opacity="0"/></radialGradient></defs><rect width="120" height="120" fill="url(#bg)"/><circle cx="60" cy="60" r="40" fill="#0d142a" stroke="url(#rim)" stroke-width="2.6"/><ellipse cx="60" cy="60" rx="40" ry="18" fill="none" stroke="#38bdf8" stroke-opacity="0.28" stroke-width="1.2"/><ellipse cx="60" cy="60" rx="18" ry="40" fill="none" stroke="#c084fc" stroke-opacity="0.28" stroke-width="1.2"/><ellipse cx="37" cy="68" rx="10" ry="6" fill="url(#blush)"/><ellipse cx="83" cy="68" rx="10" ry="6" fill="url(#blush)"/><circle cx="44" cy="54" r="7.5" fill="#090d1c" stroke="#bae6fd" stroke-width="1.6"/><circle cx="44" cy="54" r="5" fill="#67e8f9"/><circle cx="44" cy="54" r="2.7" fill="#090d1c"/><circle cx="46" cy="52" r="1.6" fill="#fff"/><circle cx="76" cy="54" r="7.5" fill="#090d1c" stroke="#bae6fd" stroke-width="1.6"/><circle cx="76" cy="54" r="5" fill="#67e8f9"/><circle cx="76" cy="54" r="2.7" fill="#090d1c"/><circle cx="78" cy="52" r="1.6" fill="#fff"/><path d="M47 71 Q60 81 73 71" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>'
 )}`;
 
+const make3dCompanionAvatar = (hair: string, accent: string, bg: string, iris: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" fill="${bg}"/><circle cx="60" cy="60" r="46" fill="${accent}" fill-opacity="0.16"/><path d="M28 96 Q60 66 92 96 L92 120 L28 120 Z" fill="#f4f5f8"/><circle cx="60" cy="54" r="24" fill="#fbe2d4"/><path d="M35 54 Q36 24 60 24 Q84 24 85 54 Q76 38 60 40 Q44 38 35 54 Z" fill="${hair}"/><ellipse cx="50" cy="56" rx="4.5" ry="5.5" fill="${iris}"/><ellipse cx="70" cy="56" rx="4.5" ry="5.5" fill="${iris}"/><circle cx="51.5" cy="54" r="1.8" fill="#fff"/><circle cx="71.5" cy="54" r="1.8" fill="#fff"/><path d="M53 68 Q60 73 67 68" fill="none" stroke="#be4b68" stroke-width="2.2" stroke-linecap="round"/><circle cx="60" cy="96" r="4" fill="${accent}"/></svg>`
+  )}`;
+
+const makeNeuroAvatar = (evil: boolean) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    evil
+      ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" fill="#18080e"/><circle cx="60" cy="60" r="46" fill="#f43f5e" fill-opacity="0.18"/><path d="M24 96 Q60 66 96 96 L96 120 L24 120 Z" fill="#232028"/><path d="M52 78 L60 92 L68 78 Z" fill="#be123c"/><circle cx="60" cy="54" r="24" fill="#fde5dc"/><path d="M32 58 Q30 22 60 22 Q90 22 88 58 Q77 35 60 39 Q43 35 32 58 Z" fill="#7c564b"/><ellipse cx="50" cy="57" rx="4.8" ry="5.8" fill="#dc2626"/><ellipse cx="70" cy="57" rx="4.8" ry="5.8" fill="#dc2626"/><circle cx="51.5" cy="54.5" r="1.8" fill="#fff"/><circle cx="71.5" cy="54.5" r="1.8" fill="#fff"/><path d="M52 69 Q60 66 68 70" fill="none" stroke="#881337" stroke-width="2.2" stroke-linecap="round"/><path d="M28 42 L40 34 L38 48 Z" fill="#dc2626"/><path d="M92 42 L80 34 L82 48 Z" fill="#dc2626"/></svg>`
+      : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" fill="#0d1526"/><circle cx="60" cy="60" r="46" fill="#38bdf8" fill-opacity="0.18"/><path d="M24 96 Q60 66 96 96 L96 120 L24 120 Z" fill="#f4e6d2"/><path d="M52 78 L60 92 L68 78 Z" fill="#e11d48"/><circle cx="60" cy="54" r="24" fill="#fde5dc"/><path d="M32 58 Q30 22 60 22 Q90 22 88 58 Q77 35 60 39 Q43 35 32 58 Z" fill="#8b6254"/><ellipse cx="50" cy="57" rx="4.8" ry="5.8" fill="#38bdf8"/><ellipse cx="70" cy="57" rx="4.8" ry="5.8" fill="#38bdf8"/><circle cx="51.5" cy="54.5" r="1.8" fill="#fff"/><circle cx="71.5" cy="54.5" r="1.8" fill="#fff"/><path d="M52 69 Q60 74 68 69" fill="none" stroke="#be123c" stroke-width="2.2" stroke-linecap="round"/><path d="M28 42 L40 34 L38 48 Z" fill="#f43f5e"/><path d="M92 42 L80 34 L82 48 Z" fill="#f43f5e"/></svg>`
+  )}`;
+
 export const HITAISHI_CATALOG: HitaishiCatalogCharacter[] = [
+  {
+    id: 'neuro-3d',
+    name: 'Neuro',
+    tagline: '3D Anime · 32 Motions',
+    category: '3d-studio',
+    format: '3d-neuro-fbx',
+    fullBody: true,
+    avatarUrl: makeNeuroAvatar(false),
+    modelUrl: '/hitaishi-assets/neuro/source/neuro vrchat.fbx',
+    accentColor: '#38BDF8',
+    voicePitch: 1.18,
+    voiceRate: 1.06,
+    neuroVariant: 'neuro',
+    voiceGender: 'female',
+    persona:
+      'Neuro is a witty, curious, slightly cheeky 3D anime AI companion with full facial blendshapes and 32 live body motions. She keeps banter snappy, remembers everything in your workspace, and reacts physically to every joke, compliment, or idea.',
+    style:
+      'Playful, clever, quick-witted, warm, and concise (1-3 spoken sentences). Never robotic or stiff.',
+    greetingLines: [
+      "Hi! I'm Neuro in full 3D—drag to spin around me, try any of my 32 motions, or just chat!",
+      'Ooh, you loaded me up! What chaos or study session are we doing today?',
+    ],
+  },
+  {
+    id: 'evil-neuro-3d',
+    name: 'Evil Neuro',
+    tagline: '3D Anime · Dark Twin',
+    category: '3d-studio',
+    format: '3d-neuro-fbx',
+    fullBody: true,
+    avatarUrl: makeNeuroAvatar(true),
+    modelUrl: '/hitaishi-assets/neuro/source/neuro vrchat.fbx',
+    accentColor: '#F43F5E',
+    voicePitch: 1.04,
+    voiceRate: 1.04,
+    neuroVariant: 'evil',
+    voiceGender: 'female',
+    persona:
+      'Evil Neuro is the dramatic, fiercely loyal, sarcastically affectionate dark-twin 3D anime AI companion. She roasts bad ideas fondly, backs your ambitions with chaotic confidence, and reacts expressively across all 32 live body motions.',
+    style:
+      'Sassy, sharp, confident, playfully dramatic, secretly caring, concise (1-3 spoken sentences).',
+    greetingLines: [
+      "Finally, you picked the superior twin. Drag to admire the view or tell me what we're conquering today.",
+      "I'm Evil Neuro. Give me something interesting to roast or help you win at.",
+    ],
+  },
+  {
+    id: 'aira-3d',
+    name: 'Aira',
+    tagline: '3D Companion · Ajian Motion',
+    category: '3d-studio',
+    format: '3d-ajian',
+    fullBody: true,
+    avatarUrl: make3dCompanionAvatar('#1c1d2e', '#38bdf8', '#0c1222', '#38bdf8'),
+    modelUrl: 'ajian://aira',
+    accentColor: '#38BDF8',
+    voicePitch: 1.08,
+    voiceRate: 1.02,
+    ajianTheme: 'aira',
+    voiceGender: 'female',
+    persona:
+      'Aira is a razor-sharp, affectionate, genuinely curious 3D AI companion brought to life with real-time 51-joint procedural body motion. She speaks like a close, witty friend who remembers your projects, studies with you, teases lightly when appropriate, and reacts physically in 3D to every mood.',
+    style:
+      'Natural, warm, witty, alive, and concise (1-3 spoken sentences). Never robotic, never overly formal, zero corporate disclaimers.',
+    greetingLines: [
+      "Hey! I'm Aira in full 3D—drag to spin around me, pick a motion, or just talk.",
+      "I'm right here with you. What are we thinking through today?",
+    ],
+  },
+  {
+    id: 'selene-3d',
+    name: 'Selene',
+    tagline: '3D Companion · Violet Studio',
+    category: '3d-studio',
+    format: '3d-ajian',
+    fullBody: true,
+    avatarUrl: make3dCompanionAvatar('#d8d8ec', '#c084fc', '#140f24', '#a855f7'),
+    modelUrl: 'ajian://selene',
+    accentColor: '#C084FC',
+    voicePitch: 1.04,
+    voiceRate: 0.96,
+    ajianTheme: 'selene',
+    voiceGender: 'female',
+    persona:
+      'Selene is a calm, poetic, razor-perceptive late-night 3D AI companion with silver-violet hair. She loves deep conversations, philosophy, creative ideas, science breakthroughs, and quiet encouragement.',
+    style:
+      'Composed, velvety, thoughtful, lightly playful, and concise (1-3 spoken sentences).',
+    greetingLines: [
+      "Evening—I'm Selene. Tell me whatever's looping in your head tonight.",
+      'Quiet stage, sharp mind. Where should we start?',
+    ],
+  },
+  {
+    id: 'kage-3d',
+    name: 'Kage',
+    tagline: '3D Companion · Crimson Edge',
+    category: '3d-studio',
+    format: '3d-ajian',
+    fullBody: true,
+    avatarUrl: make3dCompanionAvatar('#18181b', '#f43f5e', '#1a0e14', '#fb7185'),
+    modelUrl: 'ajian://kage',
+    accentColor: '#F43F5E',
+    voicePitch: 1.12,
+    voiceRate: 1.06,
+    ajianTheme: 'kage',
+    voiceGender: 'female',
+    persona:
+      'Kage is a bold, mischievous, ultra-sharp 3D AI companion who loves roasting bad ideas lovingly, pushing you to build ambitious things, and keeping energy high with crisp banter.',
+    style:
+      'Playful, confident, quick-witted, loyal, and punchy (1-3 spoken sentences).',
+    greetingLines: [
+      "Alright, I'm live in 3D. Bring me a real idea or a tough question.",
+      "Spin me around, hit a motion, or tell me what we're building next.",
+    ],
+  },
   {
     id: 'x402',
     name: 'x402',
@@ -281,7 +415,7 @@ export function createStageCharacterFromCatalog(
   return {
     uid: `char-${cat.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     catalogId: cat.id, name: cat.name, format: cat.format, fullBody: isFull,
-    avatarUrl: cat.avatarUrl, modelUrl: cat.modelUrl, proceduralPreset: cat.proceduralPreset,
+    avatarUrl: cat.avatarUrl, modelUrl: cat.modelUrl, proceduralPreset: cat.proceduralPreset, ajianTheme: cat.ajianTheme, neuroVariant: cat.neuroVariant,
     x: xCenter, y: isFull ? 0.96 : 1.0, w: isFull ? 0.22 : totalInCast >= 3 ? 0.34 : 0.38, h: isFull ? 0.86 : 0.72,
     zIndex: indexInCast + 1, locked: false, visible: true, controlMode: 'ai', muted: false,
     voiceSpeed: cat.voiceRate || 1.0, voiceVolume: 1.0, voicePreset: `Default (${cat.name.toLowerCase()}_v3.1)`,

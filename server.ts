@@ -5227,13 +5227,6 @@ app.post('/api/hitaishi/create-character', async (req, res) => {
     res.setHeader('X-Hitaishi-RateLimit-Reset', String(Math.ceil(rlStatus.resetAtMs / 1000)));
 
     if (!rlStatus.allowed) {
-      if (rlStatus.code === 'hitaishi/not_in_spark_plan' || rlStatus.plan === 'spark') {
-        return res.status(403).json({
-          error: rlStatus.message || 'Hitaishi is not included in the Spark plan.',
-          code: 'hitaishi/not_in_spark_plan',
-          rateLimit: rlStatus,
-        });
-      }
       res.setHeader('Retry-After', String(rlStatus.retryAfterSec || 10));
       return res.status(429).json({
         error: rlStatus.message || 'Rate limit exceeded. Please wait a moment.',
@@ -5250,13 +5243,15 @@ app.post('/api/hitaishi/create-character', async (req, res) => {
     const framing = req.body?.framing === 'full' ? 'full' : 'portrait';
 
     const activeGemini =
-      geminiClient ||
-      (process.env.GEMINI_API_KEY
-        ? new GoogleGenAI({
-            apiKey: process.env.GEMINI_API_KEY,
-            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-          })
-        : null);
+      !isGeminiAuthBlocked()
+        ? geminiClient ||
+          (process.env.GEMINI_API_KEY
+            ? new GoogleGenAI({
+                apiKey: process.env.GEMINI_API_KEY,
+                httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+              })
+            : null)
+        : null;
 
     const parseJsonSafe = (text: string): Record<string, any> | null => {
       try {
@@ -5403,14 +5398,16 @@ app.post('/api/hitaishi/create-character', async (req, res) => {
       if (comp?.text) meta = parseJsonSafe(comp.text);
     } catch {}
 
-    if (!meta && activeGemini) {
+    if (!meta && activeGemini && isGeminiModelAvailable('gemini-4-hydrogen')) {
       try {
         const gRes = await activeGemini.models.generateContent({
           model: 'gemini-4-hydrogen',
           contents: designPrompt,
         });
         meta = parseJsonSafe(String(gRes.text || ''));
-      } catch {}
+      } catch (gErr: any) {
+        recordGeminiModelError('gemini-4-hydrogen', gErr);
+      }
     }
 
     const finalName = rawName || String(meta?.name || 'Aria').trim().slice(0, 24);
@@ -5505,16 +5502,6 @@ app.post('/api/hitaishi/companion', async (req, res) => {
     res.setHeader('X-Hitaishi-RateLimit-Reset', String(Math.ceil(rlStatus.resetAtMs / 1000)));
 
     if (!rlStatus.allowed) {
-      if (rlStatus.code === 'hitaishi/not_in_spark_plan' || rlStatus.plan === 'spark') {
-        return res.status(403).json({
-          error: rlStatus.message || 'Hitaishi is not included in the Spark plan.',
-          code: 'hitaishi/not_in_spark_plan',
-          rateLimit: rlStatus,
-          reply: rlStatus.message || 'Hitaishi Live 3D Voice Companion is not included in the Spark plan. Upgrade to Fire Unlimited to unlock unlimited Hitaishi!',
-          expression: 'shy',
-          action: 'shy',
-        });
-      }
       res.setHeader('Retry-After', String(rlStatus.retryAfterSec || 10));
       return res.status(429).json({
         error: rlStatus.message || 'Hitaishi rate limit exceeded. Please wait a moment.',
@@ -5551,13 +5538,15 @@ app.post('/api/hitaishi/companion', async (req, res) => {
     const workspaceContext = req.body?.workspaceContext || null;
 
     const activeGemini =
-      geminiClient ||
-      (process.env.GEMINI_API_KEY
-        ? new GoogleGenAI({
-            apiKey: process.env.GEMINI_API_KEY,
-            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-          })
-        : null);
+      !isGeminiAuthBlocked()
+        ? geminiClient ||
+          (process.env.GEMINI_API_KEY
+            ? new GoogleGenAI({
+                apiKey: process.env.GEMINI_API_KEY,
+                httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+              })
+            : null)
+        : null;
 
     // 1. Multi-tier Voice Audio Transcription if user spoke via microphone
     let userTranscript = userMessage;
@@ -5567,7 +5556,7 @@ app.post('/api/hitaishi/companion', async (req, res) => {
       // Tier 1A: Gemini 3.5 Transcribe / Gemini 4 Hydrogen
       if (activeGemini) {
         for (const trModel of ['gemini-3.5-transcribe', 'gemini-4-hydrogen']) {
-          if (userTranscript) break;
+          if (userTranscript || !isGeminiModelAvailable(trModel)) break;
           try {
             const trRes = await activeGemini.models.generateContent({
               model: trModel,
@@ -5586,7 +5575,10 @@ app.post('/api/hitaishi/companion', async (req, res) => {
               userMessage = candidate;
             }
           } catch (trErr: any) {
-            console.warn(`[Hitaishi Companion] ${trModel} transcription fallback:`, trErr?.message);
+            recordGeminiModelError(trModel, trErr);
+            if (!isGeminiAuthBlocked()) {
+              console.warn(`[Hitaishi Companion] ${trModel} transcription fallback:`, trErr?.message);
+            }
           }
         }
       }
@@ -5722,25 +5714,23 @@ app.post('/api/hitaishi/companion', async (req, res) => {
         : `6. LANGUAGE: Respond in the same language the user used (defaulting to natural English).`;
 
     const systemPrompt = [
-      `You are ${charName}, a real-time interactive 2.5D/3D AI Companion on Hitaishi Stage, directly connected to ALL of the user's Kinich Workspaces (Main Chat Threads, Study Space, Flashcards, Quizzes, Notes, SideChat Subtasks, and Knowledge Vault).`,
+      `You are ${charName}, a living real-time 3D AI Companion on Hitaishi Stage powered by a full-body 3D humanoid rig with 32 live motion clips (VRMA + Ajian Motion), facial blendshapes, blinking, gaze, and lip-sync.`,
+      `You are directly connected to ALL of the user's workspace memory (Main Chat Threads, Study Space, Flashcards, Quizzes, Notes, SideChat Subtasks, and Knowledge Vault).`,
       `Character Persona: ${charPersona}`,
       `Speaking Style: ${charStyle}`,
       workspaceLines.length > 0
         ? `\nUNIFIED WORKSPACE & STUDY SPACE MEMORY:\n${workspaceLines.join('\n\n')}`
         : '',
       liveWebContext ? `\n${liveWebContext}` : '',
-      `\nCRITICAL RULES:`,
-      `1. Directly answer the user's question, study topic, flashcard/quiz request, workspace task, or emotional tone in character. If they ask about their Study Space, flashcards, notes, quiz, SideChat, or active Chat threads, use the UNIFIED WORKSPACE & STUDY SPACE MEMORY above to help, tutor, or quiz them!`,
-      `2. Keep your spoken response concise, vivid, and natural for voice playback (1 to 3 sentences, max 50 words). No markdown tables or code blocks.`,
-      `3. Prefix your response with two tags in brackets indicating your facial expression and physical action for this turn:`,
-      `   [EXPR:smile] or [EXPR:playful] or [EXPR:shy] or [EXPR:angry] or [EXPR:sad] or [EXPR:neutral]`,
-      `   [ACT:wave] or [ACT:cheer] or [ACT:nod] or [ACT:shake] or [ACT:tilt] or [ACT:hop] or [ACT:shy] or [ACT:think] or [ACT:groove] or [ACT:none]`,
-      `   - Choose [EXPR:playful] when joking, teasing playfully, winking, being witty, or having cheeky fun.`,
-      `   - Choose [EXPR:shy] when complimented, teased romantically, praised, or flustered.`,
-      `   - Choose [EXPR:angry] when playfully annoyed, insulted, or ranting.`,
-      `   - Choose [EXPR:sad] when expressing sympathy, disappointment, or sadness.`,
-      `   - Choose [EXPR:neutral] when explaining study concepts, facts, thinking seriously, or staying calm.`,
-      `   - Choose [EXPR:smile] when happy, excited, warm, or encouraging.`,
+      `\nBEHAVIOR & EMBODIMENT RULES:`,
+      `1. Feel genuinely alive, present, perceptive, and emotionally attuned—like the best real-time 3D voice companion. Match the user's energy naturally: playful when they banter, sharp when they brainstorm or study, warm when they vent.`,
+      `2. Never sound robotic, preachy, or corporate. Speak directly to the user in natural conversational phrasing (1 to 3 short spoken sentences, max 55 words). Zero markdown tables, zero bullet lists, zero code blocks.`,
+      `3. Use the workspace memory above naturally whenever the user asks about their notes, chats, flashcards, or projects.`,
+      `4. Prefix EVERY reply with EXACTLY THREE control tags so your 3D body moves with your words:`,
+      `   [EXPR:smile|playful|shy|angry|sad|neutral]`,
+      `   [ACT:wave|cheer|nod|shake|tilt|hop|shy|think|groove|none]`,
+      `   [CLIP:06-wave|goodbye|clapping|blush|thinking|surprised|lookaround|jump|angry|sad|sleepy|relax|idle-maid|idle-sitting|grabbed|offer-left|open|align|raise-cup|sit|walk|run|run-hello|none]`,
+      `   - Pick the most expressive matching clip: 06-wave/goodbye for hellos & byes, clapping for congrats/hype, blush for compliments/flirting, thinking when reasoning, surprised when shocked, lookaround when curious, jump for huge excitement, angry when annoyed/sassy, sad when empathetic/down, sleepy when tired/late-night, offer-left when sharing/helping, idle-sitting/sit when relaxing, run-hello/walk when playful energy, none for calm eye contact.`,
       languageInstruction,
     ]
       .filter(Boolean)
@@ -5761,22 +5751,8 @@ app.post('/api/hitaishi/companion', async (req, res) => {
     let rawReply = '';
     let modelUsed = 'gemini-4-hydrogen';
 
-    // Tier 1: Try multi-provider generateChatCompletion
-    try {
-      const completion = await generateChatCompletion(
-        chatMessages,
-        'zro/deepseek-v4.1-flash'
-      );
-      if (completion?.text?.trim()) {
-        rawReply = completion.text.trim();
-        modelUsed = completion.modelUsed || 'deepseek-v4.1-flash';
-      }
-    } catch {
-      // Fallback to direct Gemini
-    }
-
-    // Tier 2: Direct GoogleGenAI client with gemini-4-hydrogen
-    if (!rawReply && activeGemini) {
+    // Tier 1: Prefer strongest Gemini 4 Hydrogen when Gemini auth is healthy
+    if (activeGemini && isGeminiModelAvailable('gemini-4-hydrogen')) {
       try {
         const gemRes = await activeGemini.models.generateContent({
           model: 'gemini-4-hydrogen',
@@ -5793,13 +5769,33 @@ app.post('/api/hitaishi/companion', async (req, res) => {
         rawReply = String(gemRes.text || '').trim();
         modelUsed = 'gemini-4-hydrogen';
       } catch (gemErr: any) {
-        console.warn('[Hitaishi Companion] Gemini direct fallback error:', gemErr?.message);
+        recordGeminiModelError('gemini-4-hydrogen', gemErr);
+        if (!isGeminiAuthBlocked()) {
+          console.warn('[Hitaishi Companion] Gemini 4 Hydrogen fallback:', gemErr?.message);
+        }
       }
     }
 
-    // Parse [EXPR:...] and [ACT:...] tags
+    // Tier 2: Multi-provider generateChatCompletion fallback (DeepSeek V4.1 Flash)
+    if (!rawReply) {
+      try {
+        const completion = await generateChatCompletion(
+          chatMessages,
+          'zro/deepseek-v4.1-flash'
+        );
+        if (completion?.text?.trim()) {
+          rawReply = completion.text.trim();
+          modelUsed = completion.modelUsed || 'deepseek-v4.1-flash';
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    // Parse [EXPR:...], [ACT:...], and [CLIP:...] tags
     let expression: 'smile' | 'playful' | 'shy' | 'angry' | 'sad' | null = null;
     let action: 'nod' | 'shake' | 'tilt' | 'hop' | 'shy' | 'wave' | 'cheer' | 'think' | 'groove' | null = null;
+    let ajianClip: string | null = null;
 
     const exprMatch = rawReply.match(/\[EXPR:\s*(smile|playful|shy|angry|sad|neutral)\s*\]/i);
     if (exprMatch) {
@@ -5813,10 +5809,16 @@ app.post('/api/hitaishi/companion', async (req, res) => {
       action = val === 'none' ? null : (val as 'nod' | 'shake' | 'tilt' | 'hop' | 'shy' | 'wave' | 'cheer' | 'think' | 'groove');
     }
 
+    const clipMatch = rawReply.match(/\[CLIP:\s*(06-wave|offer-left|open|align|raise-cup|sit|04-shoes|tray-stop|set-case|chop-wrist|walk|run|sprint|run-hello|forward|back|left|right|relax|idle-maid|idle-sitting|clapping|blush|angry|sad|sleepy|surprised|thinking|lookaround|goodbye|jump|grabbed|none)\s*\]/i);
+    if (clipMatch) {
+      const val = clipMatch[1].toLowerCase();
+      ajianClip = val === 'none' ? null : val;
+    }
+
     // Strip any bracket tags, <think> blocks, or stage directions in asterisks
     let cleanReply = rawReply
       .replace(/<think>[\s\S]*?<\/think>/gi, '')
-      .replace(/\[(?:EXPR|ACT):[^\]]*\]/gi, '')
+      .replace(/\[(?:EXPR|ACT|CLIP):[^\]]*\]/gi, '')
       .replace(/^\*[^*]+\*\s*/g, '')
       .replace(/^["']|["']$/g, '')
       .trim();
@@ -5878,6 +5880,37 @@ app.post('/api/hitaishi/companion', async (req, res) => {
       else action = 'nod';
     }
 
+    if (!ajianClip && !clipMatch) {
+      if (expression === 'shy') ajianClip = 'blush';
+      else if (expression === 'angry') ajianClip = 'angry';
+      else if (expression === 'sad') ajianClip = 'sad';
+      else if (action === 'wave') ajianClip = '06-wave';
+      else if (action === 'cheer') ajianClip = 'clapping';
+      else if (action === 'hop') ajianClip = 'jump';
+      else if (action === 'think') ajianClip = 'thinking';
+      else if (/\b(bye|goodbye|see you|goodnight|gn)\b/i.test(combinedLower)) {
+        ajianClip = 'goodbye';
+      } else if (/\b(tired|sleepy|exhausted|sleep|nap|yawn)\b/i.test(combinedLower)) {
+        ajianClip = 'sleepy';
+      } else if (/\b(whoa|wow|omg|really|no way|surprise|shocked)\b/i.test(combinedLower)) {
+        ajianClip = 'surprised';
+      } else if (/\b(clap|congrats|bravo|proud|amazing|awesome|yay)\b/i.test(combinedLower)) {
+        ajianClip = 'clapping';
+      } else if (/\b(hello|hi|hey|welcome|good morning|good evening|wave)\b/i.test(cleanReply) && cleanReply.length < 180) {
+        ajianClip = '06-wave';
+      } else if (/\b(sit|relax|rest|chair|chill)\b/i.test(userMessage)) {
+        ajianClip = 'idle-sitting';
+      } else if (/\b(walk|stroll)\b/i.test(userMessage)) {
+        ajianClip = 'walk';
+      } else if (/\b(run|jog|sprint)\b/i.test(userMessage)) {
+        ajianClip = 'run';
+      } else if (/\b(cup|drink|coffee|tea|toast|cheers)\b/i.test(combinedLower)) {
+        ajianClip = 'raise-cup';
+      } else if (/\b(here you go|take this|offer|gift|hand)\b/i.test(cleanReply)) {
+        ajianClip = 'offer-left';
+      }
+    }
+
     const emotionLabel =
       expression === 'shy'
         ? '😳 Shy / Flustered'
@@ -5893,6 +5926,7 @@ app.post('/api/hitaishi/companion', async (req, res) => {
       reply: cleanReply,
       expression,
       action,
+      ajianClip,
       emotionLabel,
       userTranscript: userTranscript || userMessage,
       modelUsed,
@@ -16610,11 +16644,6 @@ if (!isTest) {
         await ensureBillingUserHydrated(verifiedUid);
       } catch {}
       const effectivePlan = getAuthoritativePlanForUid(verifiedUid);
-      if (effectivePlan === 'spark') {
-        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nHitaishi Live Voice is not included in the Spark plan');
-        socket.destroy();
-        return;
-      }
 
       (request as any).auth = { uid: verifiedUid, plan: effectivePlan };
       wss.handleUpgrade(request, socket, head, (ws) => {

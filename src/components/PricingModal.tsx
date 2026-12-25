@@ -198,7 +198,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose, ini
       amount: isIN ? (billingCycle === 'annual' ? 79 : 99) : (billingCycle === 'annual' ? 2 : 3),
       billingText: billingCycle === 'annual' ? (isIN ? 'Billed ₹949 yearly + GST' : 'Billed $29 yearly ($2.42/mo)') : 'Billed monthly, cancel anytime',
       idleLabel: currentPlan === 'fire' ? 'Switch to Spark' : 'Upgrade to Spark', doneLabel: "You're on Spark",
-      feats: ['1,500 prompts / day', '250 file uploads / day', '750 web searches / day', '100 Deep Research runs / day', '200 Study sessions / day', 'Spark Reasoning & Vision Models'],
+      feats: ['1,500 prompts / day', '250 file uploads / day', '750 web searches / day', '100 Deep Research runs / day', '200 Study sessions / day', 'Hitaishi Live Voice & 3D Companion (1,500 turns/day)', 'Spark Reasoning & Vision Models'],
       featCls: isDark ? 'text-zinc-200' : 'text-zinc-800',
     },
     {

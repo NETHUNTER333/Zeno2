@@ -1520,30 +1520,14 @@ export async function verifyHitaishiRateLimitAndQuota(
   const maxPerMin =
     snapshot.plan === 'fire'
       ? 120
+      : snapshot.plan === 'spark'
+      ? 60
       : uid
       ? HITAISHI_AUTH_MAX_PER_MIN
       : HITAISHI_UNAUTH_MAX_PER_MIN;
   const dailyUsed = snapshot.messagesUsed;
   const dailyLimit = snapshot.limits.messageLimit;
   const dailyRemaining = Math.max(0, dailyLimit - dailyUsed);
-
-  if (snapshot.plan === 'spark') {
-    return {
-      allowed: false,
-      hitaishiAllowed: false,
-      code: 'hitaishi/not_in_spark_plan',
-      limitPerMinute: 0,
-      remainingPerMinute: 0,
-      resetAtMs: Date.now() + HITAISHI_WINDOW_MS,
-      retryAfterSec: 0,
-      dailyUsed,
-      dailyLimit: 0,
-      dailyRemaining: 0,
-      plan: 'spark',
-      message:
-        'Hitaishi Live 3D Voice Companion is not included in the Spark plan. Upgrade to Fire Unlimited ($9/mo) for unlimited Hitaishi access.',
-    };
-  }
 
   if (!consume) {
     return {
