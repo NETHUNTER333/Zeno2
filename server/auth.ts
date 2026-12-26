@@ -73,6 +73,8 @@ export const OPTIONAL_AUTH_API_ROUTES = [
   '/hitaishi/companion',
   '/hitaishi/status',
   '/hitaishi/create-character',
+  '/hitaishi/stt',
+  '/hitaishi/tts',
   '/summarize',
   '/tts',
   '/smallest/stt',
@@ -203,6 +205,9 @@ export const PUBLIC_API_ROUTES = [
   '/growth/referrals/leaderboard',
   '/legal/audit',
   '/agentmemory/livez',
+  '/hitaishi/voice/models',
+  '/threads/tiktok/resolve',
+  '/threads/tiktok/stream',
 ] as const;
 
 let cachedAdminApp: FirebaseAdminApp | null = null;

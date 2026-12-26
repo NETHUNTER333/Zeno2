@@ -104,7 +104,15 @@ export default defineConfig(() => {
         'thinking-orbs',
         'prismjs',
       ],
-      exclude: ['phonon-tts'],
+      exclude: [
+        'phonon-tts',
+        '@huggingface/transformers',
+        'kokoro-js',
+        'onnxruntime-web',
+        'onnxruntime-node',
+        'phonemizer',
+        'sharp',
+      ],
     },
     worker: {
       format: 'es' as const,
@@ -112,6 +120,13 @@ export default defineConfig(() => {
     build: {
       sourcemap: false,
       rolldownOptions: {
+        external: [
+          '@huggingface/transformers',
+          'kokoro-js',
+          'onnxruntime-node',
+          'onnxruntime-web',
+          'sharp',
+        ],
         output: {
           manualChunks(id: string) {
             if (!id.includes('node_modules')) return undefined;

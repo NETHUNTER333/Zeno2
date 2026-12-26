@@ -157,33 +157,153 @@ function extractMetaContent(html: string, pattern: RegExp): string {
   return m && m[1] ? decodeHtmlEntities(m[1]).trim() : '';
 }
 
+function isCodeOrCssGarbage(text: string): boolean {
+  const s = (text || '').trim();
+  if (!s) return true;
+  // Classic CSS / JS minified signatures
+  if (
+    /(?:body\s*,\s*html|html\s*,\s*body|-webkit-font-smoothing|-moz-osx-font-smoothing|font-family\s*:|display\s*:\s*none|position\s*:\s*absolute|overflow\s*:\s*hidden|z-index\s*:\s*\d|text-size-adjust|rgba\(\s*\d+\s*,\s*\d+|#apps-debug-tracers|\.[a-zA-Z0-9_-]{3,}\{[^}]*\}|@media\s*\(|@keyframes\s+|window\.__|document\.querySelector)/i.test(
+      s
+    )
+  ) {
+    return true;
+  }
+  const braces = (s.match(/[{}]/g) || []).length;
+  const semis = (s.match(/;/g) || []).length;
+  const colons = (s.match(/:/g) || []).length;
+  if (s.length > 60 && (braces >= 4 || (semis >= 4 && colons >= 4 && braces >= 2))) {
+    return true;
+  }
+  // Excessive unbroken non-whitespace token (minified CSS/JS/data URI)
+  if (/[A-Za-z0-9_{}:;.,#()'"-]{90,}/.test(s.replace(/https?:\/\/\S+/g, ''))) {
+    return true;
+  }
+  return false;
+}
+
 function stripHtmlToText(html: string): string {
   return decodeHtmlEntities(
     html
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-      .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+      .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
+      .replace(/<script[\s\S]*?(?:<\/script>|$)/gi, ' ')
+      .replace(/<style[\s\S]*?(?:<\/style>|$)/gi, ' ')
+      .replace(/<noscript[\s\S]*?(?:<\/noscript>|$)/gi, ' ')
+      .replace(/<svg[\s\S]*?(?:<\/svg>|$)/gi, ' ')
+      .replace(/<template[\s\S]*?(?:<\/template>|$)/gi, ' ')
+      .replace(/<iframe[\s\S]*?(?:<\/iframe>|$)/gi, ' ')
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
   ).trim();
 }
 
+function isGoogleNewsWrapperUrl(urlStr: string): boolean {
+  try {
+    const u = new URL(urlStr);
+    const host = u.hostname.toLowerCase();
+    return host === 'news.google.com' || host.endsWith('.news.google.com');
+  } catch {
+    return false;
+  }
+}
+
+async function resolveGoogleNewsArticleUrl(wrapperUrl: string): Promise<string | null> {
+  try {
+    const u = new URL(wrapperUrl);
+    const m = u.pathname.match(/\/(?:rss\/)?articles\/([^/?#]+)/i);
+    if (!m?.[1]) return null;
+    const articleId = m[1];
+
+    // Fetch article page to extract signature (data-n-a-sg) and timestamp (data-n-a-ts)
+    const pageResp = await fetch(`https://news.google.com/articles/${articleId}`, {
+      method: 'GET',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!pageResp.ok) return null;
+    const pageHtml = await pageResp.text();
+    const sgMatch = pageHtml.match(/data-n-a-sg=["']([^"']+)["']/i);
+    const tsMatch = pageHtml.match(/data-n-a-ts=["']([^"']+)["']/i);
+    if (!sgMatch?.[1] || !tsMatch?.[1]) return null;
+
+    const innerPayload = JSON.stringify([
+      'garturlreq',
+      [
+        ['X', 'X', ['X', 'X'], null, null, 1, 1, 'US:en', null, 1, null, null, null, null, null, 0, 1],
+        'X',
+        'X',
+        1,
+        [1, 1, 1],
+        1,
+        1,
+        null,
+        0,
+        0,
+        null,
+        0,
+      ],
+      articleId,
+      Number(tsMatch[1]),
+      sgMatch[1],
+    ]);
+    const body = new URLSearchParams({
+      'f.req': JSON.stringify([[['Fbv4je', innerPayload]]]),
+    });
+
+    const rpcResp = await fetch('https://news.google.com/_/DotsSplashUi/data/batchexecute', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!rpcResp.ok) return null;
+    const rpcText = await rpcResp.text();
+    const stripped = rpcText.replace(/^\)\]\}'\s*/, '');
+    const outer = JSON.parse(stripped);
+    if (!Array.isArray(outer)) return null;
+    for (const row of outer) {
+      if (Array.isArray(row) && row[1] === 'Fbv4je' && typeof row[2] === 'string') {
+        const parsedInner = JSON.parse(row[2]);
+        const realUrl = parsedInner?.[1];
+        if (typeof realUrl === 'string' && /^https?:\/\//i.test(realUrl)) {
+          const check = validateSafePublicUrl(realUrl);
+          if (check.valid && check.url && !isGoogleNewsWrapperUrl(check.url.toString())) {
+            return check.url.toString();
+          }
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 const BOILERPLATE_LINE_RE =
-  /^(advertisement|sponsored|subscribe|sign up|log in|sign in|cookie settings|accept cookies|manage preferences|read more|share this|follow us|related articles|comments|leave a comment|newsletter)$/i;
+  /^(advertisement|sponsored|subscribe|sign up|log in|sign in|cookie settings|accept cookies|manage preferences|read more|share this|follow us|related articles|comments|leave a comment|newsletter|google news)$/i;
 
 function extractReadableArticleMarkdown(html: string): {
   articleMarkdown: string;
   plainText: string;
   readingMinutes: number;
 } {
-  // Remove non-content regions first
+  // Remove non-content regions first (including unclosed trailing tags from truncated responses)
   let scoped = html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
-    .replace(/<template[\s\S]*?<\/template>/gi, ' ')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
+    .replace(/<script[\s\S]*?(?:<\/script>|$)/gi, ' ')
+    .replace(/<style[\s\S]*?(?:<\/style>|$)/gi, ' ')
+    .replace(/<noscript[\s\S]*?(?:<\/noscript>|$)/gi, ' ')
+    .replace(/<svg[\s\S]*?(?:<\/svg>|$)/gi, ' ')
+    .replace(/<template[\s\S]*?(?:<\/template>|$)/gi, ' ')
+    .replace(/<iframe[\s\S]*?(?:<\/iframe>|$)/gi, ' ')
     .replace(/<(nav|footer|aside|form)[\s\S]*?<\/\1>/gi, ' ');
 
   // Prefer <article> or <main> container when substantial
@@ -216,6 +336,7 @@ function extractReadableArticleMarkdown(html: string): {
     const plainCheck = text.replace(/[*`]/g, '').trim();
     if (plainCheck.length < (tag.startsWith('h') ? 4 : 22)) continue;
     if (BOILERPLATE_LINE_RE.test(plainCheck)) continue;
+    if (isCodeOrCssGarbage(plainCheck)) continue;
     const normKey = plainCheck.toLowerCase().slice(0, 120);
     if (seen.has(normKey)) continue;
     seen.add(normKey);
@@ -230,10 +351,10 @@ function extractReadableArticleMarkdown(html: string): {
     if (blocks.join('\n\n').length > 14_000) break;
   }
 
-  // Fallback paragraph split if semantic tags were sparse
+  // Fallback paragraph split if semantic tags were sparse (still strictly filtered)
   if (blocks.length < 2) {
     const fallbackText = stripHtmlToText(candidate);
-    if (fallbackText.length > 60) {
+    if (fallbackText.length > 60 && !isCodeOrCssGarbage(fallbackText)) {
       return {
         articleMarkdown: fallbackText.slice(0, 14_000),
         plainText: fallbackText.slice(0, 14_000),
@@ -466,9 +587,29 @@ export function registerThreadsRoutes(app: Express): void {
     }
 
     // Standard guarded HTML fetch for full readable article, og:title, og:image, author, publishedTime
-    if (title === domain || !image || !articleMarkdown) {
+    let resolvedTargetUrl = targetUrl;
+    if (isGoogleNewsWrapperUrl(resolvedTargetUrl)) {
+      const decoded = await resolveGoogleNewsArticleUrl(resolvedTargetUrl);
+      if (decoded) {
+        resolvedTargetUrl = decoded;
+        try {
+          domain = new URL(decoded).hostname.replace(/^www\./i, '');
+          title = domain;
+        } catch {
+          // ignore
+        }
+      } else {
+        fetchWarning =
+          'This article links through a Google News redirect — tap Open original to read it on the publisher site.';
+      }
+    }
+
+    if (
+      !isGoogleNewsWrapperUrl(resolvedTargetUrl) &&
+      (title === domain || !image || !articleMarkdown)
+    ) {
       try {
-        let currentUrl = targetUrl;
+        let currentUrl = resolvedTargetUrl;
         let response: globalThis.Response | null = null;
         for (let hop = 0; hop < 4; hop++) {
           response = await fetch(currentUrl, {
@@ -494,6 +635,7 @@ export function registerThreadsRoutes(app: Express): void {
               });
             }
             currentUrl = nextCheck.url.toString();
+            resolvedTargetUrl = currentUrl;
             const redirectedVideo = parseVideoUrl(currentUrl);
             if (redirectedVideo && !videoInfo?.embedUrl && !videoInfo?.directVideoUrl) {
               videoInfo = {
@@ -511,29 +653,44 @@ export function registerThreadsRoutes(app: Express): void {
         }
 
         const contentType = response ? (response.headers.get('content-type') || '').toLowerCase() : '';
-        if (response && response.ok && (contentType.includes('text/html') || contentType.includes('text/plain'))) {
-          const rawText = (await response.text()).slice(0, 260_000);
+        const finalIsGoogleNews = isGoogleNewsWrapperUrl(currentUrl);
+        if (
+          !finalIsGoogleNews &&
+          response &&
+          response.ok &&
+          (contentType.includes('text/html') || contentType.includes('text/plain'))
+        ) {
+          const rawText = (await response.text()).slice(0, 650_000);
           if (contentType.includes('text/html')) {
             if (title === domain) {
-              title =
+              const extractedTitle =
                 extractMetaContent(rawText, /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+name=["']twitter:title["'][^>]+content=["']([^"']+)["']/i) ||
                 extractMetaContent(rawText, /<title[^>]*>([^<]+)<\/title>/i) ||
                 domain;
+              if (extractedTitle.toLowerCase() !== 'google news') {
+                title = extractedTitle;
+              }
             }
             if (!description) {
-              description =
+              const rawDesc =
                 extractMetaContent(rawText, /<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
                 '';
+              if (rawDesc && !isCodeOrCssGarbage(rawDesc)) {
+                description = rawDesc;
+              }
             }
             if (!siteName) {
-              siteName = extractMetaContent(
+              const rawSite = extractMetaContent(
                 rawText,
                 /<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i
               );
+              if (rawSite && rawSite.toLowerCase() !== 'google news') {
+                siteName = rawSite;
+              }
             }
             if (!author) {
               author =
@@ -552,7 +709,7 @@ export function registerThreadsRoutes(app: Express): void {
                 extractMetaContent(rawText, /<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image(?::secure_url)?["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+name=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i);
-              if (rawImg) {
+              if (rawImg && !/lh3\.googleusercontent\.com\/J6_coFbogxhRI9iM864NL_liGXvsQp2AupsKei7z0cNNfDvGUmWUy20nuUhkreqyrpY/i.test(rawImg)) {
                 try {
                   const resolved = new URL(rawImg, currentUrl);
                   if (resolved.protocol === 'https:' || resolved.protocol === 'http:') {
@@ -587,12 +744,14 @@ export function registerThreadsRoutes(app: Express): void {
             }
             if (!articleMarkdown) {
               const extracted = extractReadableArticleMarkdown(rawText);
-              articleMarkdown = extracted.articleMarkdown;
-              bodySnippet = extracted.plainText.slice(0, 5000);
-              readingMinutes = extracted.readingMinutes;
+              if (extracted.articleMarkdown && !isCodeOrCssGarbage(extracted.articleMarkdown)) {
+                articleMarkdown = extracted.articleMarkdown;
+                bodySnippet = extracted.plainText.slice(0, 5000);
+                readingMinutes = extracted.readingMinutes;
+              }
             }
           } else {
-            if (!articleMarkdown) {
+            if (!articleMarkdown && !isCodeOrCssGarbage(rawText)) {
               const trimmed = rawText.trim().slice(0, 14_000);
               articleMarkdown = trimmed;
               bodySnippet = trimmed.slice(0, 5000);
@@ -602,6 +761,9 @@ export function registerThreadsRoutes(app: Express): void {
               }
             }
           }
+        } else if (finalIsGoogleNews) {
+          fetchWarning =
+            'This article redirects through Google News — tap Open original to read it on the publisher site.';
         } else if (!videoInfo) {
           fetchWarning = response
             ? `Publisher returned HTTP ${response.status} — showing available excerpt.`
@@ -663,7 +825,7 @@ export function registerThreadsRoutes(app: Express): void {
 
     return res.json({
       ok: true,
-      url: targetUrl,
+      url: resolvedTargetUrl,
       domain,
       siteName: siteName || undefined,
       author: author || undefined,
@@ -1054,5 +1216,268 @@ export function registerThreadsRoutes(app: Express): void {
         isDefault: Boolean(f.isDefault),
       })),
     });
+  });
+
+  // 7. TikTok playable MP4 resolver (supports standard /video/, /photo/, and vm/vt short links)
+  const tikTokResolveCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      payload: {
+        ok: true;
+        url: string;
+        directVideoUrl?: string;
+        streamProxyUrl?: string;
+        embedUrl?: string;
+        thumbnailUrl?: string;
+        author?: string;
+        title?: string;
+        duration?: string;
+      };
+    }
+  >();
+
+  const isAllowedTikTokPageHost = (hostname: string) => {
+    const h = hostname.toLowerCase().replace(/^www\./, '');
+    return h === 'tiktok.com' || h.endsWith('.tiktok.com') || h === 'vm.tiktok.com' || h === 'vt.tiktok.com';
+  };
+
+  const isAllowedTikTokCdnHost = (hostname: string) => {
+    const h = hostname.toLowerCase();
+    return (
+      h === 'tikwm.com' ||
+      h.endsWith('.tikwm.com') ||
+      h.endsWith('.tiktokcdn.com') ||
+      h.endsWith('.tiktokcdn-us.com') ||
+      h.endsWith('.tiktokcdn-eu.com') ||
+      h.endsWith('.tiktokv.com') ||
+      h.endsWith('.tiktok.com') ||
+      h.endsWith('.ibytedtos.com') ||
+      h.endsWith('.muscdn.com') ||
+      h.endsWith('.byteoversea.com')
+    );
+  };
+
+  app.get('/api/threads/tiktok/resolve', async (req: Request, res: Response) => {
+    const rawUrl = String(req.query?.url || '').trim();
+    if (!rawUrl) {
+      return res.status(400).json({ ok: false, error: 'Missing TikTok URL' });
+    }
+
+    let safeParsedUrl: URL;
+    try {
+      safeParsedUrl = await validateSafePublicUrl(rawUrl);
+    } catch {
+      return res.status(400).json({ ok: false, error: 'Invalid TikTok URL' });
+    }
+    if (!isAllowedTikTokPageHost(safeParsedUrl.hostname)) {
+      return res.status(400).json({ ok: false, error: 'URL must be a TikTok link' });
+    }
+
+    const cacheKey = safeParsedUrl.toString();
+    const cached = tikTokResolveCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json(cached.payload);
+    }
+
+    let resolvedPageUrl = cacheKey;
+    let videoIdMatch = resolvedPageUrl.match(/\/(?:video|photo)\/(\d+)/);
+    let directVideoUrl: string | undefined;
+    let thumbnailUrl: string | undefined;
+    let author: string | undefined;
+    let title: string | undefined;
+    let duration: string | undefined;
+
+    // Tier A: TikWM Fast MP4 API (returns CDN play MP4 with CORS & metadata)
+    try {
+      const tikwmRes = await fetch(`https://www.tikwm.com/api/?url=${encodeURIComponent(resolvedPageUrl)}`, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (tikwmRes.ok) {
+        const j: any = await tikwmRes.json().catch(() => null);
+        const d = j?.data;
+        if (d && (typeof d.play === 'string' || typeof d.hdplay === 'string')) {
+          directVideoUrl = (typeof d.play === 'string' && d.play) || (typeof d.hdplay === 'string' && d.hdplay) || undefined;
+          thumbnailUrl = typeof d.cover === 'string' ? d.cover : typeof d.origin_cover === 'string' ? d.origin_cover : undefined;
+          author = d.author?.unique_id ? `@${d.author.unique_id}` : d.author?.nickname || undefined;
+          title = typeof d.title === 'string' && d.title.trim() ? d.title.trim() : undefined;
+          if (typeof d.duration === 'number' && d.duration > 0) {
+            duration = formatDurationSeconds(d.duration);
+          }
+          if (typeof d.id === 'string' && /^\d+$/.test(d.id) && !videoIdMatch) {
+            resolvedPageUrl = `https://www.tiktok.com/@${d.author?.unique_id || 'tiktok'}/video/${d.id}`;
+            videoIdMatch = resolvedPageUrl.match(/\/(?:video|photo)\/(\d+)/);
+          }
+        }
+      }
+    } catch {
+      // Fall through to direct TikTok HTML + oEmbed
+    }
+
+    // Tier B: Direct TikTok HTML rehydration + short-link redirect resolution
+    if (!directVideoUrl) {
+      try {
+        const htmlRes = await fetch(resolvedPageUrl, {
+          redirect: 'follow',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (htmlRes.url && isAllowedTikTokPageHost(new URL(htmlRes.url).hostname)) {
+          resolvedPageUrl = htmlRes.url;
+          videoIdMatch = resolvedPageUrl.match(/\/(?:video|photo)\/(\d+)/);
+        }
+        const html = await htmlRes.text();
+        const univMatch = html.match(/<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/i);
+        if (univMatch?.[1]) {
+          try {
+            const univ = JSON.parse(univMatch[1]);
+            const itemStruct =
+              univ?.['__DEFAULT_SCOPE__']?.['webapp.video-detail']?.itemInfo?.itemStruct ||
+              univ?.['__DEFAULT_SCOPE__']?.['webapp.reflow.video.detail']?.itemInfo?.itemStruct;
+            const playAddr = itemStruct?.video?.playAddr || itemStruct?.video?.downloadAddr;
+            if (typeof playAddr === 'string' && playAddr.startsWith('http')) {
+              directVideoUrl = playAddr;
+            }
+            if (!thumbnailUrl && typeof itemStruct?.video?.cover === 'string') {
+              thumbnailUrl = itemStruct.video.cover;
+            }
+            if (!author && itemStruct?.author?.uniqueId) {
+              author = `@${itemStruct.author.uniqueId}`;
+            }
+            if (!title && typeof itemStruct?.desc === 'string') {
+              title = itemStruct.desc;
+            }
+            if (!duration && typeof itemStruct?.video?.duration === 'number') {
+              duration = formatDurationSeconds(itemStruct.video.duration);
+            }
+          } catch {}
+        }
+      } catch {}
+    }
+
+    // Tier C: Official TikTok oEmbed for thumbnail/author/title enrichment
+    if (!thumbnailUrl || !author) {
+      try {
+        const oeRes = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(resolvedPageUrl)}`, {
+          signal: AbortSignal.timeout(4500),
+        });
+        if (oeRes.ok) {
+          const oe: any = await oeRes.json().catch(() => null);
+          if (oe) {
+            if (!thumbnailUrl && typeof oe.thumbnail_url === 'string') thumbnailUrl = oe.thumbnail_url;
+            if (!author && typeof oe.author_name === 'string') author = oe.author_name;
+            if (!title && typeof oe.title === 'string') title = oe.title;
+          }
+        }
+      } catch {}
+    }
+
+    const videoId = videoIdMatch?.[1];
+    const embedUrl = videoId
+      ? `https://www.tiktok.com/player/v1/${encodeURIComponent(videoId)}?music_info=1&description=1&rel=0`
+      : parseVideoUrl(resolvedPageUrl)?.embedUrl;
+
+    let streamProxyUrl: string | undefined;
+    if (directVideoUrl) {
+      try {
+        const cdnParsed = new URL(directVideoUrl);
+        if (isAllowedTikTokCdnHost(cdnParsed.hostname)) {
+          streamProxyUrl = `/api/threads/tiktok/stream?url=${encodeURIComponent(directVideoUrl)}`;
+        }
+      } catch {}
+    }
+
+    const payload = {
+      ok: true as const,
+      url: resolvedPageUrl,
+      directVideoUrl,
+      streamProxyUrl,
+      embedUrl,
+      thumbnailUrl,
+      author,
+      title,
+      duration,
+    };
+
+    tikTokResolveCache.set(cacheKey, {
+      expiresAt: Date.now() + 15 * 60_000,
+      payload,
+    });
+    if (tikTokResolveCache.size > 250) {
+      const oldestKey = tikTokResolveCache.keys().next().value;
+      if (oldestKey) tikTokResolveCache.delete(oldestKey);
+    }
+
+    return res.json(payload);
+  });
+
+  // 8. Range-capable TikTok MP4 CDN proxy for mobile/browser playback where hotlinking blocks Referer
+  app.get('/api/threads/tiktok/stream', async (req: Request, res: Response) => {
+    const mediaUrl = String(req.query?.url || '').trim();
+    if (!mediaUrl) {
+      return res.status(400).json({ error: 'Missing url query parameter' });
+    }
+
+    let safeMediaUrl: URL;
+    try {
+      safeMediaUrl = await validateSafePublicUrl(mediaUrl);
+    } catch {
+      return res.status(400).json({ error: 'Blocked or invalid media URL' });
+    }
+    if (!isAllowedTikTokCdnHost(safeMediaUrl.hostname)) {
+      return res.status(403).json({ error: 'Host not in TikTok CDN allowlist' });
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Referer: 'https://www.tiktok.com/',
+      };
+      const rangeHeader = req.headers.range;
+      if (typeof rangeHeader === 'string' && rangeHeader.trim()) {
+        headers.Range = rangeHeader;
+      }
+
+      const upstream = await fetch(safeMediaUrl.toString(), {
+        headers,
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!upstream.ok && upstream.status !== 206) {
+        return res.status(upstream.status).end();
+      }
+
+      res.status(upstream.status);
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
+      res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+      const contentLen = upstream.headers.get('content-length');
+      if (contentLen) res.setHeader('Content-Length', contentLen);
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+
+      if (upstream.body) {
+        const { Readable } = await import('node:stream');
+        const nodeStream = Readable.fromWeb(upstream.body as any);
+        nodeStream.on('error', () => {
+          if (!res.writableEnded) res.end();
+        });
+        return nodeStream.pipe(res);
+      }
+      const arrBuf = await upstream.arrayBuffer();
+      return res.send(Buffer.from(arrBuf));
+    } catch {
+      return res.status(502).json({ error: 'TikTok stream proxy failed' });
+    }
   });
 }

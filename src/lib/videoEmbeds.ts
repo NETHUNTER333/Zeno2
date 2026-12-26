@@ -94,6 +94,8 @@ export function buildEmbedUrlWithTheme(
       if (autoplay) u.searchParams.set('autoplay', '1');
     } else if (platform === 'vimeo') {
       if (autoplay) u.searchParams.set('autoplay', '1');
+    } else if (platform === 'tiktok') {
+      u.searchParams.set('autoplay', autoplay ? '1' : '0');
     } else if (platform === 'reddit' || platform === 'x') {
       u.searchParams.set('theme', isDark ? 'dark' : 'light');
     } else if (platform === 'twitch' && typeof window !== 'undefined') {
@@ -285,21 +287,21 @@ export function parseVideoUrl(rawUrl: string): ParsedVideoEmbed | null {
     }
   }
 
-  // TikTok
-  if (host === 'tiktok.com') {
-    const ttMatch = path.match(/\/video\/(\d+)/);
-    if (ttMatch?.[1]) {
-      const id = ttMatch[1];
-      return {
-        platform: 'tiktok',
-        platformLabel: 'TikTok',
-        originalUrl: full,
-        videoId: id,
-        embedUrl: `https://www.tiktok.com/embed/v2/${encodeURIComponent(id)}`,
-        aspectRatio: '9/16',
-        isLikelyVideo: true,
-      };
-    }
+  // TikTok (standard /video/, /photo/, plus vm.tiktok.com / vt.tiktok.com short links)
+  if (host === 'tiktok.com' || host === 'vm.tiktok.com' || host === 'vt.tiktok.com') {
+    const ttMatch = path.match(/\/(?:video|photo)\/(\d+)/);
+    const id = ttMatch?.[1];
+    return {
+      platform: 'tiktok',
+      platformLabel: 'TikTok',
+      originalUrl: full,
+      videoId: id,
+      embedUrl: id
+        ? `https://www.tiktok.com/player/v1/${encodeURIComponent(id)}?music_info=1&description=1&rel=0`
+        : undefined,
+      aspectRatio: '9/16',
+      isLikelyVideo: true,
+    };
   }
 
   // Vimeo

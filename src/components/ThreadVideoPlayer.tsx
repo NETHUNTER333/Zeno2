@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Bookmark, ExternalLink, MessageSquare, Play, Video } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Bookmark, ExternalLink, Loader2, MessageSquare, Play, Video } from 'lucide-react';
 import { buildEmbedUrlWithTheme, parseVideoUrl, type ThreadVideoInfo } from '@/lib/videoEmbeds';
 import { cn } from '@/lib/utils';
 
@@ -15,6 +15,15 @@ interface ThreadVideoPlayerProps {
   onDiscuss?: () => void;
   onBookmark?: () => void;
   showActions?: boolean;
+}
+
+interface TikTokResolvedMedia {
+  directVideoUrl?: string;
+  streamProxyUrl?: string;
+  embedUrl?: string;
+  thumbnailUrl?: string;
+  author?: string;
+  duration?: string;
 }
 
 /**
@@ -35,32 +44,92 @@ export const ThreadVideoPlayer: React.FC<ThreadVideoPlayerProps> = ({
   showActions = true,
 }) => {
   const [isPlaying, setIsPlaying] = useState(autoExpand);
-  const [nativeError, setNativeError] = useState(false);
+  const [nativeStage, setNativeStage] = useState<'primary' | 'proxy' | 'failed'>('primary');
+  const [isResolvingTikTok, setIsResolvingTikTok] = useState(false);
+  const [tikTokMedia, setTikTokMedia] = useState<TikTokResolvedMedia | null>(null);
+  const tikTokResolveAttemptedRef = useRef(false);
+
+  const parsedUrl = useMemo(() => parseVideoUrl(url), [url]);
+  const basePlatform = video?.platform || parsedUrl?.platform || 'generic';
+  const baseDirectUrl = video?.directVideoUrl || parsedUrl?.directVideoUrl;
+
+  const resolveTikTokMedia = async (): Promise<TikTokResolvedMedia | null> => {
+    if (tikTokMedia) return tikTokMedia;
+    if (tikTokResolveAttemptedRef.current) return null;
+    tikTokResolveAttemptedRef.current = true;
+    setIsResolvingTikTok(true);
+    try {
+      const res = await fetch(`/api/threads/tiktok/resolve?url=${encodeURIComponent(url)}`);
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      if (data?.ok) {
+        const next: TikTokResolvedMedia = {
+          directVideoUrl: typeof data.directVideoUrl === 'string' ? data.directVideoUrl : undefined,
+          streamProxyUrl: typeof data.streamProxyUrl === 'string' ? data.streamProxyUrl : undefined,
+          embedUrl: typeof data.embedUrl === 'string' ? data.embedUrl : undefined,
+          thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
+          author: typeof data.author === 'string' ? data.author : undefined,
+          duration: typeof data.duration === 'string' ? data.duration : undefined,
+        };
+        setTikTokMedia(next);
+        return next;
+      }
+    } catch {
+      // Fall back silently to embed player
+    } finally {
+      setIsResolvingTikTok(false);
+    }
+    return null;
+  };
+
+  useEffect(() => {
+    if (autoExpand && basePlatform === 'tiktok' && !baseDirectUrl && !tikTokMedia && !tikTokResolveAttemptedRef.current) {
+      void resolveTikTokMedia();
+    }
+  }, [autoExpand, basePlatform, baseDirectUrl, tikTokMedia]);
 
   const resolved = useMemo(() => {
-    const parsed = parseVideoUrl(url);
-    const platform = video?.platform || parsed?.platform || 'generic';
-    const platformLabel = video?.platformLabel || parsed?.platformLabel || 'Post';
-    const directVideoUrl = video?.directVideoUrl || parsed?.directVideoUrl;
-    const rawEmbed = video?.embedUrl || parsed?.embedUrl;
+    const platform = basePlatform;
+    const platformLabel = video?.platformLabel || parsedUrl?.platformLabel || 'Post';
+    const primaryVideoUrl = baseDirectUrl || tikTokMedia?.directVideoUrl;
+    const proxyVideoUrl = tikTokMedia?.streamProxyUrl;
+    const activeNativeUrl =
+      nativeStage === 'primary'
+        ? primaryVideoUrl || proxyVideoUrl
+        : nativeStage === 'proxy'
+          ? proxyVideoUrl
+          : undefined;
+    const rawEmbed = tikTokMedia?.embedUrl || video?.embedUrl || parsedUrl?.embedUrl;
     const embedUrl = buildEmbedUrlWithTheme(rawEmbed, platform, isDark, isPlaying && !autoExpand);
-    const aspectRatio = video?.aspectRatio || parsed?.aspectRatio || '16/9';
-    const poster = thumbnailUrl || video?.thumbnailUrl;
+    const aspectRatio = video?.aspectRatio || parsedUrl?.aspectRatio || '16/9';
+    const poster = thumbnailUrl || video?.thumbnailUrl || tikTokMedia?.thumbnailUrl;
     return {
       platform,
       platformLabel,
-      directVideoUrl,
+      activeNativeUrl,
+      hasProxyFallback: Boolean(proxyVideoUrl && nativeStage === 'primary' && primaryVideoUrl !== proxyVideoUrl),
       embedUrl,
       aspectRatio,
       poster,
-      duration: video?.duration,
-      author: video?.author,
+      duration: video?.duration || tikTokMedia?.duration,
+      author: video?.author || tikTokMedia?.author,
     };
-  }, [url, video, thumbnailUrl, isDark, isPlaying, autoExpand]);
+  }, [
+    basePlatform,
+    baseDirectUrl,
+    video,
+    parsedUrl,
+    tikTokMedia,
+    nativeStage,
+    thumbnailUrl,
+    isDark,
+    isPlaying,
+    autoExpand,
+  ]);
 
-  const canPlayNative = Boolean(resolved.directVideoUrl) && !nativeError;
+  const canPlayNative = Boolean(resolved.activeNativeUrl) && nativeStage !== 'failed';
   const canPlayEmbed = Boolean(resolved.embedUrl);
-  const hasAnyPlayer = canPlayNative || canPlayEmbed;
+  const hasAnyPlayer = canPlayNative || canPlayEmbed || resolved.platform === 'tiktok';
 
   const isVertical = resolved.aspectRatio === '9/16';
   const isPortrait = resolved.aspectRatio === '4/5';
@@ -73,10 +142,23 @@ export const ThreadVideoPlayer: React.FC<ThreadVideoPlayerProps> = ({
   const aspectClass = compact
     ? 'aspect-video'
     : isVertical
-      ? 'aspect-[9/16] max-h-[460px] mx-auto max-w-[290px]'
+      ? 'aspect-[9/16] max-h-[500px] mx-auto max-w-[310px]'
       : isPortrait
         ? 'aspect-[4/5] max-h-[440px] mx-auto max-w-[360px]'
         : 'aspect-video';
+
+  const handlePlayClick = async () => {
+    if (resolved.platform === 'tiktok' && !baseDirectUrl && !tikTokMedia) {
+      await resolveTikTokMedia();
+      setIsPlaying(true);
+      return;
+    }
+    if (hasAnyPlayer) {
+      setIsPlaying(true);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   return (
     <div
@@ -84,20 +166,27 @@ export const ThreadVideoPlayer: React.FC<ThreadVideoPlayerProps> = ({
       className="w-full space-y-2"
     >
       <div className={containerFrameClass}>
-        {isPlaying && hasAnyPlayer ? (
-          <div className={cn('relative w-full bg-black', isVertical || isPortrait ? 'min-h-[380px] flex items-center justify-center' : aspectClass)}>
+        {isPlaying && (canPlayNative || canPlayEmbed) ? (
+          <div className={cn('relative w-full bg-black', isVertical || isPortrait ? 'min-h-[420px] flex items-center justify-center' : aspectClass)}>
             {canPlayNative ? (
               <video
-                src={resolved.directVideoUrl}
+                key={resolved.activeNativeUrl}
+                src={resolved.activeNativeUrl}
                 poster={resolved.poster}
                 controls
                 playsInline
-                autoPlay={isPlaying && !autoExpand}
-                preload="metadata"
-                onError={() => setNativeError(true)}
+                autoPlay={isPlaying}
+                preload="auto"
+                onError={() => {
+                  if (resolved.hasProxyFallback) {
+                    setNativeStage('proxy');
+                  } else {
+                    setNativeStage('failed');
+                  }
+                }}
                 className={cn(
                   'w-full h-full object-contain bg-black',
-                  isVertical || isPortrait ? 'max-h-[480px]' : 'absolute inset-0'
+                  isVertical || isPortrait ? 'max-h-[520px]' : 'absolute inset-0'
                 )}
               />
             ) : (
@@ -108,11 +197,15 @@ export const ThreadVideoPlayer: React.FC<ThreadVideoPlayerProps> = ({
                 allowFullScreen
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
-                sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox"
+                sandbox={
+                  resolved.platform === 'tiktok'
+                    ? undefined
+                    : 'allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox'
+                }
                 className={cn(
                   'w-full border-0 bg-white dark:bg-[#09090b]',
                   isVertical
-                    ? 'h-[480px] max-w-[340px] mx-auto'
+                    ? 'h-[520px] max-w-[340px] mx-auto'
                     : isPortrait
                       ? 'h-[460px] max-w-[400px] mx-auto'
                       : 'absolute inset-0 h-full'
@@ -123,13 +216,8 @@ export const ThreadVideoPlayer: React.FC<ThreadVideoPlayerProps> = ({
         ) : (
           <button
             type="button"
-            onClick={() => {
-              if (hasAnyPlayer) {
-                setIsPlaying(true);
-              } else {
-                window.open(url, '_blank', 'noopener,noreferrer');
-              }
-            }}
+            onClick={() => void handlePlayClick()}
+            disabled={isResolvingTikTok}
             className={cn(
               'group relative w-full overflow-hidden flex items-center justify-center text-left cursor-pointer',
               aspectClass
@@ -159,20 +247,20 @@ export const ThreadVideoPlayer: React.FC<ThreadVideoPlayerProps> = ({
               </div>
             )}
 
-            {/* Subtle dark scrim for crisp contrast */}
             <div className="absolute inset-0 bg-black/28 group-hover:bg-black/38 transition-colors" />
 
-            {/* Center play circle */}
             <span className="relative z-10 size-12 rounded-full bg-white/92 text-zinc-950 flex items-center justify-center shadow-md transition-transform duration-200 group-hover:scale-105">
-              <Play className="size-5 ml-0.5 fill-zinc-950" strokeWidth={1.5} />
+              {isResolvingTikTok ? (
+                <Loader2 className="size-5 animate-spin text-zinc-950" strokeWidth={2.2} />
+              ) : (
+                <Play className="size-5 ml-0.5 fill-zinc-950" strokeWidth={1.5} />
+              )}
             </span>
 
-            {/* Top-left calm platform label */}
             <span className="absolute top-2.5 left-2.5 z-10 inline-flex items-center px-2.5 py-1 rounded-full bg-black/70 text-white text-[11px] font-semibold backdrop-blur-md">
               {resolved.platformLabel}
             </span>
 
-            {/* Bottom-right duration badge */}
             {resolved.duration && (
               <span className="absolute bottom-2.5 right-2.5 z-10 inline-flex items-center px-2 py-0.5 rounded-full bg-black/75 text-white text-[11px] font-semibold tabular-nums backdrop-blur-md">
                 {resolved.duration}
@@ -182,7 +270,6 @@ export const ThreadVideoPlayer: React.FC<ThreadVideoPlayerProps> = ({
         )}
       </div>
 
-      {/* Clean calm metadata + action strip */}
       {showActions && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
           <div className="flex items-center gap-1.5 min-w-0 text-[11.5px]">

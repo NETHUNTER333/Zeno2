@@ -3064,25 +3064,78 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                   }
                 : readerTarget
             }
+            queue={
+              readerTarget.kind === 'discover'
+                ? discoverItems
+                    .filter((item) => !item.video)
+                    .map((item) => ({
+                      kind: 'discover' as const,
+                      id: item.id,
+                      title: item.title,
+                      url: item.url,
+                      domain: item.domain,
+                      platform: item.platform,
+                      platformLabel: item.platformLabel,
+                      topic: item.topic,
+                      author: item.author,
+                      publishedAt: item.publishedAt,
+                      snippet: item.snippet,
+                      imageUrl: item.thumbnailUrl,
+                      video: item.video,
+                    }))
+                : readerTarget.kind === 'bookmark'
+                  ? bookmarks.map((b) => {
+                      const domain = extractDomain(b.url);
+                      return {
+                        kind: 'bookmark' as const,
+                        id: b.id,
+                        title: b.title,
+                        url: b.url,
+                        domain,
+                        platformLabel: domain,
+                        topic: b.tags?.[0],
+                        publishedAt: b.savedAt || b.updatedAt,
+                        snippet: b.notes || b.text,
+                        summary: b.text,
+                        imageUrl: b.thumbnail,
+                      };
+                    })
+                  : state.entries.map((entry) => ({
+                      kind: 'entry' as const,
+                      id: entry.id,
+                      title: entry.link?.title || entry.text.split('\n')[0].slice(0, 140),
+                      url: entry.link?.url,
+                      domain: entry.link?.domain,
+                      platformLabel: listById.get(entry.listId)?.name || 'Threads',
+                      publishedAt: entry.createdAt,
+                      snippet: entry.link?.summary || entry.link?.description || entry.text,
+                      summary: entry.link?.summary,
+                      imageUrl: entry.link?.image,
+                      entry,
+                    }))
+            }
             isDark={isDark}
             isBookmarked={Boolean(readerTarget.url && bookmarks.some((b) => b.url === readerTarget.url))}
+            isTargetBookmarked={(item) => Boolean(item.url && bookmarks.some((b) => b.url === item.url))}
             selectedModel={activeModel.geminiModel || activeModel.id}
             onClose={() => setReaderTarget(null)}
+            onSelectTarget={(next) => setReaderTarget(next)}
             onNotice={showNotice}
-            onBookmark={() => {
-              if (!readerTarget.url) return;
+            onBookmark={(item) => {
+              const cur = item || readerTarget;
+              if (!cur.url) return;
               void SavedItemsStore.saveItem({
-                title: readerTarget.title,
-                url: readerTarget.url,
-                text: readerTarget.summary || readerTarget.snippet || readerTarget.title,
-                thumbnail: readerTarget.imageUrl,
-                tags: [readerTarget.topic || 'threads', 'reader'],
+                title: cur.title,
+                url: cur.url,
+                text: cur.summary || cur.snippet || cur.title,
+                thumbnail: cur.imageUrl,
+                tags: [cur.topic || 'threads', 'reader'],
               });
               showNotice('Saved to Bookmarks');
             }}
             onReplyEntry={sendReplyTextToEntry}
-            onDiscuss={(customQuestion) => {
-              const cur = readerTarget;
+            onDiscuss={(customQuestion, item) => {
+              const cur = item || readerTarget;
               setReaderTarget(null);
               if (cur.kind === 'entry' && cur.entry) {
                 const freshEntry = state.entries.find((e) => e.id === cur.entry!.id) || cur.entry;

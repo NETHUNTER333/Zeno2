@@ -1,12 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   Bookmark,
+  BookOpen,
   Check,
   Clock,
   Download,
+  FileText,
   MessageCircle,
   Sparkles,
   Type,
@@ -14,10 +17,15 @@ import {
 import { motion } from 'motion/react';
 import { apiFetch } from '@/lib/apiBase';
 import type { ThreadEntry } from '@/lib/distillThreadsStore';
+import {
+  buildEditorialArticle,
+  type ExtractedEditorialData,
+} from '@/lib/editorialArticleAdapter';
 import { getAuthHeaders } from '@/lib/firebase';
 import { EASE_OUT } from '@/lib/motion-tokens';
 import { cn } from '@/lib/utils';
 import type { ThreadVideoInfo } from '@/lib/videoEmbeds';
+import EditorialReader, { type Article } from './EditorialReader';
 import { MathMarkdown } from './MathMarkdown';
 import { ThreadVideoPlayer } from './ThreadVideoPlayer';
 import { Spinner, Thinking } from './ui/loader';
@@ -40,17 +48,7 @@ export interface ThreadsReaderTarget {
   entry?: ThreadEntry;
 }
 
-interface ExtractedArticle {
-  title?: string;
-  domain?: string;
-  siteName?: string;
-  author?: string;
-  publishedTime?: string;
-  readingMinutes?: number;
-  description?: string;
-  excerpt?: string;
-  articleMarkdown?: string;
-  image?: string;
+interface ExtractedArticle extends ExtractedEditorialData {
   summary?: string;
   video?: ThreadVideoInfo;
   warning?: string;
@@ -58,14 +56,40 @@ interface ExtractedArticle {
 
 interface ThreadsReaderViewProps {
   target: ThreadsReaderTarget;
+  queue?: ThreadsReaderTarget[];
   isDark: boolean;
   isBookmarked?: boolean;
+  isTargetBookmarked?: (target: ThreadsReaderTarget) => boolean;
   selectedModel?: string;
   onClose: () => void;
-  onBookmark: () => void;
-  onDiscuss: (customQuestion?: string) => void;
+  onSelectTarget?: (next: ThreadsReaderTarget) => void;
+  onBookmark: (item?: ThreadsReaderTarget) => void;
+  onDiscuss: (customQuestion?: string, item?: ThreadsReaderTarget) => void;
   onReplyEntry?: (entry: ThreadEntry, text: string) => Promise<void>;
   onNotice?: (msg: string) => void;
+}
+
+const LIKES_STORAGE_KEY = 'kinich_editorial_likes_v1';
+
+function readLikedMap(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(LIKES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLikedMap(map: Record<string, boolean>) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LIKES_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 function formatReaderDate(val?: number | string): string {
@@ -93,105 +117,233 @@ function triggerDownload(filename: string, content: string) {
 
 export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
   target,
+  queue,
   isDark,
   isBookmarked = false,
+  isTargetBookmarked,
   selectedModel,
   onClose,
+  onSelectTarget,
   onBookmark,
   onDiscuss,
   onReplyEntry,
   onNotice,
 }) => {
-  const [article, setArticle] = useState<ExtractedArticle | null>(null);
-  const [loadingArticle, setLoadingArticle] = useState<boolean>(Boolean(target.url));
-  const [aiBrief, setAiBrief] = useState<string>(target.summary || target.entry?.link?.summary || '');
+  const [internalTarget, setInternalTarget] = useState<ThreadsReaderTarget>(target);
+  const activeTarget = onSelectTarget ? target : internalTarget;
+
+  const [viewMode, setViewMode] = useState<'magazine' | 'full'>(() =>
+    target.video ? 'full' : 'magazine'
+  );
+  const [extractedById, setExtractedById] = useState<Record<string, ExtractedArticle>>({});
+  const [loadingById, setLoadingById] = useState<Record<string, boolean>>({});
+  const [aiBriefById, setAiBriefById] = useState<Record<string, string>>({});
   const [distilling, setDistilling] = useState(false);
   const [fontMode, setFontMode] = useState<'sans' | 'serif'>('sans');
   const [fontSize, setFontSize] = useState<'sm' | 'md' | 'lg'>('md');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [followUpText, setFollowUpText] = useState('');
   const [followUpBusy, setFollowUpBusy] = useState(false);
+  const [likedMap, setLikedMap] = useState<Record<string, boolean>>(() => readLikedMap());
 
-  // Close with Escape
+  useEffect(() => {
+    setInternalTarget(target);
+  }, [target]);
+
+  // Switch back to full mode if navigating onto a playable video item
+  useEffect(() => {
+    if (activeTarget.video && viewMode === 'magazine') {
+      setViewMode('full');
+    }
+    setHeroImgFailed(false);
+  }, [activeTarget.id, activeTarget.video]);
+
+  // Close with Escape & lock body scroll so underlying page stays still
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [onClose]);
 
-  // Fetch full readable article content immediately on mount when URL exists
-  useEffect(() => {
-    setHeroImgFailed(false);
-    setAiBrief(target.summary || target.entry?.link?.summary || '');
-    if (!target.url) {
-      setArticle(null);
-      setLoadingArticle(false);
-      return;
-    }
+  const effectiveQueue = useMemo(() => {
+    const raw = queue && queue.length > 0 ? queue : [activeTarget];
+    const hasActive = raw.some((item) => item.id === activeTarget.id);
+    return hasActive ? raw : [activeTarget, ...raw];
+  }, [queue, activeTarget]);
 
-    let cancelled = false;
-    setLoadingArticle(true);
-    (async () => {
+  const activeQueueIndex = Math.max(
+    0,
+    effectiveQueue.findIndex((item) => item.id === activeTarget.id)
+  );
+
+  // Fetch readable content for an item into cache
+  const fetchArticleForTarget = useCallback(
+    async (item: ThreadsReaderTarget) => {
+      if (!item.url) return;
+      if (extractedById[item.id] || loadingById[item.id]) return;
+
+      setLoadingById((prev) => ({ ...prev, [item.id]: true }));
       try {
         const headers = await getAuthHeaders();
         const res = await apiFetch('/api/threads/ingest-url', {
           method: 'POST',
           headers: { ...headers, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            url: target.url,
+            url: item.url,
             skipSummary: true,
             selectedModel,
           }),
         });
         const json = await res.json().catch(() => null);
-        if (!cancelled && json?.ok) {
-          setArticle({
-            title: json.title,
-            domain: json.domain,
-            siteName: json.siteName,
-            author: json.author,
-            publishedTime: json.publishedTime,
-            readingMinutes: json.readingMinutes,
-            description: json.description,
-            excerpt: json.excerpt,
-            articleMarkdown: json.articleMarkdown,
-            image: json.image,
-            video: json.video,
-            warning: json.warning,
-          });
+        if (json?.ok) {
+          setExtractedById((prev) => ({
+            ...prev,
+            [item.id]: {
+              url: json.url,
+              title: json.title,
+              domain: json.domain,
+              siteName: json.siteName,
+              author: json.author,
+              publishedTime: json.publishedTime,
+              readingMinutes: json.readingMinutes,
+              description: json.description,
+              excerpt: json.excerpt,
+              articleMarkdown: json.articleMarkdown,
+              image: json.image,
+              video: json.video,
+              warning: json.warning,
+            },
+          }));
         }
       } catch {
         // Keep snippet fallback cleanly
       } finally {
-        if (!cancelled) setLoadingArticle(false);
+        setLoadingById((prev) => ({ ...prev, [item.id]: false }));
       }
-    })();
+    },
+    [extractedById, loadingById, selectedModel]
+  );
 
-    return () => {
-      cancelled = true;
-    };
-  }, [target.id, target.url, target.summary, target.entry?.link?.summary, selectedModel]);
+  // Load active article immediately
+  useEffect(() => {
+    void fetchArticleForTarget(activeTarget);
+  }, [activeTarget.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Prefetch next article in queue once active article finishes loading
+  useEffect(() => {
+    if (effectiveQueue.length <= 1) return;
+    const isLoadingActive = Boolean(loadingById[activeTarget.id]);
+    if (isLoadingActive) return;
+    const nextItem = effectiveQueue[(activeQueueIndex + 1) % effectiveQueue.length];
+    if (nextItem && nextItem.url && !extractedById[nextItem.id] && !loadingById[nextItem.id]) {
+      const timer = window.setTimeout(() => {
+        void fetchArticleForTarget(nextItem);
+      }, 650);
+      return () => window.clearTimeout(timer);
+    }
+  }, [activeQueueIndex, activeTarget.id, effectiveQueue, extractedById, fetchArticleForTarget, loadingById]);
+
+  const article = extractedById[activeTarget.id] || null;
+  const loadingArticle = Boolean(activeTarget.url && !article && loadingById[activeTarget.id]);
+  const aiBrief =
+    aiBriefById[activeTarget.id] ??
+    activeTarget.summary ??
+    activeTarget.entry?.link?.summary ??
+    '';
+
+  const editorialArticles = useMemo<Article[]>(
+    () =>
+      effectiveQueue.map((item) =>
+        buildEditorialArticle(item, extractedById[item.id] || null, isDark)
+      ),
+    [effectiveQueue, extractedById, isDark]
+  );
+
+  const activeBookmarked = isTargetBookmarked ? isTargetBookmarked(activeTarget) : isBookmarked;
+
+  const handleSelectByIndex = useCallback(
+    (nextIndex: number) => {
+      const next = effectiveQueue[nextIndex];
+      if (!next) return;
+      if (onSelectTarget) {
+        onSelectTarget(next);
+      } else {
+        setInternalTarget(next);
+      }
+    },
+    [effectiveQueue, onSelectTarget]
+  );
+
+  const handleToggleLike = useCallback((art: Article, liked: boolean) => {
+    setLikedMap((prev) => {
+      const next = { ...prev, [art.id]: liked };
+      writeLikedMap(next);
+      return next;
+    });
+  }, []);
+
+  const handleShareEditorial = useCallback(
+    (art: Article) => {
+      const item = effectiveQueue.find((t) => t.id === art.id) || activeTarget;
+      const shareUrl = item.url || (typeof window !== 'undefined' ? window.location.href : '');
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && shareUrl) {
+        navigator
+          .share({
+            title: item.title,
+            text: item.snippet || item.title,
+            url: shareUrl,
+          })
+          .catch(() => {
+            // user canceled share sheet
+          });
+        return true;
+      }
+      return false;
+    },
+    [activeTarget, effectiveQueue]
+  );
+
+  const resolvedUrl = article?.url || activeTarget.url;
+  const resolvedTitle =
+    (article?.title && article.title !== article.domain ? article.title : '') ||
+    activeTarget.title;
+  const resolvedDomain = article?.domain || activeTarget.domain || '';
+  const resolvedSource =
+    activeTarget.platformLabel || article?.siteName || resolvedDomain || 'Threads';
+  const resolvedAuthor = article?.author || activeTarget.author || '';
+  const resolvedDate = formatReaderDate(article?.publishedTime || activeTarget.publishedAt);
+  const resolvedHero = article?.image || activeTarget.imageUrl || '';
+  const resolvedVideo = article?.video || activeTarget.video;
+  const resolvedBody = article?.articleMarkdown || activeTarget.snippet || '';
+  const readTime =
+    article?.readingMinutes ||
+    Math.max(1, Math.round((resolvedBody.split(/\s+/).length || 80) / 220));
 
   const handleDistillBrief = async () => {
     if (distilling) return;
     setDistilling(true);
     try {
       const headers = await getAuthHeaders();
-      if (target.url) {
+      if (activeTarget.url) {
         const res = await apiFetch('/api/threads/ingest-url', {
           method: 'POST',
           headers: { ...headers, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            url: target.url,
+            url: activeTarget.url,
             skipSummary: false,
             selectedModel,
           }),
         });
         const json = await res.json().catch(() => null);
         if (json?.ok && json.summary) {
-          setAiBrief(String(json.summary));
+          setAiBriefById((prev) => ({ ...prev, [activeTarget.id]: String(json.summary) }));
           onNotice?.('Distilled key takeaways');
           return;
         }
@@ -205,14 +357,19 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
           engagementStyle: 'invoked',
           listName: 'Reading',
           userMessage: `Give a crisp 3-bullet executive brief of "${resolvedTitle}"${
-            target.url ? ` (${target.url})` : ''
-          }.\nContext: ${(article?.articleMarkdown || target.snippet || target.entry?.text || '').slice(0, 3200)}`,
+            activeTarget.url ? ` (${activeTarget.url})` : ''
+          }.\nContext: ${(
+            article?.articleMarkdown ||
+            activeTarget.snippet ||
+            activeTarget.entry?.text ||
+            ''
+          ).slice(0, 3200)}`,
           selectedModel,
         }),
       });
       const json = await res.json().catch(() => null);
       if (json?.ok && json.reply) {
-        setAiBrief(String(json.reply));
+        setAiBriefById((prev) => ({ ...prev, [activeTarget.id]: String(json.reply) }));
         onNotice?.('Distilled key takeaways');
       }
     } catch {
@@ -225,10 +382,10 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
   const handleSendFollowUp = async () => {
     const q = followUpText.trim();
     if (!q || followUpBusy) return;
-    if (target.entry && onReplyEntry) {
+    if (activeTarget.entry && onReplyEntry) {
       setFollowUpBusy(true);
       try {
-        await onReplyEntry(target.entry, q);
+        await onReplyEntry(activeTarget.entry, q);
         setFollowUpText('');
       } finally {
         setFollowUpBusy(false);
@@ -236,28 +393,15 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
       return;
     }
     setFollowUpText('');
-    onDiscuss(q);
+    onDiscuss(q, activeTarget);
   };
 
-  const resolvedTitle =
-    (article?.title && article.title !== article.domain ? article.title : '') ||
-    target.title;
-  const resolvedDomain = article?.domain || target.domain || '';
-  const resolvedSource =
-    target.platformLabel || article?.siteName || resolvedDomain || 'Threads';
-  const resolvedAuthor = article?.author || target.author || '';
-  const resolvedDate = formatReaderDate(article?.publishedTime || target.publishedAt);
-  const resolvedHero = article?.image || target.imageUrl || '';
-  const resolvedVideo = article?.video || target.video;
-  const resolvedBody = article?.articleMarkdown || target.snippet || '';
-  const readTime = article?.readingMinutes || Math.max(1, Math.round((resolvedBody.split(/\s+/).length || 80) / 220));
-
-  const pageBg = isDark ? 'bg-[#09090b] text-zinc-100' : 'bg-[#ffffff] text-zinc-950';
+  const pageBg = isDark ? 'bg-[#0c0c0d] text-zinc-100' : 'bg-[#ffffff] text-zinc-950';
   const muted = isDark ? 'text-zinc-400' : 'text-zinc-500';
   const surfaceCard = isDark
     ? 'bg-[#121216] border-white/[0.09]'
     : 'bg-zinc-50/90 border-black/[0.08]';
-  const borderCol = isDark ? 'border-white/[0.08]' : 'border-black/[0.07]';
+  const borderCol = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]';
 
   const proseScaleClass =
     fontSize === 'sm'
@@ -278,7 +422,7 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
       '',
       `- **Source**: ${resolvedSource}${resolvedDomain ? ` (${resolvedDomain})` : ''}`,
       resolvedAuthor ? `- **Author**: ${resolvedAuthor}` : '',
-      target.url ? `- **URL**: ${target.url}` : '',
+      activeTarget.url ? `- **URL**: ${activeTarget.url}` : '',
       resolvedDate ? `- **Published**: ${resolvedDate}` : '',
       '',
       aiBrief ? `## Key Takeaways\n\n${aiBrief}\n` : '',
@@ -290,19 +434,19 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
     onNotice?.('Saved article as Markdown');
   };
 
-  return (
+  const content = (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: EASE_OUT } }}
       exit={{ opacity: 0, y: 8, transition: { duration: 0.14 } }}
-      className={cn('fixed inset-0 z-50 flex flex-col overflow-hidden', pageBg)}
+      className={cn('fixed inset-0 z-[90] flex flex-col overflow-hidden', pageBg)}
     >
-      {/* Floating Minimal Reader Header */}
+      {/* Clean Single-Row Reader Header */}
       <header
         className={cn(
-          'shrink-0 h-14 px-3 sm:px-6 border-b flex items-center justify-between gap-2 backdrop-blur-2xl',
+          'shrink-0 h-12 px-3 sm:px-5 border-b flex items-center justify-between gap-2 backdrop-blur-2xl z-20',
           borderCol,
-          isDark ? 'bg-[#09090b]/90' : 'bg-white/92'
+          isDark ? 'bg-[#0c0c0d]/95' : 'bg-white/95'
         )}
       >
         <div className="flex items-center gap-2 min-w-0">
@@ -310,79 +454,153 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
             type="button"
             onClick={onClose}
             className={cn(
-              'inline-flex items-center gap-1.5 h-8.5 px-3 rounded-full border text-[12.5px] font-semibold cursor-pointer transition-colors active:scale-[0.97]',
-              isDark
-                ? 'bg-white/[0.06] border-white/[0.1] text-zinc-100 hover:bg-white/[0.12]'
-                : 'bg-zinc-100 border-black/[0.07] text-zinc-900 hover:bg-zinc-200/80'
+              'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12.5px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0',
+              isDark ? 'text-zinc-200 hover:bg-white/[0.08]' : 'text-zinc-800 hover:bg-zinc-100'
             )}
           >
             <ArrowLeft className="size-3.5" strokeWidth={2.2} />
             <span>Back</span>
           </button>
 
-          <div className={cn('hidden sm:flex items-center gap-1.5 text-[12px] font-semibold truncate', muted)}>
+          <div
+            className={cn(
+              'hidden md:flex items-center gap-1.5 text-[12px] font-medium truncate',
+              muted
+            )}
+          >
             <span className="truncate">{resolvedSource}</span>
-            {resolvedDomain && resolvedDomain !== resolvedSource && (
+            {effectiveQueue.length > 1 && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="truncate">{resolvedDomain}</span>
+                <span className="tabular-nums whitespace-nowrap">
+                  {activeQueueIndex + 1} / {effectiveQueue.length}
+                </span>
               </>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {/* Sans / Serif & Size Cycle */}
+        {/* Mode Switch: Magazine / Full text */}
+        <div
+          className={cn(
+            'flex items-center p-0.5 rounded-lg border shrink-0',
+            borderCol,
+            isDark ? 'bg-white/[0.04]' : 'bg-zinc-100/80'
+          )}
+          role="tablist"
+          aria-label="Reading mode"
+        >
           <button
             type="button"
-            onClick={() => setFontMode((m) => (m === 'sans' ? 'serif' : 'sans'))}
+            role="tab"
+            aria-selected={viewMode === 'magazine'}
+            onClick={() => setViewMode('magazine')}
             className={cn(
-              'h-8 px-2.5 rounded-full border text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors',
-              borderCol,
-              isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-100'
-            )}
-            title="Switch font (Sans / Serif)"
-          >
-            <Type className="size-3.5" strokeWidth={2} />
-            <span>{fontMode === 'serif' ? 'Serif' : 'Sans'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setFontSize((s) => (s === 'sm' ? 'md' : s === 'md' ? 'lg' : 'sm'))}
-            className={cn(
-              'h-8 px-2.5 rounded-full border text-[11.5px] font-semibold cursor-pointer transition-colors uppercase',
-              borderCol,
-              isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-100'
-            )}
-            title="Cycle text size"
-          >
-            {fontSize}
-          </button>
-
-          <button
-            type="button"
-            onClick={onBookmark}
-            className={cn(
-              'size-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors',
-              isBookmarked
+              'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0',
+              viewMode === 'magazine'
                 ? isDark
-                  ? 'bg-white text-zinc-950 border-white'
-                  : 'bg-zinc-950 text-white border-zinc-950'
-                : cn(borderCol, isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-100')
+                  ? 'bg-zinc-100 text-zinc-950'
+                  : 'bg-white text-zinc-950 shadow-xs'
+                : isDark
+                  ? 'text-zinc-400 hover:text-zinc-200'
+                  : 'text-zinc-600 hover:text-zinc-950'
             )}
-            title={isBookmarked ? 'Bookmarked' : 'Bookmark'}
-            aria-label="Bookmark"
           >
-            {isBookmarked ? <Check className="size-3.5" strokeWidth={2.3} /> : <Bookmark className="size-3.5" strokeWidth={2} />}
+            <BookOpen className="size-3.5" strokeWidth={2} />
+            <span>Magazine</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'full'}
+            onClick={() => setViewMode('full')}
+            className={cn(
+              'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0',
+              viewMode === 'full'
+                ? isDark
+                  ? 'bg-zinc-100 text-zinc-950'
+                  : 'bg-white text-zinc-950 shadow-xs'
+                : isDark
+                  ? 'text-zinc-400 hover:text-zinc-200'
+                  : 'text-zinc-600 hover:text-zinc-950'
+            )}
+          >
+            <FileText className="size-3.5" strokeWidth={2} />
+            <span>Full text</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {viewMode === 'full' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setFontMode((m) => (m === 'sans' ? 'serif' : 'sans'))}
+                className={cn(
+                  'hidden sm:inline-flex h-8 px-2 rounded-lg text-[11.5px] font-medium items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                  isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-100'
+                )}
+                title="Switch font (Sans / Serif)"
+              >
+                <Type className="size-3.5" strokeWidth={2} />
+                <span>{fontMode === 'serif' ? 'Serif' : 'Sans'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFontSize((s) => (s === 'sm' ? 'md' : s === 'md' ? 'lg' : 'sm'))}
+                className={cn(
+                  'hidden sm:inline-flex h-8 px-2 rounded-lg text-[11.5px] font-medium items-center cursor-pointer transition-colors uppercase whitespace-nowrap shrink-0',
+                  isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-100'
+                )}
+                title="Cycle text size"
+              >
+                {fontSize}
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onDiscuss(undefined, activeTarget)}
+            className={cn(
+              'hidden sm:inline-flex h-8 px-2.5 rounded-lg text-[12px] font-medium items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0',
+              isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-100'
+            )}
+            title="Discuss in Threads"
+          >
+            <MessageCircle className="size-3.5" strokeWidth={2} />
+            <span>Discuss</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onBookmark(activeTarget)}
+            className={cn(
+              'size-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors shrink-0',
+              activeBookmarked
+                ? isDark
+                  ? 'bg-zinc-100 text-zinc-950'
+                  : 'bg-zinc-950 text-white'
+                : isDark
+                  ? 'text-zinc-300 hover:bg-white/[0.08]'
+                  : 'text-zinc-700 hover:bg-zinc-100'
+            )}
+            title={activeBookmarked ? 'Saved' : 'Save'}
+            aria-label={activeBookmarked ? 'Saved' : 'Save'}
+          >
+            {activeBookmarked ? (
+              <Check className="size-3.5" strokeWidth={2.3} />
+            ) : (
+              <Bookmark className="size-3.5" strokeWidth={2} />
+            )}
           </button>
 
           <button
             type="button"
             onClick={handleDownloadMd}
             className={cn(
-              'size-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors',
-              borderCol,
+              'size-8 rounded-lg hidden sm:flex items-center justify-center cursor-pointer transition-colors shrink-0',
               isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-100'
             )}
             title="Download Markdown"
@@ -391,14 +609,13 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
             <Download className="size-3.5" strokeWidth={2} />
           </button>
 
-          {target.url && (
+          {resolvedUrl && (
             <a
-              href={target.url}
+              href={resolvedUrl}
               target="_blank"
               rel="noopener noreferrer"
               className={cn(
-                'size-8 rounded-full border flex items-center justify-center transition-colors',
-                borderCol,
+                'size-8 rounded-lg flex items-center justify-center transition-colors shrink-0',
                 isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-100'
               )}
               title="Open original page"
@@ -410,272 +627,350 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
         </div>
       </header>
 
-      {/* Scrollable Editorial Article Canvas */}
-      <div className="flex-1 min-h-0 overflow-y-auto">
-        <article
-          className={cn(
-            'max-w-[720px] mx-auto px-5 sm:px-8 pt-7 sm:pt-10 pb-28 space-y-6',
-            fontMode === 'serif' ? 'font-serif' : 'font-sans'
-          )}
-        >
-          {/* Meta Eyebrow */}
-          <div className={cn('flex flex-wrap items-center gap-2 text-[12px] font-semibold font-sans', muted)}>
-            <span
-              className={cn(
-                'px-2.5 py-0.5 rounded-full border text-[11px] font-bold',
-                isDark ? 'bg-white/[0.06] border-white/[0.1] text-zinc-200' : 'bg-zinc-100 border-black/[0.06] text-zinc-800'
-              )}
-            >
-              {resolvedSource}
-            </span>
-            {target.topic && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{target.topic}</span>
-              </>
-            )}
-            {resolvedAuthor && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{resolvedAuthor}</span>
-              </>
-            )}
-            {resolvedDate && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{resolvedDate}</span>
-              </>
-            )}
-            <span className="inline-flex items-center gap-1 ml-auto tabular-nums">
-              <Clock className="size-3" strokeWidth={2.1} />
-              {readTime} min read
-            </span>
-          </div>
-
-          {/* Headline */}
-          <h1
+      {/* MAGAZINE READING VIEW (EditorialReader) */}
+      {viewMode === 'magazine' ? (
+        <div className="flex-1 min-h-0 relative overflow-hidden">
+          <EditorialReader
+            backdrop={false}
+            fill
+            maxColumnWidth={560}
+            topInset={24}
+            theme={isDark ? 'dark' : 'light'}
+            articles={editorialArticles}
+            activeIndex={activeQueueIndex}
+            subscribed={activeBookmarked}
+            showSubscribe={Boolean(activeTarget.url)}
+            likedMap={likedMap}
+            loadingBody={loadingArticle}
+            bodyNotice={article?.warning}
+            text={{
+              subscribe: 'Save',
+              subscribed: 'Saved',
+              subscribeFailed: 'Could not save, try again',
+              next: 'Next reading',
+              release: 'Let go to open',
+            }}
+            shareUrl={(art) => {
+              const found = effectiveQueue.find((t) => t.id === art.id);
+              const extractedItem = extractedById[art.id];
+              return (
+                extractedItem?.url ||
+                found?.url ||
+                (typeof window !== 'undefined' ? window.location.href : '')
+              );
+            }}
+            onSubscribe={() => {
+              onBookmark(activeTarget);
+            }}
+            onLike={handleToggleLike}
+            onShare={handleShareEditorial}
+            onArticleChange={(_, nextIndex) => {
+              handleSelectByIndex(nextIndex);
+            }}
+          />
+        </div>
+      ) : (
+        /* FULL TEXT / VIDEO / DISCUSSION VIEW */
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <article
             className={cn(
-              'text-[25px] sm:text-[33px] font-bold tracking-[-0.028em] leading-[1.18]',
-              isDark ? 'text-white' : 'text-zinc-950'
+              'max-w-[720px] mx-auto px-5 sm:px-8 pt-7 sm:pt-10 pb-28 space-y-6',
+              fontMode === 'serif' ? 'font-serif' : 'font-sans'
             )}
           >
-            {resolvedTitle}
-          </h1>
+            {/* Meta Eyebrow (unboxed typographic separators) */}
+            <div className={cn('flex flex-wrap items-center gap-2 text-[12px] font-medium font-sans', muted)}>
+              <span className={cn('font-semibold', isDark ? 'text-zinc-200' : 'text-zinc-900')}>
+                {resolvedSource}
+              </span>
+              {activeTarget.topic && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{activeTarget.topic}</span>
+                </>
+              )}
+              {resolvedAuthor && resolvedAuthor !== resolvedSource && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{resolvedAuthor}</span>
+                </>
+              )}
+              {resolvedDate && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{resolvedDate}</span>
+                </>
+              )}
+              <span className="inline-flex items-center gap-1 ml-auto tabular-nums">
+                <Clock className="size-3" strokeWidth={2.1} />
+                {readTime} min read
+              </span>
+            </div>
 
-          {/* Description / Subtitle Lead (only if distinct from body) */}
-          {article?.description &&
-            article.description.length > 35 &&
-            !resolvedBody.startsWith(article.description.slice(0, 60)) && (
-              <p className={cn('text-[16.5px] leading-[1.55] font-medium font-sans', muted)}>
-                {article.description}
-              </p>
-            )}
-
-          {/* Action Strip: Distill & Discuss */}
-          <div className="flex flex-wrap items-center gap-2 font-sans pt-0.5">
-            <button
-              type="button"
-              onClick={() => void handleDistillBrief()}
-              disabled={distilling}
+            {/* Headline */}
+            <h1
               className={cn(
-                'inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-full text-[12px] font-bold cursor-pointer transition-all active:scale-[0.97] disabled:opacity-60',
-                isDark ? 'bg-white text-zinc-950 hover:bg-zinc-200' : 'bg-zinc-950 text-white hover:bg-zinc-800'
+                'text-[26px] sm:text-[34px] font-bold tracking-[-0.028em] leading-[1.16]',
+                isDark ? 'text-white' : 'text-zinc-950'
               )}
             >
-              {distilling ? <Spinner size="sm" /> : <Sparkles className="size-3.5" strokeWidth={2.1} />}
-              <span>{aiBrief ? 'Refresh AI Brief' : 'AI Key Takeaways'}</span>
-            </button>
+              {resolvedTitle}
+            </h1>
 
-            <button
-              type="button"
-              onClick={() => onDiscuss()}
-              className={cn(
-                'inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-full border text-[12px] font-bold cursor-pointer transition-colors',
-                borderCol,
-                isDark ? 'bg-white/[0.04] text-zinc-100 hover:bg-white/[0.09]' : 'bg-white text-zinc-900 hover:bg-zinc-100'
-              )}
-            >
-              <MessageCircle className="size-3.5" strokeWidth={2.1} />
-              <span>Discuss in Threads</span>
-            </button>
-          </div>
-
-          {/* Embedded Video OR Hero Image (automatically hidden if hotlink fails) */}
-          {resolvedVideo && target.url ? (
-            <div className="font-sans">
-              <ThreadVideoPlayer
-                url={target.url}
-                title={resolvedTitle}
-                thumbnailUrl={resolvedHero || undefined}
-                video={resolvedVideo}
-                isDark={isDark}
-                autoExpand
-                onDiscuss={() => onDiscuss()}
-                onBookmark={onBookmark}
-              />
-            </div>
-          ) : (
-            resolvedHero &&
-            !heroImgFailed && (
-              <div className="overflow-hidden rounded-[24px] border border-black/[0.06] dark:border-white/[0.08] max-h-[380px]">
-                <img
-                  src={resolvedHero}
-                  alt=""
-                  referrerPolicy="no-referrer"
-                  onLoad={(e) => {
-                    if (e.currentTarget.naturalWidth <= 2 || e.currentTarget.naturalHeight <= 2) {
-                      setHeroImgFailed(true);
-                    }
-                  }}
-                  onError={() => setHeroImgFailed(true)}
-                  className="w-full max-h-[380px] object-cover"
-                />
-              </div>
-            )
-          )}
-
-          {/* On-demand AI Key Takeaways Card */}
-          {(distilling || aiBrief) && (
-            <div className={cn('rounded-[24px] border p-4 sm:p-5 space-y-2 font-sans', surfaceCard)}>
-              <div className="flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-[0.04em]">
-                <Sparkles className="size-3.5 opacity-80" strokeWidth={2.2} />
-                <span>AI Key Takeaways</span>
-              </div>
-              {distilling ? (
-                <Thinking
-                  size="sm"
-                  isDark={isDark}
-                  words={['Reading full text', 'Synthesizing key points', 'Formatting takeaways']}
-                />
-              ) : (
-                <div className="prose prose-sm max-w-none dark:prose-invert">
-                  <MathMarkdown content={aiBrief} isDark={isDark} />
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* User note block when opened from Following / Lists */}
-          {target.entry && target.entry.text && target.entry.text !== resolvedTitle && (
-            <div className={cn('rounded-[22px] border p-4 space-y-1.5 font-sans', surfaceCard)}>
-              <div className={cn('text-[11px] font-bold uppercase tracking-[0.04em]', muted)}>Your Note</div>
-              <p className="text-[14.5px] leading-relaxed whitespace-pre-wrap">{target.entry.text}</p>
-            </div>
-          )}
-
-          {/* Full Extracted Article Prose */}
-          <div className={cn('pt-2 border-t', borderCol)}>
-            {loadingArticle ? (
-              <div className="space-y-4 py-3 font-sans">
-                <Thinking
-                  size="sm"
-                  isDark={isDark}
-                  words={['Loading full article', 'Cleaning layout', 'Preparing reader view']}
-                />
-                {target.snippet && (
-                  <p className={cn(proseScaleClass, 'font-normal opacity-80')}>{target.snippet}</p>
-                )}
-                <div className="space-y-2.5 animate-pulse pt-2">
-                  <div className={cn('h-3.5 w-full rounded-full', isDark ? 'bg-white/[0.07]' : 'bg-zinc-200')} />
-                  <div className={cn('h-3.5 w-11/12 rounded-full', isDark ? 'bg-white/[0.06]' : 'bg-zinc-200/80')} />
-                  <div className={cn('h-3.5 w-4/5 rounded-full', isDark ? 'bg-white/[0.05]' : 'bg-zinc-200/60')} />
-                </div>
-              </div>
-            ) : resolvedBody ? (
-              <div
-                className={cn(
-                  'reader-prose prose max-w-none dark:prose-invert prose-headings:tracking-[-0.02em] prose-a:underline prose-blockquote:border-l-2 prose-blockquote:pl-4',
-                  proseScaleClass
-                )}
-              >
-                <MathMarkdown content={resolvedBody} isDark={isDark} />
-              </div>
-            ) : (
-              <div className={cn('rounded-[22px] border p-5 space-y-2 font-sans', surfaceCard)}>
-                <p className="text-[14px] font-semibold">
-                  {article?.warning || 'Only headline preview is available from this publisher.'}
+            {/* Description / Subtitle Lead */}
+            {article?.description &&
+              article.description.length > 35 &&
+              !resolvedBody.startsWith(article.description.slice(0, 60)) && (
+                <p className={cn('text-[16.5px] leading-[1.55] font-medium font-sans', muted)}>
+                  {article.description}
                 </p>
-                {target.url && (
-                  <a
-                    href={target.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={cn(
-                      'inline-flex items-center gap-1.5 text-[12.5px] font-bold underline',
-                      isDark ? 'text-white' : 'text-zinc-950'
-                    )}
-                  >
-                    <span>Read full piece on {resolvedDomain || resolvedSource}</span>
-                    <ArrowUpRight className="size-3.5" />
-                  </a>
-                )}
-              </div>
-            )}
-
-            {article?.warning && resolvedBody && (
-              <p className={cn('mt-4 text-[12px] font-sans', muted)}>{article.warning}</p>
-            )}
-          </div>
-
-          {/* Agent Replies when opened from an existing Thread Entry */}
-          {target.entry && target.entry.replies.length > 0 && (
-            <div className={cn('pt-5 border-t space-y-3 font-sans', borderCol)}>
-              <div className={cn('text-[11.5px] font-bold uppercase tracking-[0.04em]', muted)}>
-                Thread Discussion ({target.entry.replies.length})
-              </div>
-              {target.entry.replies.map((r) => (
-                <div key={r.id} className={cn('rounded-[22px] border p-4 space-y-1.5', surfaceCard)}>
-                  <div className="flex items-center gap-2 text-[11.5px]">
-                    <span className="font-bold">{r.role === 'user' ? 'You' : r.agentName || 'Agent'}</span>
-                    <span className={muted}>
-                      {new Date(r.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-                    </span>
-                  </div>
-                  <div className="prose prose-sm max-w-none dark:prose-invert">
-                    <MathMarkdown content={r.text} isDark={isDark} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Ask / Reply Dock at End of Read */}
-          <div className="pt-4 font-sans">
-            <div
-              className={cn(
-                'flex items-center gap-2 rounded-full border pl-4 pr-1.5 h-12',
-                isDark ? 'bg-[#121216] border-white/[0.12]' : 'bg-zinc-50 border-black/[0.09]'
               )}
-            >
-              <input
-                type="text"
-                value={followUpText}
-                onChange={(e) => setFollowUpText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleSendFollowUp();
-                  }
-                }}
-                placeholder="Ask an agent about what you just read…"
-                className="flex-1 min-w-0 bg-transparent outline-none text-[13.5px] font-medium placeholder:text-zinc-400"
-              />
+
+            {/* Action Strip: Distill & Discuss */}
+            <div className="flex flex-wrap items-center gap-2 font-sans pt-0.5">
               <button
                 type="button"
-                disabled={!followUpText.trim() || followUpBusy}
-                onClick={() => void handleSendFollowUp()}
+                onClick={() => void handleDistillBrief()}
+                disabled={distilling}
                 className={cn(
-                  'size-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-35 transition-transform active:scale-95',
-                  isDark ? 'bg-white text-zinc-950' : 'bg-zinc-950 text-white'
+                  'inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-lg text-[12px] font-semibold cursor-pointer transition-all active:scale-[0.97] disabled:opacity-60 whitespace-nowrap shrink-0',
+                  isDark
+                    ? 'bg-zinc-100 text-zinc-950 hover:bg-zinc-200'
+                    : 'bg-zinc-950 text-white hover:bg-zinc-800'
                 )}
-                aria-label="Send question"
               >
-                {followUpBusy ? <Spinner size="sm" /> : <ArrowUp className="size-4" strokeWidth={2.3} />}
+                {distilling ? <Spinner size="sm" /> : <Sparkles className="size-3.5" strokeWidth={2.1} />}
+                <span>{aiBrief ? 'Refresh Brief' : 'Key Takeaways'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onDiscuss(undefined, activeTarget)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-lg border text-[12px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                  borderCol,
+                  isDark
+                    ? 'bg-white/[0.04] text-zinc-100 hover:bg-white/[0.09]'
+                    : 'bg-white text-zinc-900 hover:bg-zinc-100'
+                )}
+              >
+                <MessageCircle className="size-3.5" strokeWidth={2.1} />
+                <span>Discuss in Threads</span>
               </button>
             </div>
-          </div>
-        </article>
-      </div>
+
+            {/* Embedded Video OR Hero Image */}
+            {resolvedVideo && activeTarget.url ? (
+              <div className="font-sans">
+                <ThreadVideoPlayer
+                  url={activeTarget.url}
+                  title={resolvedTitle}
+                  thumbnailUrl={resolvedHero || undefined}
+                  video={resolvedVideo}
+                  isDark={isDark}
+                  autoExpand
+                  onDiscuss={() => onDiscuss(undefined, activeTarget)}
+                  onBookmark={() => onBookmark(activeTarget)}
+                />
+              </div>
+            ) : (
+              resolvedHero &&
+              !heroImgFailed && (
+                <div className="overflow-hidden rounded-[20px] border border-black/[0.06] dark:border-white/[0.08] max-h-[380px]">
+                  <img
+                    src={resolvedHero}
+                    alt={resolvedTitle}
+                    referrerPolicy="no-referrer"
+                    onLoad={(e) => {
+                      if (e.currentTarget.naturalWidth <= 2 || e.currentTarget.naturalHeight <= 2) {
+                        setHeroImgFailed(true);
+                      }
+                    }}
+                    onError={() => setHeroImgFailed(true)}
+                    className="w-full max-h-[380px] object-cover"
+                  />
+                </div>
+              )
+            )}
+
+            {/* On-demand AI Key Takeaways Card */}
+            {(distilling || aiBrief) && (
+              <div className={cn('rounded-[20px] border p-4 sm:p-5 space-y-2 font-sans', surfaceCard)}>
+                <div className="flex items-center gap-1.5 text-[11.5px] font-semibold tracking-[0.02em]">
+                  <Sparkles className="size-3.5 opacity-80" strokeWidth={2.2} />
+                  <span>Key Takeaways</span>
+                </div>
+                {distilling ? (
+                  <Thinking
+                    size="sm"
+                    isDark={isDark}
+                    words={['Reading full text', 'Synthesizing key points', 'Formatting takeaways']}
+                  />
+                ) : (
+                  <div className="prose prose-sm max-w-none dark:prose-invert">
+                    <MathMarkdown content={aiBrief} isDark={isDark} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* User note block when opened from Following / Lists */}
+            {activeTarget.entry &&
+              activeTarget.entry.text &&
+              activeTarget.entry.text !== resolvedTitle && (
+                <div className={cn('rounded-[18px] border p-4 space-y-1.5 font-sans', surfaceCard)}>
+                  <div className={cn('text-[11px] font-semibold', muted)}>Your note</div>
+                  <p className="text-[14.5px] leading-relaxed whitespace-pre-wrap">
+                    {activeTarget.entry.text}
+                  </p>
+                </div>
+              )}
+
+            {/* Full Extracted Article Prose */}
+            <div className={cn('pt-2 border-t', borderCol)}>
+              {loadingArticle ? (
+                <div className="space-y-4 py-3 font-sans">
+                  <Thinking
+                    size="sm"
+                    isDark={isDark}
+                    words={['Loading full article', 'Cleaning layout', 'Preparing reader view']}
+                  />
+                  {activeTarget.snippet && (
+                    <p className={cn(proseScaleClass, 'font-normal opacity-80')}>
+                      {activeTarget.snippet}
+                    </p>
+                  )}
+                  <div className="space-y-2.5 animate-pulse pt-2">
+                    <div
+                      className={cn(
+                        'h-3.5 w-full rounded-full',
+                        isDark ? 'bg-white/[0.07]' : 'bg-zinc-200'
+                      )}
+                    />
+                    <div
+                      className={cn(
+                        'h-3.5 w-11/12 rounded-full',
+                        isDark ? 'bg-white/[0.06]' : 'bg-zinc-200/80'
+                      )}
+                    />
+                    <div
+                      className={cn(
+                        'h-3.5 w-4/5 rounded-full',
+                        isDark ? 'bg-white/[0.05]' : 'bg-zinc-200/60'
+                      )}
+                    />
+                  </div>
+                </div>
+              ) : resolvedBody ? (
+                <div
+                  className={cn(
+                    'reader-prose prose max-w-none dark:prose-invert prose-headings:tracking-[-0.02em] prose-a:underline',
+                    proseScaleClass
+                  )}
+                >
+                  <MathMarkdown content={resolvedBody} isDark={isDark} />
+                </div>
+              ) : (
+                <div className={cn('rounded-[18px] border p-5 space-y-2 font-sans', surfaceCard)}>
+                  <p className="text-[14px] font-semibold">
+                    {article?.warning || 'Only headline preview is available from this publisher.'}
+                  </p>
+                  {activeTarget.url && (
+                    <a
+                      href={activeTarget.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={cn(
+                        'inline-flex items-center gap-1.5 text-[12.5px] font-semibold underline',
+                        isDark ? 'text-white' : 'text-zinc-950'
+                      )}
+                    >
+                      <span>Read full piece on {resolvedDomain || resolvedSource}</span>
+                      <ArrowUpRight className="size-3.5" />
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {article?.warning && resolvedBody && (
+                <p className={cn('mt-4 text-[12px] font-sans', muted)}>{article.warning}</p>
+              )}
+            </div>
+
+            {/* Agent Replies when opened from an existing Thread Entry */}
+            {activeTarget.entry && activeTarget.entry.replies.length > 0 && (
+              <div className={cn('pt-5 border-t space-y-3 font-sans', borderCol)}>
+                <div className={cn('text-[11.5px] font-semibold', muted)}>
+                  Thread discussion ({activeTarget.entry.replies.length})
+                </div>
+                {activeTarget.entry.replies.map((r) => (
+                  <div key={r.id} className={cn('rounded-[18px] border p-4 space-y-1.5', surfaceCard)}>
+                    <div className="flex items-center gap-2 text-[11.5px]">
+                      <span className="font-semibold">
+                        {r.role === 'user' ? 'You' : r.agentName || 'Agent'}
+                      </span>
+                      <span className={muted}>
+                        {new Date(r.createdAt).toLocaleTimeString(undefined, {
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </div>
+                    <div className="prose prose-sm max-w-none dark:prose-invert">
+                      <MathMarkdown content={r.text} isDark={isDark} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Ask / Reply Dock at End of Read */}
+            <div className="pt-4 font-sans">
+              <div
+                className={cn(
+                  'flex items-center gap-2 rounded-full border pl-4 pr-1.5 h-12',
+                  isDark
+                    ? 'bg-[#121216] border-white/[0.12]'
+                    : 'bg-zinc-50 border-black/[0.09]'
+                )}
+              >
+                <input
+                  type="text"
+                  value={followUpText}
+                  onChange={(e) => setFollowUpText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSendFollowUp();
+                    }
+                  }}
+                  placeholder="Ask an agent about what you just read…"
+                  className="flex-1 min-w-0 bg-transparent outline-none text-[13.5px] font-medium placeholder:text-zinc-400"
+                />
+                <button
+                  type="button"
+                  disabled={!followUpText.trim() || followUpBusy}
+                  onClick={() => void handleSendFollowUp()}
+                  className={cn(
+                    'size-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-35 transition-transform active:scale-95',
+                    isDark ? 'bg-white text-zinc-950' : 'bg-zinc-950 text-white'
+                  )}
+                  aria-label="Send question"
+                >
+                  {followUpBusy ? (
+                    <Spinner size="sm" />
+                  ) : (
+                    <ArrowUp className="size-4" strokeWidth={2.3} />
+                  )}
+                </button>
+              </div>
+            </div>
+          </article>
+        </div>
+      )}
     </motion.div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };
+

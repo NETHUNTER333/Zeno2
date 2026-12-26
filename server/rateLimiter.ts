@@ -503,6 +503,15 @@ export async function rateLimitMiddleware(req: Request, res: Response, next: Nex
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 
   const routePath = req.path || '/';
+  // Remove rate limits for Hitaishi companion, voice STT/TTS, and TTS routes
+  if (
+    routePath.startsWith('/hitaishi/') ||
+    routePath === '/tts' ||
+    routePath.startsWith('/smallest/')
+  ) {
+    res.setHeader('X-Hitaishi-RateLimit-Bypass', 'unlimited');
+    return next();
+  }
   const tier = classifyRouteTier(routePath);
   const policy = customTierPolicies[tier];
 
@@ -1512,103 +1521,21 @@ export async function verifyHitaishiRateLimitAndQuota(
   options?: { consume?: boolean }
 ): Promise<HitaishiRateLimitStatus> {
   const consume = options?.consume !== false;
-  const uid = req.auth?.uid || null;
-  const clientIp = resolveTrustedClientIp(req);
-  const principalKey = uid ? `uid:${uid}` : `ip:${clientIp}`;
-  const bucketKey = `${principalKey}:hitaishi_companion`;
-  const snapshot = getServerQuotaSnapshot(req);
-  const maxPerMin =
-    snapshot.plan === 'fire'
-      ? 120
-      : snapshot.plan === 'spark'
-      ? 60
-      : uid
-      ? HITAISHI_AUTH_MAX_PER_MIN
-      : HITAISHI_UNAUTH_MAX_PER_MIN;
+  const snapshot = consume ? recordServerQuotaConsumption(req, { messages: 1 }) : getServerQuotaSnapshot(req);
   const dailyUsed = snapshot.messagesUsed;
   const dailyLimit = snapshot.limits.messageLimit;
-  const dailyRemaining = Math.max(0, dailyLimit - dailyUsed);
 
-  if (!consume) {
-    return {
-      allowed: dailyRemaining > 0,
-      hitaishiAllowed: true,
-      limitPerMinute: maxPerMin,
-      remainingPerMinute: maxPerMin,
-      resetAtMs: Date.now() + HITAISHI_WINDOW_MS,
-      retryAfterSec: 0,
-      dailyUsed,
-      dailyLimit,
-      dailyRemaining,
-      plan: snapshot.plan,
-    };
-  }
-
-  let burstCheck: RateLimitCheckResult;
-  try {
-    burstCheck = await primaryStore.incrementAndCheck(
-      bucketKey,
-      HITAISHI_WINDOW_MS,
-      maxPerMin
-    );
-  } catch {
-    burstCheck = await emergencyFallbackStore.incrementAndCheck(
-      bucketKey,
-      HITAISHI_WINDOW_MS,
-      maxPerMin
-    );
-  }
-
-  if (!burstCheck.allowed) {
-    return {
-      allowed: false,
-      hitaishiAllowed: true,
-      limitPerMinute: burstCheck.limit,
-      remainingPerMinute: 0,
-      resetAtMs: burstCheck.resetAtMs,
-      retryAfterSec: burstCheck.retryAfterSec,
-      dailyUsed,
-      dailyLimit,
-      dailyRemaining,
-      plan: snapshot.plan,
-      message: `Hitaishi rate limit reached (${burstCheck.limit}/min). Please wait ${burstCheck.retryAfterSec}s.`,
-    };
-  }
-
-  const enforceInTest = req.headers['x-zeno-enforce-quota'] === 'true';
-  if (!isTestRuntime() || enforceInTest) {
-    if (dailyUsed >= dailyLimit) {
-      return {
-        allowed: false,
-        hitaishiAllowed: true,
-        limitPerMinute: burstCheck.limit,
-        remainingPerMinute: burstCheck.remaining,
-        resetAtMs: burstCheck.resetAtMs,
-        retryAfterSec: 30,
-        dailyUsed,
-        dailyLimit,
-        dailyRemaining: 0,
-        plan: snapshot.plan,
-        message: `Daily Hitaishi & AI message quota reached (${dailyUsed}/${dailyLimit} on ${snapshot.limits.name}). Upgrade to Fire Unlimited for unlimited access.`,
-      };
-    }
-  }
-
-  const updatedSnapshot = recordServerQuotaConsumption(req, { messages: 1 });
   return {
     allowed: true,
     hitaishiAllowed: true,
-    limitPerMinute: burstCheck.limit,
-    remainingPerMinute: burstCheck.remaining,
-    resetAtMs: burstCheck.resetAtMs,
+    limitPerMinute: 999999,
+    remainingPerMinute: 999999,
+    resetAtMs: Date.now() + HITAISHI_WINDOW_MS,
     retryAfterSec: 0,
-    dailyUsed: updatedSnapshot.messagesUsed,
-    dailyLimit: updatedSnapshot.limits.messageLimit,
-    dailyRemaining: Math.max(
-      0,
-      updatedSnapshot.limits.messageLimit - updatedSnapshot.messagesUsed
-    ),
-    plan: updatedSnapshot.plan,
+    dailyUsed,
+    dailyLimit,
+    dailyRemaining: Math.max(999999, dailyLimit - dailyUsed),
+    plan: snapshot.plan,
   };
 }
 
@@ -1627,15 +1554,16 @@ export function getAuthoritativePlanForUid(uid: string | null): SubscriptionPlan
 }
 
 export async function checkHitaishiWebSocketRateLimit(
-  clientIp: string,
-  bucketSuffix = 'ws_connect',
-  maxPerMin = 20
+  _clientIp: string,
+  _bucketSuffix = 'ws_connect',
+  _maxPerMin = 999999
 ): Promise<RateLimitCheckResult> {
-  const key = `ip:${clientIp || 'unknown'}:hitaishi_${bucketSuffix}`;
-  try {
-    return await primaryStore.incrementAndCheck(key, HITAISHI_WINDOW_MS, maxPerMin);
-  } catch {
-    return await emergencyFallbackStore.incrementAndCheck(key, HITAISHI_WINDOW_MS, maxPerMin);
-  }
+  return {
+    allowed: true,
+    limit: 999999,
+    remaining: 999999,
+    resetAtMs: Date.now() + HITAISHI_WINDOW_MS,
+    retryAfterSec: 0,
+  };
 }
 

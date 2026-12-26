@@ -57,7 +57,7 @@ import {
   Mic2,
 } from 'lucide-react';
 import { ViewOnMap } from './watermelon/view-on-map';
-import { ThinkingOrb } from 'thinking-orbs';
+import ThinkingBot from './ThinkingBot';
 import ErrorState from './ErrorState';
 import { MathMarkdown, MathText, normalizeDisplayText } from './MathMarkdown';
 import {
@@ -3568,8 +3568,34 @@ ${fullTranscriptText}`;
                   }`}
                 >
                   <div className="flex items-center justify-between gap-4 flex-wrap">
-                    <div className="flex items-center gap-2.5">
-                      <ThinkingOrb state="searching" size={20} />
+                    <div className="flex items-center gap-3">
+                      <ThinkingBot
+                        backdrop={false}
+                        size={1}
+                        showLabel={false}
+                        states={[
+                          { text: 'Fetching', face: 'look' },
+                          { text: 'Summarizing', face: 'read' },
+                          { text: 'Building quiz', face: 'ponder' },
+                          { text: 'Writing flashcards', face: 'write' },
+                        ]}
+                        state={
+                          segments.length === 0
+                            ? 0
+                            : loadingElapsedSec < 12
+                              ? 1
+                              : loadingElapsedSec < 24
+                                ? 2
+                                : 3
+                        }
+                        dotColor={isDark ? '#52525b' : '#cfcfcb'}
+                        activeColor={isDark ? '#e4e4e7' : '#77776f'}
+                        botColor={isDark ? '#d4d4d8' : '#6e6e6a'}
+                        eyeColor={isDark ? '#09090b' : '#ffffff'}
+                        accessoryColor={isDark ? '#fafafa' : '#232321'}
+                        textColor={isDark ? '#71717a' : '#a3a39f'}
+                        shimmerColor={isDark ? '#fafafa' : '#141414'}
+                      />
                       <div>
                         <div className="text-sm font-semibold flex items-center gap-2">
                           <span>
@@ -6141,11 +6167,19 @@ ${fullTranscriptText}`;
                           </div>
                         ))}
                         {chatLoading && (
-                          <div className="flex items-center justify-start py-3">
-                            <div className={`inline-flex items-center gap-2 text-xs font-medium ${textMuted}`}>
-                              <ThinkingOrb state="searching" size={20} />
-                              <span>Thinking...</span>
-                            </div>
+                          <div className="flex items-center justify-start py-4 pl-1">
+                            <ThinkingBot
+                              backdrop={false}
+                              size={0.95}
+                              idleFaces
+                              dotColor={isDark ? '#52525b' : '#cfcfcb'}
+                              activeColor={isDark ? '#e4e4e7' : '#77776f'}
+                              botColor={isDark ? '#d4d4d8' : '#6e6e6a'}
+                              eyeColor={isDark ? '#09090b' : '#ffffff'}
+                              accessoryColor={isDark ? '#fafafa' : '#232321'}
+                              textColor={isDark ? '#71717a' : '#a3a39f'}
+                              shimmerColor={isDark ? '#fafafa' : '#141414'}
+                            />
                           </div>
                         )}
                         <div ref={chatEndRef} />

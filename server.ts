@@ -146,6 +146,11 @@ import {
   getWhisperPipeline,
 } from './server/whisperAIEngine';
 import {
+  getHitaishiVoiceModelsCatalog,
+  transcribeHitaishiAudio,
+  synthesizeHitaishiSpeech,
+} from './server/hitaishiVoiceEngine';
+import {
   registerGrowthEngineRoutes,
   injectSocialMetaIntoHtml,
 } from './server/growthEngine';
@@ -5218,6 +5223,76 @@ app.get('/api/hitaishi/status', async (req, res) => {
   }
 });
 
+// Hitaishi Voice Models Catalog (Smallest Browser & Server ONNX STT + English/Indic TTS)
+app.get('/api/hitaishi/voice/models', (_req, res) => {
+  return res.json(getHitaishiVoiceModelsCatalog());
+});
+
+// Hitaishi Dedicated Fast ONNX Speech-to-Text Endpoint (Moonshine Tiny 27M / Whisper Tiny 39M Indic)
+app.post('/api/hitaishi/stt', async (req, res) => {
+  try {
+    const audioBase64 = String(req.body?.audioBase64 || '').trim();
+    const language = String(req.body?.language || 'english').trim().toLowerCase();
+    const modelId = typeof req.body?.modelId === 'string' ? req.body.modelId.trim() : undefined;
+
+    if (!audioBase64) {
+      return res.status(400).json({ error: 'audioBase64 is required' });
+    }
+    const cleanB64 = audioBase64.replace(/^data:[^;]+;base64,/, '');
+    const audioBuf = Buffer.from(cleanB64, 'base64');
+    if (audioBuf.length < 100 || audioBuf.length > 12_000_000) {
+      return res.status(400).json({ error: 'Invalid or oversized audio payload' });
+    }
+
+    const result = await transcribeHitaishiAudio(audioBuf, { language, modelId });
+    return res.json({
+      ok: true,
+      text: result.text,
+      modelUsed: result.modelUsed,
+      repoId: result.repoId,
+      durationSec: result.durationSec,
+    });
+  } catch (err: any) {
+    console.error('[Hitaishi STT] Error:', err);
+    return res.status(500).json({ error: err?.message || 'Speech recognition failed' });
+  }
+});
+
+// Hitaishi Dedicated ONNX Text-to-Speech Endpoint (Kokoro-82M English/Hindi + Indic MMS-TTS Telugu/Tamil/Kannada/Hindi)
+app.post('/api/hitaishi/tts', async (req, res) => {
+  try {
+    const text = String(req.body?.text || '').trim();
+    const language = String(req.body?.language || 'english').trim().toLowerCase();
+    const gender: 'female' | 'male' = req.body?.gender === 'male' ? 'male' : 'female';
+    const modelId = typeof req.body?.modelId === 'string' ? req.body.modelId.trim() : undefined;
+    const voiceId = typeof req.body?.voiceId === 'string' ? req.body.voiceId.trim() : undefined;
+    const speed = Number(req.body?.speed) || 1.0;
+
+    if (!text) {
+      return res.status(400).json({ error: 'text is required' });
+    }
+
+    const out = await synthesizeHitaishiSpeech({
+      text,
+      language,
+      gender,
+      modelId,
+      voiceId,
+      speed,
+    });
+
+    res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('X-Hitaishi-Voice-Model', out.modelUsed);
+    res.setHeader('X-Hitaishi-Voice-Repo', out.repoId);
+    if (out.voiceId) res.setHeader('X-Hitaishi-Voice-Id', out.voiceId);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(out.wavBuffer);
+  } catch (err: any) {
+    console.error('[Hitaishi TTS] Error:', err);
+    return res.status(500).json({ error: err?.message || 'Speech synthesis failed' });
+  }
+});
+
 // Hitaishi Character Creator Endpoint (Prompt-to-2.5D-Character & Image-to-2.5D-Character Vision Analysis)
 app.post('/api/hitaishi/create-character', async (req, res) => {
   try {
@@ -5225,15 +5300,6 @@ app.post('/api/hitaishi/create-character', async (req, res) => {
     res.setHeader('X-Hitaishi-RateLimit-Limit', String(rlStatus.limitPerMinute));
     res.setHeader('X-Hitaishi-RateLimit-Remaining', String(rlStatus.remainingPerMinute));
     res.setHeader('X-Hitaishi-RateLimit-Reset', String(Math.ceil(rlStatus.resetAtMs / 1000)));
-
-    if (!rlStatus.allowed) {
-      res.setHeader('Retry-After', String(rlStatus.retryAfterSec || 10));
-      return res.status(429).json({
-        error: rlStatus.message || 'Rate limit exceeded. Please wait a moment.',
-        code: 'rate_limit/hitaishi_exceeded',
-        retryAfterSeconds: rlStatus.retryAfterSec || 10,
-      });
-    }
 
     const mode = req.body?.mode === 'image' ? 'image' : 'prompt';
     const rawName = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 32) : '';
@@ -5492,27 +5558,13 @@ app.post('/api/hitaishi/create-character', async (req, res) => {
   }
 });
 
-// Hitaishi AI Companion & Duplex Voice Endpoint (Connected to All Workspaces, Study Space, Chats & Rate Limiter)
+// Hitaishi AI Companion & Duplex Voice Endpoint (Connected to All Workspaces, Study Space, Chats & Unlimited)
 app.post('/api/hitaishi/companion', async (req, res) => {
   try {
-    // 0. Enforce dedicated Hitaishi sliding-window rate limiter + daily quota guard
     const rlStatus = await verifyHitaishiRateLimitAndQuota(req, { consume: true });
     res.setHeader('X-Hitaishi-RateLimit-Limit', String(rlStatus.limitPerMinute));
     res.setHeader('X-Hitaishi-RateLimit-Remaining', String(rlStatus.remainingPerMinute));
     res.setHeader('X-Hitaishi-RateLimit-Reset', String(Math.ceil(rlStatus.resetAtMs / 1000)));
-
-    if (!rlStatus.allowed) {
-      res.setHeader('Retry-After', String(rlStatus.retryAfterSec || 10));
-      return res.status(429).json({
-        error: rlStatus.message || 'Hitaishi rate limit exceeded. Please wait a moment.',
-        code: 'rate_limit/hitaishi_exceeded',
-        retryAfterSeconds: rlStatus.retryAfterSec || 10,
-        rateLimit: rlStatus,
-        reply: `Whoa, you're talking super fast! Give me ${rlStatus.retryAfterSec || 10} seconds to catch my breath, okay?`,
-        expression: 'shy',
-        action: 'shy',
-      });
-    }
 
     const charInfo = req.body?.character || {};
     const charName = String(
@@ -5583,20 +5635,30 @@ app.post('/api/hitaishi/companion', async (req, res) => {
         }
       }
 
-      // Tier 1B: On-Server Whisper ASR Fallback
+      // Tier 1B: On-Server Hitaishi ONNX STT (Moonshine Tiny 27M for English, Whisper Tiny 39M for Indic)
       if (!userMessage) {
         try {
           const audioBuf = Buffer.from(cleanB64, 'base64');
           if (audioBuf.length > 200) {
-            const converted = await convertAudioTo16kHzFloat32(audioBuf);
-            const whisperRes = await runWhisperASR(converted.audio);
-            if (whisperRes?.text && whisperRes.text.trim()) {
-              userTranscript = whisperRes.text.trim();
+            const sttModelId = typeof req.body?.sttModelId === 'string' ? req.body.sttModelId : undefined;
+            const fastRes = await transcribeHitaishiAudio(audioBuf, {
+              language: voiceLanguage,
+              modelId: sttModelId,
+            });
+            if (fastRes?.text && fastRes.text.trim()) {
+              userTranscript = fastRes.text.trim();
               userMessage = userTranscript;
+            } else {
+              const converted = await convertAudioTo16kHzFloat32(audioBuf);
+              const whisperRes = await runWhisperASR(converted.audio);
+              if (whisperRes?.text && whisperRes.text.trim()) {
+                userTranscript = whisperRes.text.trim();
+                userMessage = userTranscript;
+              }
             }
           }
         } catch (wErr: any) {
-          console.warn('[Hitaishi Companion] Whisper ASR fallback error:', wErr?.message);
+          console.warn('[Hitaishi Companion] ONNX STT fallback error:', wErr?.message);
         }
       }
     }
@@ -6246,6 +6308,31 @@ app.post('/api/tts', async (req, res) => {
           // Proceed to Tier 2 neural voice synthesis
         }
       }
+    }
+
+    // Tier 1.6: Hitaishi Open-Source ONNX Neural TTS (Kokoro-82M for English/Hindi & MMS-TTS for Indic languages)
+    try {
+      const requestedModel = typeof req.body?.modelId === 'string' ? req.body.modelId : undefined;
+      const onnxOut = await Promise.race([
+        synthesizeHitaishiSpeech({
+          text: textToSpeak,
+          language,
+          gender,
+          modelId: requestedModel,
+          speed: Number(req.body?.speed) || 1.0,
+        }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Hitaishi ONNX TTS timeout')), 9500)),
+      ]);
+      if (onnxOut?.wavBuffer && onnxOut.wavBuffer.length > 200) {
+        res.setHeader('Content-Type', 'audio/wav');
+        res.setHeader('X-Zeno-Voice-Gender', gender);
+        res.setHeader('X-Zeno-Voice-Engine', onnxOut.modelUsed);
+        res.setHeader('X-Hitaishi-Voice-Repo', onnxOut.repoId);
+        res.setHeader('Cache-Control', 'no-store');
+        return res.send(onnxOut.wavBuffer);
+      }
+    } catch {
+      // Proceed to StreamElements / Google TTS fallback
     }
 
     // Helper to split text into sentence-friendly chunks under maxLen characters
@@ -16657,19 +16744,8 @@ if (!isTest) {
         request.socket?.remoteAddress ||
         'unknown';
 
-      const wsRateCheck = await checkHitaishiWebSocketRateLimit(clientIp, 'ws_connect', 25);
-      if (!wsRateCheck.allowed) {
-        try {
-          clientWs.send(
-            JSON.stringify({
-              error: `Rate limit exceeded. Retry in ${wsRateCheck.retryAfterSec}s.`,
-              retryAfterSec: wsRateCheck.retryAfterSec,
-            })
-          );
-          clientWs.close(1008, 'Rate limit exceeded');
-        } catch {}
-        return;
-      }
+      // Rate limits removed for Hitaishi Live WebSocket connections
+      void checkHitaishiWebSocketRateLimit(clientIp, 'ws_connect', 999999);
 
       const activeAi =
         geminiClient ||

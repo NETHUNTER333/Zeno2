@@ -37,6 +37,16 @@ import {
   saveHitaishiHistory, setSavedHitaishiScope, syncHitaishiTurnAcrossWorkspaces, type HitaishiWorkspaceScope,
 } from '../../lib/hitaishiWorkspaceBridge';
 import { auth, getAuthHeaders } from '../../lib/firebase';
+import {
+  transcribeAudioInBrowser,
+  synthesizeSpeechInBrowser,
+  type BrowserVoiceLoadProgress,
+} from '../../lib/browserSpeechEngine';
+import {
+  HITAISHI_STT_MODELS,
+  HITAISHI_TTS_MODELS,
+  type HitaishiSttModelId,
+} from '../../../shared/hitaishiVoiceModels';
 
 interface HitaishiStagePageProps {
   onBack: () => void;
@@ -133,10 +143,20 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
   const [syncToWorkspaces, setSyncToWorkspaces] = useState(true);
   const [workspaceSnapshot, setWorkspaceSnapshot] = useState(() => buildHitaishiWorkspaceContextPayload(getSavedHitaishiScope()));
   const [rateLimitInfo, setRateLimitInfo] = useState<HitaishiRateLimitClientState>({
-    limitPerMinute: 15, remainingPerMinute: 15, resetAtMs: Date.now() + 60_000, retryAfterSec: 0,
-    dailyUsed: 0, dailyLimit: 10, dailyRemaining: 10, plan: 'free',
+    limitPerMinute: 999999, remainingPerMinute: 999999, resetAtMs: Date.now() + 60_000, retryAfterSec: 0,
+    dailyUsed: 0, dailyLimit: 999999, dailyRemaining: 999999, plan: 'free',
   });
-  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [sttMode, setSttMode] = useState<'auto' | 'browser-moonshine-tiny' | 'browser-whisper-tiny' | 'backend'>(() => {
+    if (typeof window === 'undefined') return 'auto';
+    const saved = localStorage.getItem('hitaishi_stt_mode');
+    return saved === 'browser-moonshine-tiny' || saved === 'browser-whisper-tiny' || saved === 'backend' ? saved : 'auto';
+  });
+  const [ttsMode, setTtsMode] = useState<'backend' | 'browser-kokoro' | 'browser-indic-onnx'>(() => {
+    if (typeof window === 'undefined') return 'backend';
+    const saved = localStorage.getItem('hitaishi_tts_mode');
+    return saved === 'browser-kokoro' || saved === 'browser-indic-onnx' ? saved : 'backend';
+  });
+  const [browserVoiceStatus, setBrowserVoiceStatus] = useState<BrowserVoiceLoadProgress | null>(null);
   const [speechClip, setSpeechClip] = useState<HitaishiSpeechClipRequest | null>(null);
   const updateCharacter = useCallback((patch: Partial<HitaishiStageCharacter>) => {
     setCharacter((p) => {
@@ -210,12 +230,20 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
   const micStreamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const voiceLanguageRef = useRef(character.voiceLanguage || 'english');
+  const sttModeRef = useRef(sttMode);
   const lastVoiceActivityAtRef = useRef(0);
   const lastMicSpeechAtRef = useRef(0);
   const micSessionHardCapTimerRef = useRef<number | null>(null);
   const micAutoEndNoticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => { voiceLanguageRef.current = character.voiceLanguage || 'english'; }, [character.voiceLanguage]);
+  useEffect(() => {
+    sttModeRef.current = sttMode;
+    try { localStorage.setItem('hitaishi_stt_mode', sttMode); } catch {}
+  }, [sttMode]);
+  useEffect(() => {
+    try { localStorage.setItem('hitaishi_tts_mode', ttsMode); } catch {}
+  }, [ttsMode]);
   useEffect(() => { liveDuplexActiveRef.current = liveDuplexActive; }, [liveDuplexActive]);
   useEffect(() => { isGeneratingTurnRef.current = isGeneratingTurn; }, [isGeneratingTurn]);
   useEffect(() => { isSpeakingRef.current = character.isSpeaking; }, [character.isSpeaking]);
@@ -297,12 +325,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     return () => { cancelled = true; };
   }, []);
 
-  useEffect(() => {
-    if (cooldownSeconds <= 0) return;
-    const t = window.setInterval(() => setCooldownSeconds((p) => Math.max(0, p - 1)), 1000);
-    return () => window.clearInterval(t);
-  }, [cooldownSeconds]);
-
   const activeBackground = useMemo(() => HITAISHI_BACKGROUNDS.find((b) => b.id === backgroundId) || HITAISHI_BACKGROUNDS[0], [backgroundId]);
   const isLightBackground = LIGHT_BG_IDS.has(activeBackground.id);
 
@@ -352,12 +374,39 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       activeAjianClip: ajianClipOverride ? { id: ajianClipOverride, seq: nowSeq, loop: false } : p.activeAjianClip,
     }));
     if (audioMuted || character.muted || character.voiceVolume <= 0.01) { speakWithFallbackSynth(lineText); return; }
+    const resolvedGender = character.voiceGender || (MALE_CHARACTER_IDS.has(character.catalogId) ? 'male' : 'female');
+    const lang = character.voiceLanguage || 'english';
+
+    if (ttsMode === 'browser-kokoro' || ttsMode === 'browser-indic-onnx') {
+      try {
+        const audioBlob = await synthesizeSpeechInBrowser({
+          text: lineText,
+          language: lang,
+          gender: resolvedGender,
+          modelId: ttsMode === 'browser-kokoro' ? 'kokoro-82m' : undefined,
+          speed: character.voiceSpeed || 1.0,
+          onProgress: setBrowserVoiceStatus,
+        });
+        if (audioBlob?.size > 100) {
+          setSpeechClip({
+            seq: Date.now(), audioBlob, volume: Math.max(0, Math.min(1, character.voiceVolume)),
+            onEnd: () => { isSpeakingRef.current = false; setCharacter((p) => ({ ...p, isSpeaking: false, mouthOpen: 0 })); },
+          });
+          return;
+        }
+      } catch {}
+    }
+
     try {
-      const resolvedGender = character.voiceGender || (MALE_CHARACTER_IDS.has(character.catalogId) ? 'male' : 'female');
       const res = await fetch('/api/tts', {
         method: 'POST',
         headers: { ...(await getAuthHeaders()), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: lineText, gender: resolvedGender, language: character.voiceLanguage || 'english' }),
+        body: JSON.stringify({
+          text: lineText,
+          gender: resolvedGender,
+          language: lang,
+          speed: character.voiceSpeed || 1.0,
+        }),
       });
       if (res.ok) {
         const audioBlob = await res.blob();
@@ -371,20 +420,27 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       }
     } catch {}
     speakWithFallbackSynth(lineText);
-  }, [audioMuted, character.activeExpression, character.catalogId, character.muted, character.voiceGender, character.voiceLanguage, character.voiceVolume, speakWithFallbackSynth]);
+  }, [audioMuted, character.activeExpression, character.catalogId, character.muted, character.voiceGender, character.voiceLanguage, character.voiceSpeed, character.voiceVolume, speakWithFallbackSynth, ttsMode]);
 
   const triggerAiResponse = useCallback(async (userPromptText?: string, audioPayload?: { base64: string; mimeType: string }) => {
-    if (isGeneratingTurnRef.current || cooldownSeconds > 0) return;
+    if (isGeneratingTurnRef.current) return;
     setIsGeneratingTurn(true); isGeneratingTurnRef.current = true; setInterimTranscript('');
     if (userPromptText || audioPayload) stopCurrentSpeech();
     try {
       const liveWorkspaceContext = buildHitaishiWorkspaceContextPayload(workspaceScope);
       setWorkspaceSnapshot(liveWorkspaceContext);
+      const sttModelId: HitaishiSttModelId | undefined =
+        sttModeRef.current === 'browser-whisper-tiny'
+          ? 'whisper-tiny-multilingual'
+          : sttModeRef.current === 'browser-moonshine-tiny'
+          ? 'moonshine-tiny'
+          : undefined;
       const res = await fetch('/api/hitaishi/companion', {
         method: 'POST',
         headers: { ...(await getAuthHeaders()), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userMessage: userPromptText || '', audioBase64: audioPayload?.base64, audioMimeType: audioPayload?.mimeType,
+          sttModelId,
           characterName: character.name, persona: character.persona, speakingStyle: character.speakingStyle,
           voiceLanguage: character.voiceLanguage || 'english', workspaceContext: liveWorkspaceContext,
           history: chatHistory.slice(-12).map((m) => ({ role: m.role, text: m.text, content: m.text })),
@@ -392,12 +448,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       });
       const data = await res.json().catch(() => ({}));
       if (data?.rateLimit) setRateLimitInfo(data.rateLimit);
-      if (res.status === 429) {
-        const waitSec = Number(data?.retryAfterSeconds || data?.rateLimit?.retryAfterSec || 10);
-        setCooldownSeconds(waitSec);
-        await speakLine(data?.reply || `Whoa, slow down a little! Give me ${waitSec} seconds to catch my breath!`, 'shy', 'shy');
-        return;
-      }
       if (res.ok && data) {
         const replyText = String(data.reply || '').trim();
         const apiExpr = data.expression === 'neutral' || data.expression === null ? null : ['smile', 'shy', 'playful', 'angry', 'sad'].includes(data.expression) ? data.expression : null;
@@ -427,7 +477,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     } catch {
       await speakLine(HITAISHI_CATALOG.find((c) => c.id === character.catalogId)?.greetingLines[0] || `Hey! Ask me anything anytime.`, 'smile', 'tilt');
     } finally { setIsGeneratingTurn(false); isGeneratingTurnRef.current = false; }
-  }, [character.catalogId, character.name, character.persona, character.speakingStyle, character.voiceLanguage, chatHistory, cooldownSeconds, speakLine, stopCurrentSpeech, syncToWorkspaces, workspaceScope]);
+  }, [character.catalogId, character.name, character.persona, character.speakingStyle, character.voiceLanguage, chatHistory, speakLine, stopCurrentSpeech, syncToWorkspaces, workspaceScope]);
 
   useEffect(() => {
     try {
@@ -552,12 +602,28 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
           const rec = mimeType ? new MediaRecorder(micStreamRef.current, { mimeType }) : new MediaRecorder(micStreamRef.current);
           recordedChunksRef.current = []; vadHasSpokenRef.current = false; vadSilenceStartRef.current = 0; vadSpeechStartRef.current = 0;
           rec.ondataavailable = (ev) => { if (ev.data?.size > 0) recordedChunksRef.current.push(ev.data); };
-          rec.onstop = () => {
+          rec.onstop = async () => {
             const chunks = recordedChunksRef.current; recordedChunksRef.current = [];
             const hadSpeech = vadHasSpokenRef.current; vadHasSpokenRef.current = false;
-            if (hadSpeech && chunks.length > 0 && Date.now() - lastRecognitionResultAtRef.current >= 2600 && !geminiLiveAudioReceivedRef.current && !isGeneratingTurnRef.current && liveDuplexActiveRef.current) {
+            const useBrowserSttFirst = sttModeRef.current === 'browser-moonshine-tiny' || sttModeRef.current === 'browser-whisper-tiny';
+            const minSilenceWindow = useBrowserSttFirst ? 600 : 2600;
+            if (hadSpeech && chunks.length > 0 && Date.now() - lastRecognitionResultAtRef.current >= minSilenceWindow && !geminiLiveAudioReceivedRef.current && !isGeneratingTurnRef.current && liveDuplexActiveRef.current) {
               const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
               if (blob.size > 800) {
+                if (useBrowserSttFirst) {
+                  try {
+                    const localText = await transcribeAudioInBrowser(blob, {
+                      language: voiceLanguageRef.current,
+                      modelId: sttModeRef.current === 'browser-whisper-tiny' ? 'whisper-tiny-multilingual' : 'moonshine-tiny',
+                      onProgress: setBrowserVoiceStatus,
+                    });
+                    if (localText && liveDuplexActiveRef.current && !isGeneratingTurnRef.current) {
+                      triggerAiResponse(localText);
+                      if (liveDuplexActiveRef.current && micStreamRef.current) setupSegmentRecorder();
+                      return;
+                    }
+                  } catch {}
+                }
                 const reader = new FileReader();
                 reader.onloadend = () => {
                   const b64 = String(reader.result || '');
@@ -630,7 +696,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
           try {
             const msg = JSON.parse(ev.data);
             if (msg.autoEnded) { stopDuplexListening(typeof msg.reason === 'string' && msg.reason.trim() ? msg.reason : 'Mic auto-ended to save billing.'); return; }
-            if (msg.error && msg.retryAfterSec) { setCooldownSeconds(Number(msg.retryAfterSec) || 10); return; }
             if (msg.interrupted) { nextPlayTimeRef.current = 0; stopCurrentSpeech(); return; }
             if (msg.userTranscript) { lastVoiceActivityAtRef.current = Date.now(); setInterimTranscript(String(msg.userTranscript)); }
             if (msg.modelTranscript) {
@@ -915,11 +980,11 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
         <div className="absolute inset-x-0 bottom-0 h-60 bg-gradient-to-t from-black/90 via-black/45 to-transparent pointer-events-none z-20" />
 
         <div className="mt-auto relative z-30 px-5 pb-[max(18px,env(safe-area-inset-bottom))] pt-2 flex flex-col gap-3.5">
-          {(cooldownSeconds > 0 || micStatusError) && (
+          {micStatusError && (
             <div className="mx-auto px-3.5 py-1.5 rounded-full bg-black/70 backdrop-blur-xl border border-white/15 text-xs text-amber-200 flex items-center gap-2 shadow-lg">
               <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>{cooldownSeconds > 0 ? `Rate limit cooldown: ${cooldownSeconds}s remaining` : micStatusError}</span>
-              {micStatusError && <button type="button" onClick={() => setMicStatusError(null)} className="text-white/60 hover:text-white ml-1 cursor-pointer"><X className="w-3 h-3" /></button>}
+              <span>{micStatusError}</span>
+              <button type="button" onClick={() => setMicStatusError(null)} className="text-white/60 hover:text-white ml-1 cursor-pointer"><X className="w-3 h-3" /></button>
             </div>
           )}
 
@@ -1048,12 +1113,12 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
           <form onSubmit={handleSendMessage} className="flex items-center gap-2.5 w-full">
             <div className="flex-1 h-13 rounded-full bg-white/10 backdrop-blur-3xl border border-white/20 focus-within:border-white/45 focus-within:bg-white/15 pl-5 pr-2 flex items-center gap-2 shadow-[0_10px_40px_rgba(0,0,0,0.5)] transition-all">
               <input
-                type="text" value={chatInput} onChange={(e) => setChatInput(e.target.value)} disabled={cooldownSeconds > 0}
-                placeholder={cooldownSeconds > 0 ? `Rate limit cooldown (${cooldownSeconds}s)...` : liveDuplexActive ? isListeningMic ? micAutoEndCountdown !== null ? `Listening... auto-ends in ${micAutoEndCountdown}s` : `Listening to you... Speak or type` : `Starting microphone...` : `Type to ${character.name}...`}
+                type="text" value={chatInput} onChange={(e) => setChatInput(e.target.value)}
+                placeholder={liveDuplexActive ? isListeningMic ? micAutoEndCountdown !== null ? `Listening... auto-ends in ${micAutoEndCountdown}s` : `Listening to you... Speak or type` : `Starting microphone...` : `Type to ${character.name}...`}
                 className="flex-1 bg-transparent text-sm font-medium text-white placeholder:text-white/50 focus:outline-none min-w-0"
               />
               {chatInput.trim() ? (
-                <button type="submit" disabled={isGeneratingTurn || cooldownSeconds > 0} className="w-9 h-9 rounded-full bg-white hover:bg-zinc-100 disabled:opacity-50 text-zinc-950 flex items-center justify-center transition-transform active:scale-95 cursor-pointer shrink-0 shadow-sm" title="Send">
+                <button type="submit" disabled={isGeneratingTurn} className="w-9 h-9 rounded-full bg-white hover:bg-zinc-100 disabled:opacity-50 text-zinc-950 flex items-center justify-center transition-transform active:scale-95 cursor-pointer shrink-0 shadow-sm" title="Send">
                   <ArrowUp className="w-4 h-4 stroke-[2.5]" />
                 </button>
               ) : character.isSpeaking ? (
@@ -1214,11 +1279,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
                       <div className="pt-4 border-t border-white/[0.08]"><SwitchRow title="Sync to Study Space" subtitle="Mirror companion turns into active Study Space" checked={syncToWorkspaces} onToggle={() => setSyncToWorkspaces((v) => !v)} /></div>
                       <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
                         <span className="capitalize font-medium text-zinc-300">{rateLimitInfo.plan} plan</span>
-                        <span>
-                          {rateLimitInfo.plan === 'fire' || rateLimitInfo.dailyLimit >= 999999
-                            ? `Unlimited daily · ${rateLimitInfo.remainingPerMinute}/${rateLimitInfo.limitPerMinute} rpm`
-                            : `${rateLimitInfo.dailyRemaining} / ${rateLimitInfo.dailyLimit} today · ${rateLimitInfo.remainingPerMinute}/${rateLimitInfo.limitPerMinute} rpm`}
-                        </span>
+                        <span className="text-emerald-300/90 font-medium">Unlimited · No rate limit</span>
                       </div>
                     </div>
                   )}
@@ -1243,6 +1304,47 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
                           </select>
                           <ChevronDown className="w-4 h-4 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                         </div>
+                      </div>
+
+                      <div className="space-y-2 pt-3 border-t border-white/[0.08]">
+                        <label htmlFor="hitaishi-stt-engine" className="block text-xs font-medium text-zinc-300">Speech-to-Text (STT) Engine</label>
+                        <div className="relative">
+                          <select id="hitaishi-stt-engine" value={sttMode} onChange={(e) => setSttMode(e.target.value as any)} className="w-full h-10 pl-3.5 pr-9 rounded-xl bg-white/[0.05] border border-white/[0.1] text-xs font-medium text-white appearance-none focus:outline-none focus:border-white/35 cursor-pointer">
+                            <option value="auto" className="bg-zinc-900 text-white">Auto (Web Speech + Backend ONNX)</option>
+                            <option value="browser-moonshine-tiny" className="bg-zinc-900 text-white">Browser · Moonshine Tiny (27M ONNX · 50MB)</option>
+                            <option value="browser-whisper-tiny" className="bg-zinc-900 text-white">Browser · Whisper Tiny (Indic 39M · 41MB)</option>
+                            <option value="backend" className="bg-zinc-900 text-white">Hitaishi Server · Moonshine / Whisper ONNX</option>
+                          </select>
+                          <ChevronDown className="w-4 h-4 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 pt-2">
+                        <label htmlFor="hitaishi-tts-engine" className="block text-xs font-medium text-zinc-300">Text-to-Speech (TTS) Voice Model</label>
+                        <div className="relative">
+                          <select id="hitaishi-tts-engine" value={ttsMode} onChange={(e) => setTtsMode(e.target.value as any)} className="w-full h-10 pl-3.5 pr-9 rounded-xl bg-white/[0.05] border border-white/[0.1] text-xs font-medium text-white appearance-none focus:outline-none focus:border-white/35 cursor-pointer">
+                            <option value="backend" className="bg-zinc-900 text-white">Hitaishi Backend (Kokoro-82M &amp; Indic MMS)</option>
+                            <option value="browser-kokoro" className="bg-zinc-900 text-white">Browser · Kokoro-82M ONNX (English + Hindi)</option>
+                            <option value="browser-indic-onnx" className="bg-zinc-900 text-white">Browser · Indic MMS-TTS ONNX (HI/TE/TA/KN)</option>
+                          </select>
+                          <ChevronDown className="w-4 h-4 text-zinc-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                        </div>
+                      </div>
+
+                      {browserVoiceStatus && (
+                        <div className="rounded-xl bg-white/[0.04] border border-white/[0.09] px-3 py-2 text-[11px] text-zinc-300 space-y-1">
+                          <div className="flex items-center justify-between font-medium">
+                            <span>{browserVoiceStatus.modelId}</span>
+                            <span className="text-zinc-400 capitalize">{browserVoiceStatus.stage}{typeof browserVoiceStatus.progressPct === 'number' ? ` · ${browserVoiceStatus.progressPct}%` : ''}</span>
+                          </div>
+                          {browserVoiceStatus.message && <p className="text-zinc-500 text-[10px] leading-snug">{browserVoiceStatus.message}</p>}
+                        </div>
+                      )}
+
+                      <div className="pt-2 space-y-1.5 text-[10px] text-zinc-500">
+                        <div className="font-medium text-zinc-400">Loaded Browser &amp; Backend Models</div>
+                        <div>STT: {HITAISHI_STT_MODELS.map((m) => `${m.name} (${m.approxSizeMB}MB)`).join(' · ')}</div>
+                        <div>TTS: {HITAISHI_TTS_MODELS.slice(0, 6).map((m) => `${m.name} (${m.approxSizeMB}MB)`).join(' · ')}</div>
                       </div>
                     </div>
                   )}
