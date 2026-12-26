@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, RotateCcw } from 'lucide-react';
 import {
   AGENT_SWARM_PRESETS,
   DEFAULT_AGENT_SWARM_CONFIG,
@@ -12,7 +11,6 @@ import {
 import { apiFetch } from '../lib/apiBase';
 import { getAuthHeaders } from '../lib/firebase';
 import { RangeSlider } from './ui/RangeSlider';
-import { DropdownSelect } from './ui/dropdown-select';
 
 interface AgentSwarmControlsProps {
   isDark: boolean;
@@ -23,10 +21,10 @@ interface AgentSwarmControlsProps {
 }
 
 const EFFORT_TABS: Array<{ id: AgentEffortPreset; label: string; hint: string }> = [
-  { id: 'quick', label: 'Quick', hint: '1 · 3' },
-  { id: 'balanced', label: 'Balanced', hint: '2 · 8' },
-  { id: 'deep', label: 'Deep', hint: '4 · 16' },
-  { id: 'max', label: 'Max Swarm', hint: '8 · 30' },
+  { id: 'quick', label: 'Quick', hint: '1 / 3' },
+  { id: 'balanced', label: 'Balanced', hint: '2 / 8' },
+  { id: 'deep', label: 'Deep', hint: '4 / 16' },
+  { id: 'max', label: 'Max', hint: '8 / 30' },
 ];
 
 const CITATION_OPTIONS: Array<{ id: CitationStrictness; label: string }> = [
@@ -105,16 +103,14 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
     commit({ effort, ...AGENT_SWARM_PRESETS[effort] }, `Swarm preset set to ${effort}`);
   };
 
-  const surface = isDark
-    ? 'bg-[#0E0E10] border-white/[0.08] text-neutral-100'
-    : 'bg-white border-black/[0.08] text-neutral-950';
-  const track = isDark ? 'bg-white/[0.04]' : 'bg-black/[0.04]';
-  const activeTab = isDark
-    ? 'bg-[#1F1F24] text-white'
-    : 'bg-white text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.08)]';
   const muted = isDark ? 'text-neutral-400' : 'text-neutral-500';
-  const subtleText = isDark ? 'text-neutral-500' : 'text-neutral-400';
-  const divider = isDark ? 'border-white/[0.07]' : 'border-black/[0.07]';
+  const border = isDark ? 'border-neutral-800' : 'border-neutral-200';
+  const activeTab = isDark
+    ? 'bg-neutral-100 text-neutral-950 font-medium'
+    : 'bg-neutral-900 text-white font-medium';
+  const idleTab = isDark
+    ? 'text-neutral-400 hover:text-neutral-100'
+    : 'text-neutral-500 hover:text-neutral-900';
 
   const renderToggle = (
     label: string,
@@ -122,10 +118,10 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
     checked: boolean,
     onToggle: () => void
   ) => (
-    <div className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+    <div className="flex items-center justify-between gap-4 py-3.5">
       <div className="min-w-0">
-        <div className="text-[13px] font-medium leading-snug">{label}</div>
-        <div className={`text-xs mt-0.5 leading-relaxed ${muted}`}>{hint}</div>
+        <div className="text-xs font-medium">{label}</div>
+        <div className={`text-xs mt-0.5 ${muted}`}>{hint}</div>
       </div>
       <button
         type="button"
@@ -133,27 +129,25 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
         aria-checked={checked}
         aria-label={label}
         onClick={onToggle}
-        className={`relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer outline-none focus-visible:outline-none focus-visible:ring-2 ${
-          isDark ? 'focus-visible:ring-white/30' : 'focus-visible:ring-black/25'
-        } ${
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
           checked
             ? isDark
-              ? 'bg-white'
-              : 'bg-neutral-950'
+              ? 'bg-neutral-100 border-neutral-100'
+              : 'bg-neutral-900 border-neutral-900'
             : isDark
-            ? 'bg-white/[0.14]'
-            : 'bg-black/[0.14]'
+            ? 'bg-transparent border-neutral-700'
+            : 'bg-transparent border-neutral-300'
         }`}
       >
         <span
-          className={`pointer-events-none block h-4 w-4 rounded-full transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          className={`pointer-events-none block h-3.5 w-3.5 rounded-full transition-transform ${
             checked
               ? isDark
-                ? 'translate-x-[21px] bg-neutral-950'
-                : 'translate-x-[21px] bg-white'
+                ? 'translate-x-[18px] bg-neutral-950'
+                : 'translate-x-[18px] bg-white'
               : isDark
-              ? 'translate-x-[3px] bg-neutral-400'
-              : 'translate-x-[3px] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.18)]'
+              ? 'translate-x-[2px] bg-neutral-500'
+              : 'translate-x-[2px] bg-neutral-400'
           }`}
         />
       </button>
@@ -161,45 +155,29 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
   );
 
   return (
-    <div
-      className={
-        compact
-          ? 'space-y-5'
-          : `p-6 sm:p-7 rounded-2xl border space-y-6 ${surface}`
-      }
-    >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
+    <section className={compact ? 'space-y-5' : 'space-y-6'}>
+      <div className="flex items-baseline justify-between gap-4">
         <div className="min-w-0">
-          <h3 className="text-[15px] font-semibold tracking-[-0.015em]">
-            Agent Effort &amp; Research Swarm
-          </h3>
-          <p className={`text-xs mt-1 tabular-nums ${muted}`}>
-            {config.agentCount} {config.agentCount === 1 ? 'agent' : 'agents'} · {config.maxSearches} searches · {config.maxFetches} fetches
-            {syncing ? ' · Saving…' : ''}
+          <h3 className="text-sm font-medium">Research Swarm</h3>
+          <p className={`text-xs mt-0.5 tabular-nums ${muted}`}>
+            {config.agentCount} {config.agentCount === 1 ? 'agent' : 'agents'}, {config.maxSearches} searches, {config.maxFetches} fetches
+            {syncing ? ' (saving...)' : ''}
           </p>
         </div>
         <button
           type="button"
           onClick={() => commit(DEFAULT_AGENT_SWARM_CONFIG, 'Swarm controls reset')}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 outline-none focus-visible:outline-none transition-colors cursor-pointer ${
-            isDark
-              ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
-              : 'text-neutral-500 hover:text-neutral-950 hover:bg-black/[0.05]'
-          }`}
+          className={`text-xs underline underline-offset-4 cursor-pointer shrink-0 ${idleTab}`}
         >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Reset</span>
+          Reset
         </button>
       </div>
 
-      {/* Effort Preset Segmented Bar */}
+      {/* Effort Preset Bar */}
       <div
         role="group"
         aria-label="Agent Effort Preset"
-        className={`grid ${
-          compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'
-        } gap-1 p-1 rounded-xl ${track}`}
+        className={`grid ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'} border ${border}`}
       >
         {EFFORT_TABS.map((preset) => {
           const active = config.effort === preset.id;
@@ -209,39 +187,22 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
               type="button"
               aria-pressed={active}
               onClick={() => applyPreset(preset.id)}
-              className={`py-2.5 px-3 rounded-lg text-center outline-none focus-visible:outline-none transition-all duration-150 cursor-pointer min-w-0 ${
-                active
-                  ? activeTab
-                  : `${muted} ${isDark ? 'hover:text-neutral-200' : 'hover:text-neutral-900'}`
+              className={`py-2 px-3 text-xs transition-colors cursor-pointer ${
+                active ? activeTab : idleTab
               }`}
             >
-              <div className="text-xs font-medium whitespace-nowrap truncate">
-                {preset.label}
-              </div>
-              <div
-                className={`text-[10px] font-mono tabular-nums mt-0.5 ${
-                  active ? (isDark ? 'text-neutral-400' : 'text-neutral-500') : subtleText
-                }`}
-              >
-                {preset.hint}
-              </div>
+              {preset.label} ({preset.hint})
             </button>
           );
         })}
       </div>
 
-      {/* Precision Budget Sliders */}
-      <div
-        className={`grid grid-cols-1 ${
-          compact ? 'gap-4' : 'sm:grid-cols-3 gap-7'
-        }`}
-      >
+      {/* Sliders */}
+      <div className={`grid grid-cols-1 ${compact ? 'gap-4' : 'sm:grid-cols-3 gap-6'}`}>
         <div className="space-y-1">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-[13px] font-medium">Parallel Agents</span>
-            <span className="font-mono text-[13px] font-semibold tabular-nums">
-              {config.agentCount}
-            </span>
+            <span className="text-xs font-medium">Parallel Agents</span>
+            <span className={`text-xs tabular-nums ${muted}`}>{config.agentCount}</span>
           </div>
           <RangeSlider
             value={config.agentCount}
@@ -257,10 +218,8 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
 
         <div className="space-y-1">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-[13px] font-medium">Max Searches</span>
-            <span className="font-mono text-[13px] font-semibold tabular-nums">
-              {config.maxSearches}
-            </span>
+            <span className="text-xs font-medium">Max Searches</span>
+            <span className={`text-xs tabular-nums ${muted}`}>{config.maxSearches}</span>
           </div>
           <RangeSlider
             value={config.maxSearches}
@@ -276,10 +235,8 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
 
         <div className="space-y-1">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-[13px] font-medium">Max Page Fetches</span>
-            <span className="font-mono text-[13px] font-semibold tabular-nums">
-              {config.maxFetches}
-            </span>
+            <span className="text-xs font-medium">Max Page Fetches</span>
+            <span className={`text-xs tabular-nums ${muted}`}>{config.maxFetches}</span>
           </div>
           <RangeSlider
             value={config.maxFetches}
@@ -294,15 +251,11 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
         </div>
       </div>
 
-      {/* Citation Strictness & Recency Window */}
-      <div
-        className={`grid grid-cols-1 ${
-          compact ? 'gap-4' : 'sm:grid-cols-2 gap-6'
-        } pt-5 border-t ${divider}`}
-      >
+      {/* Citation & Recency */}
+      <div className={`grid grid-cols-1 ${compact ? 'gap-4' : 'sm:grid-cols-2 gap-6'}`}>
         <div className="space-y-2">
-          <span className="block text-[13px] font-medium">Citation Policy</span>
-          <div className={`grid grid-cols-3 gap-1 p-1 rounded-xl ${track}`}>
+          <span className="block text-xs font-medium">Citation Policy</span>
+          <div className={`grid grid-cols-3 border ${border}`}>
             {CITATION_OPTIONS.map((opt) => {
               const active = config.citationStrictness === opt.id;
               return (
@@ -311,10 +264,8 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
                   type="button"
                   aria-pressed={active}
                   onClick={() => commit({ citationStrictness: opt.id })}
-                  className={`h-8 px-2 rounded-lg text-xs font-medium whitespace-nowrap truncate cursor-pointer outline-none focus-visible:outline-none transition-all duration-150 ${
-                    active
-                      ? activeTab
-                      : `${muted} ${isDark ? 'hover:text-neutral-200' : 'hover:text-neutral-900'}`
+                  className={`py-2 text-xs transition-colors cursor-pointer ${
+                    active ? activeTab : idleTab
                   }`}
                 >
                   {opt.label}
@@ -325,27 +276,26 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
         </div>
 
         <div className="space-y-2">
-          <span className="block text-[13px] font-medium">Source Recency</span>
-          <DropdownSelect<ResearchTimeWindow>
+          <span className="block text-xs font-medium">Source Recency</span>
+          <select
             value={config.timeWindow}
-            onChange={(nextVal) => commit({ timeWindow: nextVal })}
-            ariaLabel="Source Recency Window"
-            isDark={isDark}
-            icon={<Clock className={`size-3.5 ${muted}`} />}
-            options={TIME_WINDOWS.map((tw) => ({
-              value: tw.id,
-              label: tw.label,
-            }))}
-          />
+            onChange={(e) => commit({ timeWindow: e.target.value as ResearchTimeWindow })}
+            aria-label="Source Recency Window"
+            className={`w-full px-3 py-2 border text-xs outline-none ${
+              isDark ? 'bg-[#09090b] border-neutral-800 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+            }`}
+          >
+            {TIME_WINDOWS.map((tw) => (
+              <option key={tw.id} value={tw.id}>
+                {tw.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
       {/* Coordination Switches */}
-      <div
-        className={`divide-y pt-5 border-t ${divider} ${
-          isDark ? 'divide-white/[0.07]' : 'divide-black/[0.07]'
-        }`}
-      >
+      <div className={`divide-y ${isDark ? 'divide-neutral-800' : 'divide-neutral-200'}`}>
         {renderToggle(
           'Parallel Swarm Fan-Out',
           'Split complex questions into independent sub-tasks across active agents.',
@@ -365,7 +315,7 @@ export const AgentSwarmControls: React.FC<AgentSwarmControlsProps> = ({
           () => commit({ sourceDiversity: !config.sourceDiversity })
         )}
       </div>
-    </div>
+    </section>
   );
 };
 

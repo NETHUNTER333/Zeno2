@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
+import { Readability } from '@mozilla/readability';
+import { JSDOM } from 'jsdom';
+import TurndownService from 'turndown';
 import { z } from 'zod';
 import { callAgentLlm } from './agentFramework';
 import { pullSocialContextForChat } from './chatSocialPuller';
@@ -288,15 +291,344 @@ async function resolveGoogleNewsArticleUrl(wrapperUrl: string): Promise<string |
 }
 
 const BOILERPLATE_LINE_RE =
-  /^(advertisement|sponsored|subscribe|sign up|log in|sign in|cookie settings|accept cookies|manage preferences|read more|share this|follow us|related articles|comments|leave a comment|newsletter|google news)$/i;
+  /^(advertisement|sponsored|subscribe|sign up|log in|sign in|logout|loading\.{2,}|cookie settings|accept cookies|manage preferences|read more|read later|see all|remove|copy link|read comments?|share this|follow us|related articles?|comments?|leave a comment|newsletter|google news|e-paper|institutional subscriber)$/i;
 
-function extractReadableArticleMarkdown(html: string): {
+const BOILERPLATE_CONTAINS_RE = new RegExp(
+  [
+    'you are logged in',
+    'you don.?t have any active subscription',
+    'subscribed with another email',
+    'logout and login',
+    'your active subscription',
+    'unlock these with',
+    'subscription products',
+    'additional subscription benefits',
+    'need help with your subscription',
+    'customersupport@',
+    'support@[a-z0-9.-]+\\.[a-z]{2,}',
+    'access \\d+ free stories every month',
+    'save stories to read later',
+    'access to comment on every story',
+    'manage your newsletter subscriptions',
+    'early access to discounts',
+    'offers on our products',
+    'terms & conditions\\s*\\|',
+    'institutional subscriber',
+    'comments have to be in english',
+    'community guidelines for posting',
+    'abide by our community guidelines',
+    'migrated to a new commenting platform',
+    'older comments by logging into',
+    'vuukle',
+    'read comments\\s*\\*+',
+    '\\*{2,}\\s*copy link',
+    'register and login to post comments',
+    'continue to engage with our articles',
+    'if you are already a registered user',
+    'all rights reserved',
+    'copyright ©',
+    'privacy policy',
+    'cookie policy',
+    'enable javascript',
+    'ad blocker',
+    'whitelist us',
+    'download the app',
+    'follow us on (?:whatsapp|telegram|twitter|instagram|facebook|x)',
+    'published\\s*-\\s*[a-z]+\\s+\\d{1,2},\\s*\\d{4}.*(?:read comments|copy link|ist)',
+    'weather news\\s+[a-z]+\\s+\\d{1,2},\\s*\\d{4}\\s+e-paper',
+    'the view from india looking at world affairs',
+    'gender agenda stories from beyond',
+    'on books books of the week',
+  ].join('|'),
+  'i'
+);
+
+const NOISE_DOM_SELECTORS = [
+  'script',
+  'style',
+  'noscript',
+  'svg',
+  'iframe',
+  'form',
+  'nav',
+  'header',
+  'footer',
+  'aside',
+  'button',
+  'select',
+  'dialog',
+  '[role="dialog"]',
+  '[role="navigation"]',
+  '[role="banner"]',
+  '[role="contentinfo"]',
+  '[aria-hidden="true"]',
+  '[class*="comment"]',
+  '[id*="comment"]',
+  '[class*="vuukle"]',
+  '[id*="vuukle"]',
+  '[class*="subscrib"]',
+  '[id*="subscrib"]',
+  '[class*="paywall"]',
+  '[id*="paywall"]',
+  '[class*="newsletter"]',
+  '[id*="newsletter"]',
+  '[class*="login"]',
+  '[id*="login"]',
+  '[class*="logout"]',
+  '[class*="account-"]',
+  '[class*="promo"]',
+  '[class*="related"]',
+  '[class*="recommended"]',
+  '[class*="most-read"]',
+  '[class*="trending"]',
+  '[class*="share"]',
+  '[class*="social-"]',
+  '[class*="cookie"]',
+  '[class*="breadcrumb"]',
+  '[class*="sidebar"]',
+  '[class*="advert"]',
+  '[class*="taboola"]',
+  '[class*="outbrain"]',
+  '[class*="dfp"]',
+  '[class*="epaper"]',
+  '[class*="read-later"]',
+  '[class*="bookmark"]',
+  '[class*="byline-action"]',
+].join(', ');
+
+function cleanInlineNoise(text: string): string {
+  return decodeHtmlEntities(text)
+    // Remove stray markdown bold/italic star runs like "** *****" or "***"
+    .replace(/\s*\*{2,}\s*/g, ' ')
+    // Strip trailing publisher chrome markers glued onto paragraph ends
+    .replace(/\s*(?:READ LATER|SEE ALL|Read Comments?|Copy link)\b[\s\S]{0,40}$/i, '')
+    .replace(/\s*Published\s*-\s*[A-Za-z]+\s+\d{1,2},\s*\d{4}[^.]{0,60}(?:IST|UTC|GMT|EST|PST)\b/gi, '')
+    .replace(/\s*\|\s*Photo Credit:\s*[^.]{2,60}/gi, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function isPublisherBoilerplate(text: string): boolean {
+  const s = text.replace(/[*`_#>]/g, '').replace(/\s+/g, ' ').trim();
+  if (!s) return true;
+  if (BOILERPLATE_LINE_RE.test(s)) return true;
+  if (BOILERPLATE_CONTAINS_RE.test(s)) return true;
+  // Short promo blurbs with email addresses or "LOGOUT"
+  if (s.length < 140 && (/\bLOGOUT\b/i.test(s) || /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(s))) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Splits a huge unbroken prose wall into crisp, natural 2-4 sentence paragraphs.
+ */
+function splitLongProseIntoParagraphs(text: string): string[] {
+  const cleaned = cleanInlineNoise(text);
+  if (!cleaned) return [];
+  const existing = cleaned
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0 && !isPublisherBoilerplate(p) && !isCodeOrCssGarbage(p));
+
+  const out: string[] = [];
+  for (const block of existing) {
+    // Already well-sized or markdown heading/quote/list
+    if (block.length <= 420 || /^(#{1,4}\s|>|- |\* |\d+\.\s|```)/.test(block)) {
+      out.push(block);
+      continue;
+    }
+    const sentences = block.match(/[^.!?]+(?:[.!?]+["”’)]*|\s*$)/g);
+    if (!sentences || sentences.length <= 2) {
+      out.push(block);
+      continue;
+    }
+    let chunk = '';
+    let sentCount = 0;
+    for (const s of sentences) {
+      const part = s.trim();
+      if (!part) continue;
+      if (chunk && (sentCount >= 3 || chunk.length + part.length > 360)) {
+        out.push(chunk);
+        chunk = part;
+        sentCount = 1;
+      } else {
+        chunk = chunk ? `${chunk} ${part}` : part;
+        sentCount += 1;
+      }
+    }
+    if (chunk) out.push(chunk);
+  }
+  return out;
+}
+
+interface JsonLdArticleData {
+  headline?: string;
+  description?: string;
+  articleBody?: string;
+  author?: string;
+  publishedTime?: string;
+  image?: string;
+}
+
+function extractJsonLdArticle(html: string): JsonLdArticleData {
+  const result: JsonLdArticleData = {};
+  const scriptRe = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let m: RegExpExecArray | null;
+
+  const inspectNode = (node: any) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) inspectNode(item);
+      return;
+    }
+    if (node['@graph']) inspectNode(node['@graph']);
+
+    const rawType = node['@type'];
+    const types = Array.isArray(rawType) ? rawType : [rawType];
+    const isArticle = types.some(
+      (t) =>
+        typeof t === 'string' &&
+        /Article|NewsArticle|ReportageNewsArticle|BlogPosting|OpinionNewsArticle/i.test(t)
+    );
+    if (isArticle || typeof node.articleBody === 'string') {
+      if (!result.articleBody && typeof node.articleBody === 'string' && node.articleBody.trim().length > 120) {
+        result.articleBody = decodeHtmlEntities(node.articleBody).trim();
+      }
+      if (!result.headline && typeof node.headline === 'string') {
+        result.headline = decodeHtmlEntities(node.headline).trim();
+      }
+      if (!result.description && typeof node.description === 'string') {
+        result.description = decodeHtmlEntities(node.description).trim();
+      }
+      if (!result.publishedTime && typeof node.datePublished === 'string') {
+        result.publishedTime = node.datePublished.trim();
+      }
+      if (!result.author && node.author) {
+        const authors = Array.isArray(node.author) ? node.author : [node.author];
+        const names = authors
+          .map((a: any) => (typeof a === 'string' ? a : a?.name))
+          .filter((n: any) => typeof n === 'string' && n.trim());
+        if (names.length > 0) result.author = names.slice(0, 2).join(', ');
+      }
+      if (!result.image && node.image) {
+        const imgVal = Array.isArray(node.image) ? node.image[0] : node.image;
+        const urlStr = typeof imgVal === 'string' ? imgVal : imgVal?.url;
+        if (typeof urlStr === 'string' && /^https?:\/\//i.test(urlStr)) {
+          result.image = urlStr;
+        }
+      }
+    }
+  };
+
+  while ((m = scriptRe.exec(html)) !== null) {
+    try {
+      const parsed = JSON.parse(m[1].trim());
+      inspectNode(parsed);
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  }
+  return result;
+}
+
+const turndown = new TurndownService({
+  headingStyle: 'atx',
+  bulletListMarker: '-',
+  emDelimiter: '*',
+  strongDelimiter: '**',
+});
+turndown.remove(['script', 'style', 'noscript', 'iframe', 'form', 'nav', 'button']);
+turndown.remove('svg' as unknown as keyof HTMLElementTagNameMap);
+
+function extractReadableArticleMarkdown(
+  html: string,
+  pageUrl?: string,
+  jsonLdBody?: string
+): {
   articleMarkdown: string;
   plainText: string;
   readingMinutes: number;
+  readabilityTitle?: string;
+  readabilityByline?: string;
+  readabilityExcerpt?: string;
 } {
-  // Remove non-content regions first (including unclosed trailing tags from truncated responses)
-  let scoped = html
+  // 1. Prefer structured JSON-LD articleBody when substantial — cleanest zero-boilerplate source!
+  if (jsonLdBody && jsonLdBody.trim().length >= 220 && !isCodeOrCssGarbage(jsonLdBody)) {
+    const cleanParas = splitLongProseIntoParagraphs(jsonLdBody)
+      .filter((p) => !isPublisherBoilerplate(p) && p.length >= 16);
+    if (cleanParas.length >= 1) {
+      const articleMarkdown = cleanParas.join('\n\n').slice(0, 14_000);
+      const plainText = articleMarkdown.replace(/^#{1,4}\s+|^>\s+|^-\s+/gm, '');
+      const wordCount = plainText.split(/\s+/).filter(Boolean).length;
+      if (wordCount >= 35) {
+        return {
+          articleMarkdown,
+          plainText,
+          readingMinutes: Math.max(1, Math.round(wordCount / 215)),
+        };
+      }
+    }
+  }
+
+  // 2. Use Mozilla Readability on a noise-scrubbed DOM
+  try {
+    const dom = new JSDOM(html, { url: pageUrl || 'https://example.com' });
+    const doc = dom.window.document;
+    doc.querySelectorAll(NOISE_DOM_SELECTORS).forEach((el) => el.remove());
+
+    const parsed = new Readability(doc, { charThreshold: 120 }).parse();
+    if (parsed?.content) {
+      const md = turndown.turndown(parsed.content);
+      const rawBlocks = md
+        .replace(/\r\n/g, '\n')
+        .split(/\n{2,}/)
+        .map((b) => b.trim())
+        .filter(Boolean);
+
+      const seen = new Set<string>();
+      const cleanBlocks: string[] = [];
+      for (const block of rawBlocks) {
+        const cleaned = cleanInlineNoise(block);
+        if (!cleaned) continue;
+        // Skip empty/image-only markdown lines
+        if (/^!\[[^\]]*\]\([^)]*\)$/.test(cleaned)) continue;
+        const plain = cleaned.replace(/^#{1,6}\s+|^>\s+|^-\s+/, '').replace(/[*`_]/g, '').trim();
+        if (plain.length < (cleaned.startsWith('#') ? 4 : 24)) continue;
+        if (isPublisherBoilerplate(plain)) continue;
+        if (isCodeOrCssGarbage(plain)) continue;
+        const key = plain.toLowerCase().slice(0, 100);
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        // Break overly long single blocks into readable paragraphs
+        for (const p of splitLongProseIntoParagraphs(cleaned)) {
+          if (!isPublisherBoilerplate(p)) cleanBlocks.push(p);
+        }
+        if (cleanBlocks.join('\n\n').length > 14_000) break;
+      }
+
+      if (cleanBlocks.length > 0) {
+        const articleMarkdown = cleanBlocks.join('\n\n').slice(0, 14_000);
+        const plainText = articleMarkdown.replace(/^#{1,4}\s+|^>\s+|^-\s+/gm, '');
+        const wordCount = plainText.split(/\s+/).filter(Boolean).length;
+        return {
+          articleMarkdown,
+          plainText,
+          readingMinutes: Math.max(1, Math.round(wordCount / 215)),
+          readabilityTitle: parsed.title?.trim() || undefined,
+          readabilityByline: parsed.byline?.trim() || undefined,
+          readabilityExcerpt: parsed.excerpt?.trim() || undefined,
+        };
+      }
+    }
+  } catch {
+    // Fall through to safe regex fallback below
+  }
+
+  // 3. Last-resort sanitized regex fallback (strictly filtered)
+  const scoped = html
     .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
     .replace(/<script[\s\S]*?(?:<\/script>|$)/gi, ' ')
     .replace(/<style[\s\S]*?(?:<\/style>|$)/gi, ' ')
@@ -304,63 +636,46 @@ function extractReadableArticleMarkdown(html: string): {
     .replace(/<svg[\s\S]*?(?:<\/svg>|$)/gi, ' ')
     .replace(/<template[\s\S]*?(?:<\/template>|$)/gi, ' ')
     .replace(/<iframe[\s\S]*?(?:<\/iframe>|$)/gi, ' ')
-    .replace(/<(nav|footer|aside|form)[\s\S]*?<\/\1>/gi, ' ');
+    .replace(/<(header|nav|footer|aside|form|button|dialog)[\s\S]*?<\/\1>/gi, ' ');
 
-  // Prefer <article> or <main> container when substantial
   const articleMatch = scoped.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
   const mainMatch = scoped.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
   const candidate =
-    articleMatch && stripHtmlToText(articleMatch[1]).length > 350
+    articleMatch && stripHtmlToText(articleMatch[1]).length > 300
       ? articleMatch[1]
-      : mainMatch && stripHtmlToText(mainMatch[1]).length > 350
+      : mainMatch && stripHtmlToText(mainMatch[1]).length > 300
         ? mainMatch[1]
         : scoped;
 
   const blocks: string[] = [];
   const seen = new Set<string>();
-  const blockRe = /<(h1|h2|h3|h4|p|blockquote|li|pre)[^>]*>([\s\S]*?)<\/\1>/gi;
+  const blockRe = /<(h2|h3|h4|p|blockquote|li|pre)[^>]*>([\s\S]*?)<\/\1>/gi;
   let match: RegExpExecArray | null;
 
   while ((match = blockRe.exec(candidate)) !== null) {
     const tag = match[1].toLowerCase();
     const inner = match[2]
       .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/?strong[^>]*>/gi, '**')
-      .replace(/<\/?b[^>]*>/gi, '**')
-      .replace(/<\/?em[^>]*>/gi, '*')
-      .replace(/<\/?i[^>]*>/gi, '*')
-      .replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, '`$1`')
       .replace(/<[^>]+>/g, ' ');
-    const text = decodeHtmlEntities(inner).replace(/[ \t]+/g, ' ').replace(/\n\s+/g, '\n').trim();
+    const text = cleanInlineNoise(inner);
     if (!text) continue;
-    const plainCheck = text.replace(/[*`]/g, '').trim();
-    if (plainCheck.length < (tag.startsWith('h') ? 4 : 22)) continue;
-    if (BOILERPLATE_LINE_RE.test(plainCheck)) continue;
-    if (isCodeOrCssGarbage(plainCheck)) continue;
-    const normKey = plainCheck.toLowerCase().slice(0, 120);
+    if (text.length < (tag.startsWith('h') ? 4 : 26)) continue;
+    if (isPublisherBoilerplate(text) || isCodeOrCssGarbage(text)) continue;
+    const normKey = text.toLowerCase().slice(0, 100);
     if (seen.has(normKey)) continue;
     seen.add(normKey);
 
-    if (tag === 'h1' || tag === 'h2') blocks.push(`## ${plainCheck}`);
-    else if (tag === 'h3' || tag === 'h4') blocks.push(`### ${plainCheck}`);
-    else if (tag === 'blockquote') blocks.push(`> ${plainCheck}`);
+    if (tag === 'h2') blocks.push(`## ${text}`);
+    else if (tag === 'h3' || tag === 'h4') blocks.push(`### ${text}`);
+    else if (tag === 'blockquote') blocks.push(`> ${text}`);
     else if (tag === 'li') blocks.push(`- ${text}`);
-    else if (tag === 'pre') blocks.push(`\`\`\`\n${plainCheck}\n\`\`\``);
-    else blocks.push(text);
-
-    if (blocks.join('\n\n').length > 14_000) break;
-  }
-
-  // Fallback paragraph split if semantic tags were sparse (still strictly filtered)
-  if (blocks.length < 2) {
-    const fallbackText = stripHtmlToText(candidate);
-    if (fallbackText.length > 60 && !isCodeOrCssGarbage(fallbackText)) {
-      return {
-        articleMarkdown: fallbackText.slice(0, 14_000),
-        plainText: fallbackText.slice(0, 14_000),
-        readingMinutes: Math.max(1, Math.round(fallbackText.split(/\s+/).length / 220)),
-      };
+    else if (tag === 'pre') blocks.push(`\`\`\`\n${text}\n\`\`\``);
+    else {
+      for (const p of splitLongProseIntoParagraphs(text)) {
+        if (!isPublisherBoilerplate(p)) blocks.push(p);
+      }
     }
+    if (blocks.join('\n\n').length > 14_000) break;
   }
 
   const articleMarkdown = blocks.join('\n\n').slice(0, 14_000);
@@ -369,7 +684,7 @@ function extractReadableArticleMarkdown(html: string): {
   return {
     articleMarkdown,
     plainText,
-    readingMinutes: Math.max(1, Math.round(wordCount / 220)),
+    readingMinutes: Math.max(1, Math.round(wordCount / 215)),
   };
 }
 
@@ -402,7 +717,7 @@ export function registerThreadsRoutes(app: Express): void {
     }
 
     const targetUrl = urlCheck.url.toString();
-    const domain = urlCheck.url.hostname.replace(/^www\./, '');
+    let domain = urlCheck.url.hostname.replace(/^www\./, '');
     const parsedVideo = parseVideoUrl(targetUrl);
     let title = domain;
     let description = '';
@@ -660,10 +975,12 @@ export function registerThreadsRoutes(app: Express): void {
           response.ok &&
           (contentType.includes('text/html') || contentType.includes('text/plain'))
         ) {
-          const rawText = (await response.text()).slice(0, 650_000);
+          const rawText = (await response.text()).slice(0, 1_500_000);
           if (contentType.includes('text/html')) {
+            const jsonLd = extractJsonLdArticle(rawText);
             if (title === domain) {
               const extractedTitle =
+                jsonLd.headline ||
                 extractMetaContent(rawText, /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+name=["']twitter:title["'][^>]+content=["']([^"']+)["']/i) ||
@@ -675,11 +992,12 @@ export function registerThreadsRoutes(app: Express): void {
             }
             if (!description) {
               const rawDesc =
+                jsonLd.description ||
                 extractMetaContent(rawText, /<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
                 '';
-              if (rawDesc && !isCodeOrCssGarbage(rawDesc)) {
+              if (rawDesc && !isCodeOrCssGarbage(rawDesc) && !isPublisherBoilerplate(rawDesc)) {
                 description = rawDesc;
               }
             }
@@ -694,18 +1012,22 @@ export function registerThreadsRoutes(app: Express): void {
             }
             if (!author) {
               author =
+                jsonLd.author ||
                 extractMetaContent(rawText, /<meta[^>]+name=["']author["'][^>]+content=["']([^"']+)["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+property=["']article:author["'][^>]+content=["']([^"']+)["']/i) ||
                 '';
             }
             if (!publishedTime) {
-              publishedTime = extractMetaContent(
-                rawText,
-                /<meta[^>]+property=["']article:published_time["'][^>]+content=["']([^"']+)["']/i
-              );
+              publishedTime =
+                jsonLd.publishedTime ||
+                extractMetaContent(
+                  rawText,
+                  /<meta[^>]+property=["']article:published_time["'][^>]+content=["']([^"']+)["']/i
+                );
             }
             if (!image) {
               const rawImg =
+                jsonLd.image ||
                 extractMetaContent(rawText, /<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image(?::secure_url)?["']/i) ||
                 extractMetaContent(rawText, /<meta[^>]+name=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i);
@@ -743,11 +1065,16 @@ export function registerThreadsRoutes(app: Express): void {
               }
             }
             if (!articleMarkdown) {
-              const extracted = extractReadableArticleMarkdown(rawText);
+              const extracted = extractReadableArticleMarkdown(rawText, currentUrl, jsonLd.articleBody);
               if (extracted.articleMarkdown && !isCodeOrCssGarbage(extracted.articleMarkdown)) {
                 articleMarkdown = extracted.articleMarkdown;
                 bodySnippet = extracted.plainText.slice(0, 5000);
                 readingMinutes = extracted.readingMinutes;
+                if (title === domain && extracted.readabilityTitle) title = extracted.readabilityTitle;
+                if (!author && extracted.readabilityByline) author = extracted.readabilityByline;
+                if (!description && extracted.readabilityExcerpt && !isPublisherBoilerplate(extracted.readabilityExcerpt)) {
+                  description = extracted.readabilityExcerpt;
+                }
               }
             }
           } else {
@@ -1264,12 +1591,11 @@ export function registerThreadsRoutes(app: Express): void {
       return res.status(400).json({ ok: false, error: 'Missing TikTok URL' });
     }
 
-    let safeParsedUrl: URL;
-    try {
-      safeParsedUrl = await validateSafePublicUrl(rawUrl);
-    } catch {
-      return res.status(400).json({ ok: false, error: 'Invalid TikTok URL' });
+    const urlCheck = validateSafePublicUrl(rawUrl);
+    if (!urlCheck.valid || !urlCheck.url) {
+      return res.status(400).json({ ok: false, error: urlCheck.reason || 'Invalid TikTok URL' });
     }
+    const safeParsedUrl = urlCheck.url;
     if (!isAllowedTikTokPageHost(safeParsedUrl.hostname)) {
       return res.status(400).json({ ok: false, error: 'URL must be a TikTok link' });
     }
@@ -1428,12 +1754,11 @@ export function registerThreadsRoutes(app: Express): void {
       return res.status(400).json({ error: 'Missing url query parameter' });
     }
 
-    let safeMediaUrl: URL;
-    try {
-      safeMediaUrl = await validateSafePublicUrl(mediaUrl);
-    } catch {
-      return res.status(400).json({ error: 'Blocked or invalid media URL' });
+    const mediaCheck = validateSafePublicUrl(mediaUrl);
+    if (!mediaCheck.valid || !mediaCheck.url) {
+      return res.status(400).json({ error: mediaCheck.reason || 'Blocked or invalid media URL' });
     }
+    const safeMediaUrl = mediaCheck.url;
     if (!isAllowedTikTokCdnHost(safeMediaUrl.hostname)) {
       return res.status(403).json({ error: 'Host not in TikTok CDN allowlist' });
     }

@@ -1458,7 +1458,7 @@ export async function searchThreadsVideosEngine(
             duration: d.video.duration,
             snippet: d.snippet,
             score: d.score,
-            aspectRatio: d.video.aspectRatio,
+            aspectRatio: d.video.aspectRatio || '16/9',
           });
         }
       })()
@@ -1486,7 +1486,7 @@ export async function searchThreadsVideosEngine(
                 duration: d.video.duration,
                 snippet: d.snippet,
                 score: d.score,
-                aspectRatio: d.video.aspectRatio,
+                aspectRatio: d.video.aspectRatio || '16/9',
               });
             }
           }

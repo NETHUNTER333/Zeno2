@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Copy, Loader2, Play, Search } from 'lucide-react';
 import { apiFetch } from '../lib/apiBase';
 import { getAuthHeaders } from '../lib/firebase';
 import { SocialAndMediaPullPanel } from './SocialAndMediaCards';
@@ -72,7 +71,7 @@ function summarizeResult(data: unknown): string {
       if (Array.isArray(val)) return `${val.length} ${key} returned`;
     }
     const keys = Object.keys(obj);
-    return keys.length > 0 ? `Fields: ${keys.slice(0, 6).join(', ')}${keys.length > 6 ? '…' : ''}` : 'Object returned';
+    return keys.length > 0 ? `Fields: ${keys.slice(0, 6).join(', ')}${keys.length > 6 ? '...' : ''}` : 'Object returned';
   }
   return String(data);
 }
@@ -117,7 +116,6 @@ export const MonidFreeToolsPanel: React.FC<MonidFreeToolsPanelProps> = ({
   const [runStates, setRunStates] = useState<Record<string, RunState>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Discover catalog lookup
   const [discoverQuery, setDiscoverQuery] = useState('');
   const [discovering, setDiscovering] = useState(false);
   const [discoverError, setDiscoverError] = useState<string | null>(null);
@@ -144,7 +142,7 @@ export const MonidFreeToolsPanel: React.FC<MonidFreeToolsPanelProps> = ({
         return next;
       });
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Failed to load Monid tools');
+      setLoadError(err instanceof Error ? err.message : 'Failed to load tools');
     } finally {
       setLoading(false);
     }
@@ -185,7 +183,6 @@ export const MonidFreeToolsPanel: React.FC<MonidFreeToolsPanelProps> = ({
       });
       if (!res.ok) throw new Error('Failed to save');
     } catch {
-      // Revert on failure
       setTools((prev) => prev.map((t) => (t.id === tool.id ? { ...t, enabled: !nextEnabled } : t)));
     } finally {
       setTogglingId(null);
@@ -281,59 +278,53 @@ export const MonidFreeToolsPanel: React.FC<MonidFreeToolsPanelProps> = ({
     }
   };
 
-  // Surface tokens — clean neutral shadcn-style palette
-  const borderColor = isDark ? 'border-white/[0.09]' : 'border-neutral-200';
-  const divideColor = isDark ? 'divide-white/[0.07]' : 'divide-neutral-200/80';
-  const mutedText = isDark ? 'text-neutral-400' : 'text-neutral-600';
-  const subtleBg = isDark ? 'bg-white/[0.03]' : 'bg-neutral-50';
-  const panelBg = isDark ? 'bg-[#0e0e11]' : 'bg-white';
-  const inputBg = isDark
-    ? 'bg-[#0a0a0c] border-white/[0.12] text-white placeholder:text-neutral-500 focus:border-white/35'
-    : 'bg-white border-neutral-300 text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-600';
+  const border = isDark ? 'border-neutral-800' : 'border-neutral-200';
+  const divide = isDark ? 'divide-neutral-800' : 'divide-neutral-200';
+  const muted = isDark ? 'text-neutral-400' : 'text-neutral-500';
+  const inputCls = isDark
+    ? 'bg-transparent border-neutral-800 text-neutral-100 placeholder-neutral-500 focus:border-neutral-500'
+    : 'bg-transparent border-neutral-300 text-neutral-900 placeholder-neutral-400 focus:border-neutral-700';
   const primaryBtn = isDark
-    ? 'bg-white text-neutral-950 hover:bg-neutral-200'
-    : 'bg-neutral-950 text-white hover:bg-neutral-800';
+    ? 'bg-neutral-100 text-neutral-950 hover:bg-neutral-300'
+    : 'bg-neutral-900 text-white hover:bg-neutral-700';
   const ghostBtn = isDark
-    ? 'border-white/[0.12] text-neutral-200 hover:bg-white/[0.06]'
-    : 'border-neutral-200 text-neutral-800 hover:bg-neutral-100';
+    ? 'border border-neutral-700 text-neutral-200 hover:bg-neutral-900'
+    : 'border border-neutral-300 text-neutral-800 hover:bg-neutral-100';
 
   const discoverItems = extractDiscoverItems(discoverData);
 
   return (
-    <div className={compact ? 'space-y-4' : 'space-y-5'}>
-      {/* Quiet heading row */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className={compact ? 'space-y-4' : 'space-y-6'}>
+      <div className={`pb-4 border-b ${border} flex flex-wrap items-baseline justify-between gap-3`}>
         <div>
-          <h2 className={compact ? 'text-sm font-semibold tracking-tight' : 'text-xl font-semibold tracking-tight'}>
-            Free Tools &amp; Social Pull
-          </h2>
-          <p className={`text-xs mt-0.5 ${mutedText}`}>
+          <h2 className={compact ? 'text-sm font-medium' : 'text-lg font-medium'}>Free Tools</h2>
+          <p className={`text-xs mt-1 ${muted}`}>
             {viewMode === 'saved'
-              ? 'Cross-device bookmarked posts, videos, and media available to AI agents'
+              ? 'Bookmarked posts, videos, and media.'
               : viewMode === 'social'
-              ? 'Native X & Reddit post cards and direct MP4/MP3 pulls'
+              ? 'Social post cards and media pulls.'
               : tools.length > 0
-              ? `${enabledCount} of ${tools.length} Monid endpoints enabled · $0.00/call`
-              : 'Allowlisted free endpoints ($0.00/call)'}
+              ? `${enabledCount} of ${tools.length} endpoints enabled`
+              : 'Allowlisted free endpoints'}
           </p>
         </div>
 
-        <div className={`inline-flex p-0.5 rounded-lg border ${isDark ? 'bg-white/[0.04] border-white/[0.08]' : 'bg-neutral-100 border-neutral-200'}`}>
+        <div className={`flex items-center gap-4 border-b ${border}`}>
           {([
             ['tools', 'Endpoints'],
-            ['social', 'Social & Media'],
+            ['social', 'Social'],
             ['saved', 'Saved'],
           ] as const).map(([id, label]) => (
             <button
               key={id}
               type="button"
               onClick={() => setViewMode(id)}
-              className={`h-7 px-3 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              className={`pb-1.5 text-xs whitespace-nowrap cursor-pointer border-b-2 -mb-px transition-colors ${
                 viewMode === id
                   ? isDark
-                    ? 'bg-neutral-800 text-white shadow-xs'
-                    : 'bg-white text-neutral-950 shadow-xs'
-                  : mutedText
+                    ? 'border-neutral-100 text-neutral-100 font-medium'
+                    : 'border-neutral-900 text-neutral-900 font-medium'
+                  : `border-transparent ${muted}`
               }`}
             >
               {label}
@@ -349,296 +340,249 @@ export const MonidFreeToolsPanel: React.FC<MonidFreeToolsPanelProps> = ({
       ) : (
         <>
           {!compact && (
-            <div className="relative w-full sm:w-64">
-              <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${mutedText}`} />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter endpoints"
-                className={`w-full h-9 pl-8 pr-3 rounded-lg border text-xs outline-none transition-colors ${inputBg}`}
-              />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter endpoints"
+              className={`w-full sm:w-64 px-3 py-2 border text-xs outline-none transition-colors ${inputCls}`}
+            />
+          )}
+
+          {!loading && !configured && (
+            <div className={`py-2.5 border-y ${border} text-xs ${muted}`}>
+              Live calls are not enabled on this server. Set MONID_API_KEY in server environment variables and redeploy.
             </div>
           )}
 
-      {/* Config notice when MONID_API_KEY is missing */}
-      {!loading && !configured && (
-        <div
-          className={`px-3.5 py-2.5 rounded-lg border text-xs leading-relaxed ${
-            isDark
-              ? 'border-amber-400/25 bg-amber-400/[0.06] text-amber-200'
-              : 'border-amber-300 bg-amber-50 text-amber-900'
-          }`}
-        >
-          Live calls are not enabled on this server yet. Set <code className="font-mono text-[11px]">MONID_API_KEY</code> as a server environment variable on your host deployment (there is no in-app Secrets page) and redeploy.
-        </div>
-      )}
+          {/* Category filter tabs */}
+          <div role="tablist" aria-label="Filter tools by platform" className={`flex flex-wrap items-center gap-4 border-b ${border}`}>
+            {CATEGORY_TABS.map((tab) => {
+              const active = category === tab.id;
+              const count = categoryCount(tab.id);
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setCategory(tab.id)}
+                  className={`pb-2 text-xs whitespace-nowrap cursor-pointer border-b-2 -mb-px transition-colors tabular-nums ${
+                    active
+                      ? isDark
+                        ? 'border-neutral-100 text-neutral-100 font-medium'
+                        : 'border-neutral-900 text-neutral-900 font-medium'
+                      : `border-transparent ${muted}`
+                  }`}
+                >
+                  {tab.label}
+                  {tools.length > 0 ? ` (${count})` : ''}
+                </button>
+              );
+            })}
+          </div>
 
-      {/* Segmented category filter */}
-      <div
-        role="tablist"
-        aria-label="Filter Monid tools by platform"
-        className={`inline-flex flex-wrap items-center gap-0.5 p-1 rounded-lg border ${
-          isDark ? 'bg-white/[0.04] border-white/[0.07]' : 'bg-neutral-100 border-neutral-200/80'
-        }`}
-      >
-        {CATEGORY_TABS.map((tab) => {
-          const active = category === tab.id;
-          const count = categoryCount(tab.id);
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setCategory(tab.id)}
-              className={`h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer tabular-nums ${
-                active
-                  ? isDark
-                    ? 'bg-neutral-800 text-white shadow-xs'
-                    : 'bg-white text-neutral-950 shadow-xs'
-                  : isDark
-                  ? 'text-neutral-400 hover:text-neutral-200'
-                  : 'text-neutral-600 hover:text-neutral-950'
-              }`}
-            >
-              {tab.label}
-              {tools.length > 0 && <span className="ml-1 opacity-60">{count}</span>}
-            </button>
-          );
-        })}
-      </div>
+          {/* Tool list */}
+          {loading ? (
+            <div className={`py-8 text-xs ${muted}`}>Loading tools...</div>
+          ) : loadError ? (
+            <div className={`py-4 border-y ${border} text-xs flex items-center justify-between gap-3`}>
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => void loadTools()}
+                className="underline underline-offset-4 cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          ) : filteredTools.length === 0 ? (
+            <div className={`py-8 text-xs ${muted}`}>No matching tools.</div>
+          ) : (
+            <div className={`divide-y ${divide} border-y ${border}`}>
+              {filteredTools.map((tool) => {
+                const expanded = expandedId === tool.id;
+                const values = formValues[tool.id] || getToolDefaults(tool);
+                const run = runStates[tool.id];
+                return (
+                  <div key={tool.id}>
+                    <div className="py-3.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium">{tool.name}</div>
+                        <p className={`text-xs mt-0.5 line-clamp-1 ${muted}`}>
+                          {tool.description}
+                        </p>
+                      </div>
 
-      {/* Tool list */}
-      {loading ? (
-        <div className={`py-10 flex items-center justify-center gap-2 text-xs ${mutedText}`}>
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          <span>Loading tools…</span>
-        </div>
-      ) : loadError ? (
-        <div className={`p-4 rounded-lg border text-xs flex items-center justify-between gap-3 ${borderColor} ${subtleBg}`}>
-          <span>{loadError}</span>
-          <button
-            type="button"
-            onClick={() => void loadTools()}
-            className={`h-8 px-3 rounded-md border text-xs font-medium cursor-pointer shrink-0 ${ghostBtn}`}
-          >
-            Retry
-          </button>
-        </div>
-      ) : filteredTools.length === 0 ? (
-        <div className={`py-8 text-center text-xs ${mutedText}`}>No matching tools.</div>
-      ) : (
-        <div className={`rounded-xl border divide-y overflow-hidden ${panelBg} ${borderColor} ${divideColor}`}>
-          {filteredTools.map((tool) => {
-            const expanded = expandedId === tool.id;
-            const values = formValues[tool.id] || getToolDefaults(tool);
-            const run = runStates[tool.id];
-            return (
-              <div key={tool.id}>
-                <div className={`px-4 py-3 flex items-center justify-between gap-3 ${expanded ? subtleBg : ''}`}>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="text-[13px] font-medium leading-snug">{tool.name}</span>
-                      <code className={`font-mono text-[11px] truncate ${mutedText}`}>{tool.endpoint}</code>
-                    </div>
-                    <p className={`text-xs mt-0.5 line-clamp-1 ${mutedText}`}>{tool.description}</p>
-                  </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedId(expanded ? null : tool.id)}
+                          className={`text-xs underline underline-offset-4 cursor-pointer ${muted}`}
+                        >
+                          {expanded ? 'Close' : 'Run'}
+                        </button>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    {/* Run/Test expand toggle */}
-                    <button
-                      type="button"
-                      onClick={() => setExpandedId(expanded ? null : tool.id)}
-                      className={`h-7 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        expanded ? (isDark ? 'bg-white/[0.1] border-white/25 text-white' : 'bg-neutral-200 border-neutral-300 text-neutral-950') : ghostBtn
-                      }`}
-                    >
-                      <span>Run</span>
-                      {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                    </button>
-
-                    {/* Accessible shadcn-style toggle switch */}
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={tool.enabled}
-                      aria-label={`Enable ${tool.name}`}
-                      disabled={togglingId === tool.id}
-                      onClick={() => void handleToggle(tool)}
-                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-60 ${
-                        tool.enabled
-                          ? isDark
-                            ? 'bg-white border-white'
-                            : 'bg-neutral-950 border-neutral-950'
-                          : isDark
-                          ? 'bg-white/[0.08] border-white/[0.16]'
-                          : 'bg-neutral-200 border-neutral-300'
-                      }`}
-                    >
-                      <span
-                        className={`pointer-events-none block h-3.5 w-3.5 rounded-full transition-transform ${
-                          tool.enabled
-                            ? isDark
-                              ? 'translate-x-[18px] bg-neutral-950'
-                              : 'translate-x-[18px] bg-white'
-                            : isDark
-                            ? 'translate-x-[2px] bg-neutral-400'
-                            : 'translate-x-[2px] bg-white shadow-xs'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Expandable inline runner */}
-                {expanded && (
-                  <form
-                    onSubmit={(e) => void handleRunTool(tool, e)}
-                    className={`px-4 py-3.5 border-t space-y-3 ${borderColor} ${subtleBg}`}
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {tool.fields.map((field) => (
-                        <label key={field.key} className="block space-y-1">
-                          <span className={`text-[11px] font-medium block ${mutedText}`}>
-                            {field.label}
-                            {field.required && <span className="ml-0.5 opacity-70">*</span>}
-                          </span>
-                          {field.type === 'select' && field.options ? (
-                            <select
-                              value={values[field.key] ?? ''}
-                              onChange={(e) => handleFieldChange(tool.id, field.key, e.target.value)}
-                              className={`w-full h-9 px-2.5 rounded-lg border text-xs outline-none ${inputBg}`}
-                            >
-                              {field.options.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <input
-                              type={field.type === 'number' ? 'number' : field.type === 'url' ? 'url' : 'text'}
-                              required={field.required}
-                              value={values[field.key] ?? ''}
-                              onChange={(e) => handleFieldChange(tool.id, field.key, e.target.value)}
-                              placeholder={field.placeholder}
-                              className={`w-full h-9 px-3 rounded-lg border text-xs outline-none transition-colors ${inputBg}`}
-                            />
-                          )}
-                        </label>
-                      ))}
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={tool.enabled}
+                          aria-label={`Enable ${tool.name}`}
+                          disabled={togglingId === tool.id}
+                          onClick={() => void handleToggle(tool)}
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-60 ${
+                            tool.enabled
+                              ? isDark
+                                ? 'bg-neutral-100 border-neutral-100'
+                                : 'bg-neutral-900 border-neutral-900'
+                              : isDark
+                              ? 'bg-transparent border-neutral-700'
+                              : 'bg-transparent border-neutral-300'
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none block h-3.5 w-3.5 rounded-full transition-transform ${
+                              tool.enabled
+                                ? isDark
+                                  ? 'translate-x-[18px] bg-neutral-950'
+                                  : 'translate-x-[18px] bg-white'
+                                : isDark
+                                ? 'translate-x-[2px] bg-neutral-500'
+                                : 'translate-x-[2px] bg-neutral-400'
+                            }`}
+                          />
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`font-mono text-[11px] ${mutedText}`}>
-                        POST /v1/run · provider: sft
-                      </span>
-                      <button
-                        type="submit"
-                        disabled={Boolean(run?.running)}
-                        className={`h-8 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${primaryBtn}`}
-                      >
-                        {run?.running ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Play className="w-3 h-3" />
-                        )}
-                        <span>{run?.running ? 'Running…' : 'Execute'}</span>
-                      </button>
-                    </div>
+                    {expanded && (
+                      <form onSubmit={(e) => void handleRunTool(tool, e)} className={`pb-4 pt-2 space-y-3 border-t ${border}`}>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {tool.fields.map((field) => (
+                            <label key={field.key} className="block space-y-1">
+                              <span className={`text-xs block ${muted}`}>
+                                {field.label}
+                                {field.required ? ' *' : ''}
+                              </span>
+                              {field.type === 'select' && field.options ? (
+                                <select
+                                  value={values[field.key] ?? ''}
+                                  onChange={(e) => handleFieldChange(tool.id, field.key, e.target.value)}
+                                  className={`w-full px-3 py-2 border text-xs outline-none ${
+                                    isDark ? 'bg-[#09090b] border-neutral-800 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                                  }`}
+                                >
+                                  {field.options.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <input
+                                  type={field.type === 'number' ? 'number' : field.type === 'url' ? 'url' : 'text'}
+                                  required={field.required}
+                                  value={values[field.key] ?? ''}
+                                  onChange={(e) => handleFieldChange(tool.id, field.key, e.target.value)}
+                                  placeholder={field.placeholder}
+                                  className={`w-full px-3 py-2 border text-xs outline-none ${inputCls}`}
+                                />
+                              )}
+                            </label>
+                          ))}
+                        </div>
 
-                    {run && !run.running && (
-                      <div className={`rounded-lg border overflow-hidden ${panelBg} ${borderColor}`}>
-                        <div className={`px-3 py-2 border-b flex items-center justify-between gap-2 text-[11px] ${borderColor}`}>
-                          <span className={run.ok ? (isDark ? 'text-emerald-400' : 'text-emerald-700') : (isDark ? 'text-red-400' : 'text-red-700')}>
-                            {run.ok ? summarizeResult(run.data) : run.error}
-                          </span>
-                          <div className="flex items-center gap-2 shrink-0">
-                            {typeof run.durationMs === 'number' && (
-                              <span className={`font-mono tabular-nums ${mutedText}`}>{run.durationMs}ms</span>
-                            )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-xs ${muted}`}>{tool.endpoint}</span>
+                          <button
+                            type="submit"
+                            disabled={Boolean(run?.running)}
+                            className={`px-3.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 ${primaryBtn}`}
+                          >
+                            {run?.running ? 'Running...' : 'Execute'}
+                          </button>
+                        </div>
+
+                        {run && !run.running && (
+                          <div className={`border ${border} p-3 space-y-2`}>
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span>{run.ok ? summarizeResult(run.data) : run.error}</span>
+                              <div className="flex items-center gap-3 shrink-0">
+                                {typeof run.durationMs === 'number' && (
+                                  <span className={`tabular-nums ${muted}`}>{run.durationMs}ms</span>
+                                )}
+                                {run.data !== undefined && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyJson(tool.id, run.data)}
+                                    className="underline underline-offset-4 cursor-pointer"
+                                  >
+                                    {copiedId === tool.id ? 'Copied' : 'Copy'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                             {run.data !== undefined && (
-                              <button
-                                type="button"
-                                onClick={() => handleCopyJson(tool.id, run.data)}
-                                className={`h-6 px-2 rounded border text-[11px] inline-flex items-center gap-1 cursor-pointer ${ghostBtn}`}
-                              >
-                                {copiedId === tool.id ? <Check className="w-2.5 h-2.5" /> : <Copy className="w-2.5 h-2.5" />}
-                                <span>{copiedId === tool.id ? 'Copied' : 'JSON'}</span>
-                              </button>
+                              <pre className={`text-xs leading-relaxed max-h-56 overflow-auto whitespace-pre-wrap break-words ${muted}`}>
+                                {JSON.stringify(run.data, null, 2).slice(0, 6000)}
+                              </pre>
                             )}
                           </div>
+                        )}
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Catalog Discover */}
+          <div className="pt-2 space-y-3">
+            <div className="text-xs font-medium">Discover Catalog</div>
+            <form onSubmit={(e) => void handleDiscover(e)} className="flex gap-2">
+              <input
+                type="text"
+                value={discoverQuery}
+                onChange={(e) => setDiscoverQuery(e.target.value)}
+                placeholder="Search endpoints"
+                className={`flex-1 min-w-0 px-3 py-2 border text-xs outline-none ${inputCls}`}
+              />
+              <button
+                type="submit"
+                disabled={discovering || !discoverQuery.trim()}
+                className={`px-3.5 py-2 text-xs cursor-pointer disabled:opacity-45 shrink-0 ${ghostBtn}`}
+              >
+                {discovering ? 'Searching...' : 'Search'}
+              </button>
+            </form>
+
+            {discoverError && <p className={`text-xs ${muted}`}>{discoverError}</p>}
+
+            {discoverData !== null && !discoverError && (
+              <div className={`border-y ${border}`}>
+                {discoverItems.length > 0 ? (
+                  <div className={`divide-y ${divide}`}>
+                    {discoverItems.slice(0, 12).map((item, idx) => (
+                      <div key={idx} className="py-2.5 text-xs">
+                        <div>
+                          {item.provider ? `${item.provider} / ` : ''}
+                          {item.endpoint || item.name || 'Endpoint'}
                         </div>
-                        {run.data !== undefined && (
-                          <pre className={`p-3 font-mono text-[11px] leading-relaxed max-h-56 overflow-auto whitespace-pre-wrap break-words ${mutedText}`}>
-                            {JSON.stringify(run.data, null, 2).slice(0, 6000)}
-                          </pre>
+                        {item.description && (
+                          <p className={`mt-0.5 line-clamp-1 ${muted}`}>{item.description}</p>
                         )}
                       </div>
-                    )}
-                  </form>
+                    ))}
+                  </div>
+                ) : (
+                  <pre className={`py-3 text-xs max-h-48 overflow-auto whitespace-pre-wrap break-words ${muted}`}>
+                    {JSON.stringify(discoverData, null, 2).slice(0, 4000)}
+                  </pre>
                 )}
               </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Compact free Monid Catalog Discover row */}
-      <div className={`pt-3 border-t space-y-2.5 ${borderColor}`}>
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-xs font-medium">Discover Catalog</span>
-          <span className={`font-mono text-[11px] ${mutedText}`}>POST /v1/discover · free</span>
-        </div>
-        <form onSubmit={(e) => void handleDiscover(e)} className="flex gap-2">
-          <input
-            type="text"
-            value={discoverQuery}
-            onChange={(e) => setDiscoverQuery(e.target.value)}
-            placeholder="Search Monid endpoints (e.g. youtube transcript, reddit)"
-            className={`flex-1 min-w-0 h-9 px-3 rounded-lg border text-xs outline-none transition-colors ${inputBg}`}
-          />
-          <button
-            type="submit"
-            disabled={discovering || !discoverQuery.trim()}
-            className={`h-9 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 ${ghostBtn}`}
-          >
-            {discovering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-            <span>Search</span>
-          </button>
-        </form>
-
-        {discoverError && (
-          <p className={`text-xs ${isDark ? 'text-red-400' : 'text-red-700'}`}>{discoverError}</p>
-        )}
-
-        {discoverData !== null && !discoverError && (
-          <div className={`rounded-lg border overflow-hidden ${panelBg} ${borderColor}`}>
-            {discoverItems.length > 0 ? (
-              <div className={`divide-y ${divideColor}`}>
-                {discoverItems.slice(0, 12).map((item, idx) => (
-                  <div key={idx} className="px-3 py-2.5 flex items-baseline justify-between gap-3 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-mono text-[11px] truncate">
-                        {item.provider ? `${item.provider} · ` : ''}
-                        {item.endpoint || item.name || 'Endpoint'}
-                      </div>
-                      {item.description && (
-                        <p className={`text-[11px] line-clamp-1 mt-0.5 ${mutedText}`}>{item.description}</p>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <pre className={`p-3 font-mono text-[11px] max-h-48 overflow-auto whitespace-pre-wrap break-words ${mutedText}`}>
-                {JSON.stringify(discoverData, null, 2).slice(0, 4000)}
-              </pre>
             )}
           </div>
-        )}
-      </div>
         </>
       )}
     </div>

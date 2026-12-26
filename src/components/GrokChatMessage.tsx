@@ -83,7 +83,7 @@ import {
 import { getAuthHeaders } from '../lib/firebase';
 import { WebSearch, WebSearchCitation, CitationModal, WebSearchSource } from './ui/web-search';
 import { LoadingBreadcrumb } from './ui/animated-loading-svg-text-shimmer';
-import { ThinkingOrb } from 'thinking-orbs';
+import ThinkingBot from './ThinkingBot';
 import { XPostCard } from './XPostCard';
 import { RedditPostCard, SocialPostCard } from './SocialAndMediaCards';
 import { extractSocialMeta, sourceToXPost } from '../lib/socialEnricher';
@@ -1911,41 +1911,44 @@ export const GrokChatMessage: React.FC<GrokChatMessageProps> = ({
             />
           )}
 
-          {/* Compact ThinkingOrb Loading Pill on Left Side - shows for non-search replies AND right after web search sources arrive while synthesizing the answer */}
+          {/* ThinkingBot Loading Animation (same as Study Tutor) - shows for non-search replies AND right after web search sources arrive while synthesizing the answer */}
           {message.isStreaming &&
             !cleanedContent &&
             !message.orchestrationTrace &&
             !detectImageGenerationIntent(message.searchQueries?.[0] || '') &&
             (message.loadingMode !== 'search' ||
               (orderedMessageSources && orderedMessageSources.length > 0)) && (
-              <div className="my-2.5 flex items-center justify-start">
-                <div
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border shadow-sm transition-all duration-200 ${
-                    isDark
-                      ? 'bg-[#18181b]/95 border-neutral-800 text-neutral-300'
-                      : 'bg-neutral-100/90 border-neutral-200 text-neutral-700'
-                  }`}
-                >
-                  <div className="flex-shrink-0 flex items-center justify-center">
-                    <ThinkingOrb
-                      state={
-                        message.loadingMode === 'vision'
-                          ? 'solving'
-                          : 'working'
-                      }
-                      size={20}
-                    />
-                  </div>
-                  <span className="text-xs font-medium tracking-tight">
-                    {message.loadingMode === 'vision'
-                      ? 'Solving visual....'
+              <div className="my-2.5 flex items-center justify-start py-1 pl-0.5">
+                <ThinkingBot
+                  backdrop={false}
+                  size={0.95}
+                  idleFaces
+                  states={
+                    message.loadingMode === 'vision'
+                      ? [
+                          { text: 'Looking', face: 'look' },
+                          { text: 'Solving', face: 'ponder' },
+                        ]
                       : message.loadingMode === 'file'
-                      ? 'Reading file....'
+                      ? [
+                          { text: 'Reading file', face: 'read' },
+                          { text: 'Thinking', face: 'ponder' },
+                        ]
                       : orderedMessageSources && orderedMessageSources.length > 0
-                      ? 'Synthesizing answer....'
-                      : 'Thinking....'}
-                  </span>
-                </div>
+                      ? [
+                          { text: 'Reading', face: 'read' },
+                          { text: 'Synthesizing', face: 'write' },
+                        ]
+                      : undefined
+                  }
+                  dotColor={isDark ? '#52525b' : '#cfcfcb'}
+                  activeColor={isDark ? '#e4e4e7' : '#77776f'}
+                  botColor={isDark ? '#d4d4d8' : '#6e6e6a'}
+                  eyeColor={isDark ? '#09090b' : '#ffffff'}
+                  accessoryColor={isDark ? '#fafafa' : '#232321'}
+                  textColor={isDark ? '#71717a' : '#a3a39f'}
+                  shimmerColor={isDark ? '#fafafa' : '#141414'}
+                />
               </div>
             )}
 

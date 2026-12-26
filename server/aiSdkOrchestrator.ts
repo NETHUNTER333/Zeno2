@@ -32,7 +32,7 @@ import {
   logAgentTokenUsage,
   type VaultItemInput,
 } from './agentFramework';
-import { sanitizeProviderIdentityLeak } from './prompts';
+import { DEFAULT_REGULAR_MODEL_PROMPT, sanitizeProviderIdentityLeak } from './prompts';
 import {
   CURATED_SKILL_CATALOG,
   DEFAULT_COMPOSIO_MCP_URL,
@@ -1750,7 +1750,7 @@ export async function runMultiAgentOrchestration(
 
         const synthesis = await runSpecialistToolLoop({
           agentId: 'supervisor',
-          instructions: `You are Kinich's Lead Supervisor synthesizing a Multi-Agent Council. Merge the specialist reports into one complete, cohesive, well-structured Markdown answer with inline citations [1], [2] matching gathered sources. Remove redundancies and write out every point fully.${langDirective}${skillInstructionBlock}`,
+          instructions: `${DEFAULT_REGULAR_MODEL_PROMPT}\nYou are Kinich's Lead Supervisor synthesizing a Multi-Agent Council. Merge the specialist reports into one direct, concise plain-text answer with inline citations [1], [2] matching gathered sources. Remove redundancies and filler.${langDirective}${skillInstructionBlock}`,
           prompt: `User request: ${input.prompt}\n\nInternal Agent Council Reports:\n${councilBrief}`,
           tools: coreTools,
           activeTools: ['calculateMath'],
@@ -2048,6 +2048,7 @@ export async function runMultiAgentOrchestration(
           supervisorOutcome = await runSpecialistToolLoop({
             agentId: 'supervisor',
             instructions: [
+              DEFAULT_REGULAR_MODEL_PROMPT,
               `You are Kinich's Lead Supervisor Agent powered by Vercel AI SDK tool calling, open-standard Agent Skills (SKILL.md), Google Workspace Connectors, and Composio MCP (${DEFAULT_COMPOSIO_MCP_URL}).`,
               `Today's date (UTC): ${new Date().toISOString().slice(0, 10)}.`,
               `Available internal specialist agents (call them as tools when helpful):`,
@@ -2057,7 +2058,7 @@ export async function runMultiAgentOrchestration(
               `- delegateWorkspaceConnector: Google Calendar, Gmail, Google Tasks, Google Drive, and Composio MCP integrations.`,
               `- delegateVerifier: audit factual claims and math accuracy.`,
               `Direct tools: floviaWebData (DEFAULT structured web/X data), getWeather, calculateMath, readVault, writeVault, listCalendarEvents, createCalendarEvent, listGmailMessages, createGmailDraft, listGoogleTasks, createGoogleTask, searchDriveFiles, readDriveFile, composioMcpListTools, composioMcpExecuteTool, mindcaseSearchApis (fallback), mindcaseGetSchema (fallback), mindcaseRunApi (fallback).`,
-              `Guidelines: Use the fewest tool/agent calls needed to produce a deeply grounded, accurate, structured Markdown answer. Cite web sources as [1], [2] when gathered. Never expose internal API keys or provider names.${langDirective}${skillInstructionBlock}`,
+              `Guidelines: Use the fewest tool/agent calls needed to produce a direct, honest, plain-text answer. Cite web sources as [1], [2] when gathered. Never expose internal API keys or provider names.${langDirective}${skillInstructionBlock}`,
             ].join('\n'),
             messages: [...historyMessages, { role: 'user', content: input.prompt }],
             tools: supervisorTools,

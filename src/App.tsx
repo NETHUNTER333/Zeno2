@@ -675,6 +675,17 @@ export default function App() {
     return null;
   });
 
+  const [archivedThreadIds, setArchivedThreadIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('kinich_archived_threads_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((id) => typeof id === 'string');
+      }
+    } catch {}
+    return [];
+  });
+
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : false
   );
@@ -1563,6 +1574,13 @@ export default function App() {
     window.addEventListener('kinich-sage-organized', handleSageOrganized);
     return () => window.removeEventListener('kinich-sage-organized', handleSageOrganized);
   }, [activeThreadId]);
+
+  // Persist archived thread IDs to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem('kinich_archived_threads_v1', JSON.stringify(archivedThreadIds));
+    } catch {}
+  }, [archivedThreadIds]);
 
   // Persist threads to localStorage & Firebase Firestore
   useEffect(() => {
@@ -2615,7 +2633,7 @@ export default function App() {
             maskProviderIdentity: userPersonalization?.maskProviderIdentity,
           },
           pinnedInsights: UserAccountStore.getBookmarks().slice(0, 10),
-          userContextSnapshot: buildFullUserContextSnapshot(standaloneSearchQuery || ''),
+          userContextSnapshot: buildFullUserContextSnapshot(standaloneSearchQuery || query || '', threads),
           subscriptionPlan: UserAccountStore.getNormalizedPlan(),
           clientUsage: UserAccountStore.getUsage(),
           location: getEffectiveLocationPayload(),
@@ -2811,12 +2829,26 @@ export default function App() {
   const confirmDeleteThread = (threadId: string) => {
     setPendingDeleteThread(null);
     setThreads((prev) => prev.filter((t) => t.id !== threadId));
+    setArchivedThreadIds((prev) => prev.filter((id) => id !== threadId));
     if (activeThreadId === threadId) {
       setActiveThreadId(null);
     }
     deleteChatThreadFromFirestore(threadId).catch((err) =>
       console.error('Failed to delete thread from Firestore:', err)
     );
+  };
+
+  const handleToggleArchiveThread = (threadId: string) => {
+    setArchivedThreadIds((prev) => {
+      const isCurrentlyArchived = prev.includes(threadId);
+      const next = isCurrentlyArchived
+        ? prev.filter((id) => id !== threadId)
+        : [threadId, ...prev];
+      if (!isCurrentlyArchived && activeThreadId === threadId) {
+        setActiveThreadId(null);
+      }
+      return next;
+    });
   };
 
   const handleUpdateThreadTitle = (threadId: string, newTitle: string) => {
@@ -2837,9 +2869,11 @@ export default function App() {
   const handleClearAllHistory = () => {
     const idsToDelete = threads.map((t) => t.id);
     setThreads([]);
+    setArchivedThreadIds([]);
     setActiveThreadId(null);
     localStorage.removeItem('kinich_threads_v2');
     localStorage.removeItem('kinich_active_thread');
+    localStorage.removeItem('kinich_archived_threads_v1');
     clearAllChatThreadsFromFirestore(idsToDelete).catch((err) =>
       console.error('Failed to clear threads in Firestore:', err)
     );
@@ -3310,7 +3344,7 @@ export default function App() {
             };
           })(),
           pinnedInsights: UserAccountStore.getBookmarks().slice(0, 10),
-          userContextSnapshot: buildFullUserContextSnapshot(''),
+          userContextSnapshot: buildFullUserContextSnapshot('', threads),
           subscriptionPlan: UserAccountStore.getNormalizedPlan(),
           clientUsage: UserAccountStore.getUsage(),
         }),
@@ -3814,7 +3848,7 @@ export default function App() {
             };
           })(),
           pinnedInsights: UserAccountStore.getBookmarks().slice(0, 10),
-          userContextSnapshot: buildFullUserContextSnapshot(''),
+          userContextSnapshot: buildFullUserContextSnapshot('', threads),
           subscriptionPlan: UserAccountStore.getNormalizedPlan(),
           clientUsage: UserAccountStore.getUsage(),
         }),
@@ -3928,6 +3962,8 @@ export default function App() {
             onDeleteThread={handleDeleteThread}
             onUpdateThreadTitle={handleUpdateThreadTitle}
             onExportThread={handleExportThread}
+            archivedThreadIds={archivedThreadIds}
+            onToggleArchiveThread={handleToggleArchiveThread}
             onOpenSettings={() => {
               setAccountPageTab('preferences');
               setCurrentView('account');
@@ -4133,7 +4169,16 @@ export default function App() {
           ) : (
             /* Main Chat Canvas */
             <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative z-10">
-              {/* Top Floating Controls: zero scrim, zero divider, separate standalone buttons */}
+              {/* Top fade scrim so scrolled messages never bleed behind floating header controls */}
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute top-0 inset-x-0 h-16 sm:h-[4.5rem] z-20 ${
+                  isDark
+                    ? 'bg-gradient-to-b from-[#09090b] via-[#09090b]/90 to-transparent'
+                    : 'bg-gradient-to-b from-white via-white/92 to-transparent'
+                }`}
+              />
+              {/* Top Floating Controls: standalone buttons over clean fade */}
               <div className="absolute top-[max(0.5rem,env(safe-area-inset-top))] lg:top-3.5 left-3 right-3 sm:left-4 sm:right-4 lg:left-6 lg:right-6 z-30 flex items-center justify-between gap-2 pointer-events-none">
                 <button
                   onClick={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -4330,9 +4375,9 @@ export default function App() {
               ) : (
                 /* Active Thread State with message flow beneath floating prompt */
                 <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative">
-                  {/* Scrollable Messages Viewport with bottom padding so content flows beneath the floating composer */}
-                  <div ref={messagesContainerRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3 sm:px-4 lg:px-8 pb-36 scrollbar-thin">
-                    <div className="pt-16 sm:pt-16 pb-3 max-w-3xl lg:max-w-[50rem] xl:max-w-[54rem] 2xl:max-w-[58rem] mx-auto w-full min-w-0">
+                  {/* Scrollable Messages Viewport with generous top/bottom padding so content never gets trapped under floating chrome */}
+                  <div ref={messagesContainerRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3 sm:px-4 lg:px-8 pb-44 sm:pb-48 scrollbar-thin">
+                    <div className="pt-[4.25rem] sm:pt-[4.5rem] pb-3 max-w-3xl lg:max-w-[50rem] xl:max-w-[54rem] 2xl:max-w-[58rem] mx-auto w-full min-w-0">
 
                       {/* Shared Public Thread Read-Only Snapshot Banner */}
                       {sharedBannerId && activeThread && (
@@ -4409,8 +4454,14 @@ export default function App() {
                     isDark={isDark}
                   />
 
-                  {/* Absolute Floating Bottom Composer with no opaque background scrim */}
-                  <div className="absolute bottom-0 inset-x-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4 lg:px-8 pointer-events-none z-20">
+                  {/* Absolute Floating Bottom Composer with clean fade scrim so text never bleeds behind input */}
+                  <div
+                    className={`absolute bottom-0 inset-x-0 px-3 pt-10 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pt-12 sm:px-4 sm:pb-4 lg:px-8 pointer-events-none z-20 ${
+                      isDark
+                        ? 'bg-gradient-to-t from-[#09090b] via-[#09090b]/95 to-transparent'
+                        : 'bg-gradient-to-t from-white via-white/95 to-transparent'
+                    }`}
+                  >
                     <div className="max-w-3xl lg:max-w-[50rem] xl:max-w-[54rem] 2xl:max-w-[58rem] mx-auto w-full pointer-events-auto flex flex-col items-center">
                       {freeQuotaWindow.isExhausted && (
                         <div

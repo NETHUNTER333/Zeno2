@@ -114,75 +114,127 @@ export function looksLikeCodeGarbage(text: string): boolean {
   return false;
 }
 
+const CLIENT_BOILERPLATE_RE = new RegExp(
+  [
+    'you are logged in',
+    'active subscription',
+    'subscribe now',
+    'subscribed with another email',
+    'logout and login',
+    'unlock these with',
+    'subscription products',
+    'additional subscription benefits',
+    'need help with your subscription',
+    'customersupport@',
+    'support@[a-z0-9.-]+\\.[a-z]{2,}',
+    'access \\d+ free stories every month',
+    'save stories to read later',
+    'access to comment on every story',
+    'manage your newsletter subscriptions',
+    'early access to discounts',
+    'offers on our products',
+    'terms & conditions\\s*\\|',
+    'institutional subscriber',
+    'comments have to be in english',
+    'community guidelines for posting',
+    'abide by our community guidelines',
+    'migrated to a new commenting platform',
+    'older comments by logging into',
+    'vuukle',
+    'register and login to post comments',
+    'continue to engage with our articles',
+    'if you are already a registered user',
+    'weather news\\s+[a-z]+\\s+\\d{1,2},\\s*\\d{4}\\s+e-paper',
+    'the view from india looking at world affairs',
+    'gender agenda stories from beyond',
+    'on books books of the week',
+    'read later see all',
+    'copy link$',
+    'all rights reserved',
+  ].join('|'),
+  'i'
+);
+
+export function isBoilerplateLine(text: string): boolean {
+  const s = (text || '').trim();
+  if (!s) return true;
+  if (CLIENT_BOILERPLATE_RE.test(s)) return true;
+  if (s.length < 140 && (/\bLOGOUT\b/i.test(s) || /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(s))) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Splits a headline into 2-4 balanced display lines suited for editorial cover typography
- * without forcing excessively wide lines that crush horizontal letterforms.
+ * Cleans headline without aggressively slicing or crushing letterforms.
  */
 export function splitEditorialTitle(rawTitle: string): string[] {
   const clean = (rawTitle || 'Untitled')
     .replace(/\s+/g, ' ')
-    .replace(/\s*[|\-–—]\s*[^|\-–—]{2,28}$/, '')
+    .replace(/\s*[|\-–—]\s*[^|\-–—]{2,32}$/, '')
     .trim();
   const effective = clean.length >= 6 ? clean : (rawTitle || 'Untitled').trim();
-  const words = effective.split(/\s+/).filter(Boolean);
-
-  if (words.length <= 1) return [effective.slice(0, 22)];
-  if (words.length === 2) return [words[0], words[1]];
-
-  const maxWords = words.length > 10 ? 10 : words.length;
-  const trimmed = words.slice(0, maxWords);
-  if (words.length > maxWords && trimmed.length > 0) {
-    trimmed[trimmed.length - 1] = trimmed[trimmed.length - 1].replace(/[,.;:]+$/, '') + '…';
-  }
-
-  // Wrap greedily around ~15 chars per line so titles stay tall, narrow, and legible
-  const totalLen = trimmed.join(' ').length;
-  const maxCharsPerLine = totalLen > 42 ? 17 : totalLen > 24 ? 14 : 12;
-  const lines: string[] = [];
-  let current = '';
-
-  for (const word of trimmed) {
-    if (current && current.length + 1 + word.length > maxCharsPerLine) {
-      lines.push(current);
-      current = word;
-      if (lines.length === 3) break;
-    } else {
-      current = current ? `${current} ${word}` : word;
-    }
-  }
-  if (current) lines.push(current);
-
-  // If the last line is a tiny orphan word and we can fit it gracefully, balance
-  if (lines.length >= 2 && lines[lines.length - 1].length <= 3) {
-    const last = lines.pop()!;
-    lines[lines.length - 1] = `${lines[lines.length - 1]} ${last}`;
-  }
-
-  return lines.slice(0, 4);
+  return [effective];
 }
 
 /**
- * Splits a pull-quote sentence into 2-4 crisp display lines.
+ * Picks a genuine editorial pull quote sentence — never boilerplate or UI prompts.
  */
-function splitQuoteLines(text: string): string[] {
-  const clean = text.replace(/^["'“”]+|["'“”]+$/g, '').replace(/\s+/g, ' ').trim();
-  const words = clean.split(/\s+/).filter(Boolean).slice(0, 12);
-  if (words.length === 0) return [];
-  if (words.length <= 3) return [words.join(' ')];
-
-  const lines: string[] = [];
-  let current = '';
-  for (const w of words) {
-    if (current && (current.length + 1 + w.length > 16 || current.split(' ').length >= 3)) {
-      lines.push(current);
-      current = w;
-      if (lines.length === 3) break;
-    } else {
-      current = current ? `${current} ${w}` : w;
+function pickQuoteSentence(paragraphs: string[]): string[] | undefined {
+  for (const p of paragraphs) {
+    const sentences = p.match(/[^.!?]+[.!?]/g) || [];
+    for (const raw of sentences) {
+      const s = raw.trim();
+      if (s.length < 40 || s.length > 125) continue;
+      if (s.endsWith('?')) continue;
+      if (/https?:|www\.|@|subscrib|login|logout|comment|cookie|newsletter|vuukle|e-paper/i.test(s)) continue;
+      if (looksLikeCodeGarbage(s) || isBoilerplateLine(s)) continue;
+      // Prefer genuine quoted remarks or strong declarative sentences
+      if (/^["“]/.test(s) || /["”]/.test(s)) {
+        return [s.replace(/^["'“”]+|["'“”]+$/g, '').trim()];
+      }
     }
   }
-  if (current && lines.length < 4) lines.push(current);
-  return lines;
+  // Secondary pass for a crisp short declarative sentence inside body
+  for (const p of paragraphs.slice(0, 4)) {
+    const sentences = p.match(/[^.!?]+[.!?]/g) || [];
+    const hit = sentences
+      .map((x) => x.trim())
+      .find(
+        (s) =>
+          s.length >= 44 &&
+          s.length <= 105 &&
+          !s.endsWith('?') &&
+          !/https?:|www\.|@|subscrib|login|logout|comment|cookie|newsletter|vuukle|e-paper|published/i.test(s) &&
+          !looksLikeCodeGarbage(s) &&
+          !isBoilerplateLine(s)
+      );
+    if (hit) return [hit];
+  }
+  return undefined;
+}
+
+function splitWallOfText(text: string): string[] {
+  if (text.length <= 420) return [text];
+  const sentences = text.match(/[^.!?]+(?:[.!?]+["”’)]*|\s*$)/g);
+  if (!sentences || sentences.length <= 2) return [text];
+  const chunks: string[] = [];
+  let current = '';
+  let count = 0;
+  for (const raw of sentences) {
+    const s = raw.trim();
+    if (!s) continue;
+    if (current && (count >= 3 || current.length + s.length > 360)) {
+      chunks.push(current);
+      current = s;
+      count = 1;
+    } else {
+      current = current ? `${current} ${s}` : s;
+      count += 1;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
 }
 
 function stripInlineMarkdown(text: string): string {
@@ -195,6 +247,11 @@ function stripInlineMarkdown(text: string): string {
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/_([^_]+)_/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1')
+    // Clean broken emphasis star runs like "** *****"
+    .replace(/\s*\*{2,}\s*/g, ' ')
+    .replace(/\s*(?:READ LATER|SEE ALL|Read Comments?|Copy link)\b[\s\S]{0,40}$/i, '')
+    .replace(/\s*Published\s*-\s*[A-Za-z]+\s+\d{1,2},\s*\d{4}[^.]{0,60}(?:IST|UTC|GMT|EST|PST)\b/gi, '')
+    .replace(/\s*\|\s*Photo Credit:\s*[^.]{2,60}/gi, '')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -234,15 +291,27 @@ export function markdownToEditorialParts(
 
     if (/^>\s?/.test(block)) {
       const qText = stripInlineMarkdown(block.replace(/^>\s?/gm, ''));
-      if (qText.length >= 16 && qText.length <= 160 && !looksLikeCodeGarbage(qText) && !extractedQuote) {
-        extractedQuote = splitQuoteLines(qText);
+      if (
+        qText.length >= 24 &&
+        qText.length <= 160 &&
+        !looksLikeCodeGarbage(qText) &&
+        !isBoilerplateLine(qText) &&
+        !extractedQuote
+      ) {
+        extractedQuote = [qText.replace(/^["'“”]+|["'“”]+$/g, '').trim()];
       }
       continue;
     }
 
     if (/^#{1,6}\s+/.test(block)) {
       const heading = stripInlineMarkdown(block.replace(/^#{1,6}\s+/, ''));
-      if (heading.length > 4 && heading.length < 95 && !looksLikeCodeGarbage(heading) && paragraphs.length > 0) {
+      if (
+        heading.length > 4 &&
+        heading.length < 95 &&
+        !looksLikeCodeGarbage(heading) &&
+        !isBoilerplateLine(heading) &&
+        paragraphs.length > 0
+      ) {
         paragraphs.push(heading);
       }
       continue;
@@ -254,22 +323,37 @@ export function markdownToEditorialParts(
         .replace(/^\d+\.\s+/gm, '')
         .replace(/\n+/g, ' ')
     );
-    if (clean.length < 18) continue;
-    if (looksLikeCodeGarbage(clean)) continue;
-    if (/^(subscribe|sign in|log in|cookie|advertisement|share this|follow us|google news)\b/i.test(clean) && clean.length < 85) {
+    if (clean.length < 22) continue;
+    if (looksLikeCodeGarbage(clean) || isBoilerplateLine(clean)) continue;
+    if (
+      /^(subscribe|sign in|log in|logout|loading|cookie|advertisement|share this|follow us|google news|need help)\b/i.test(
+        clean
+      ) &&
+      clean.length < 110
+    ) {
       continue;
     }
-    paragraphs.push(clean);
+    for (const chunk of splitWallOfText(clean)) {
+      if (chunk.length >= 22 && !isBoilerplateLine(chunk)) {
+        paragraphs.push(chunk);
+      }
+    }
   }
 
   const unique: string[] = [];
   for (const p of paragraphs) {
-    if (unique.some((u) => u === p || (p.length > 40 && u.startsWith(p.slice(0, 40))))) continue;
+    if (unique.some((u) => u === p || (p.length > 48 && u.startsWith(p.slice(0, 48))))) continue;
     unique.push(p);
   }
 
-  const rawIntro = looksLikeCodeGarbage(fallbackIntro) ? '' : stripInlineMarkdown(fallbackIntro || '').slice(0, 210);
-  const rawLeadFallback = looksLikeCodeGarbage(fallbackLead) ? '' : stripInlineMarkdown(fallbackLead || '');
+  const rawIntro =
+    looksLikeCodeGarbage(fallbackIntro) || isBoilerplateLine(fallbackIntro)
+      ? ''
+      : stripInlineMarkdown(fallbackIntro || '').slice(0, 220);
+  const rawLeadFallback =
+    looksLikeCodeGarbage(fallbackLead) || isBoilerplateLine(fallbackLead)
+      ? ''
+      : stripInlineMarkdown(fallbackLead || '');
 
   if (unique.length === 0) {
     const safeLead =
@@ -289,18 +373,10 @@ export function markdownToEditorialParts(
   const intro =
     rawIntro && rawIntro !== lead && !lead.startsWith(rawIntro.slice(0, 45))
       ? rawIntro
-      : lead.length > 140
-        ? `${lead.slice(0, 138).replace(/\s+\S*$/, '')}…`
-        : lead;
+      : '';
 
   if (!extractedQuote && rest.length >= 2) {
-    const candidate = rest
-      .flatMap((p) => p.match(/[^.!?]+[.!?]/g) || [])
-      .map((s) => s.trim())
-      .find((s) => s.length >= 28 && s.length <= 76 && !/https?:|www\./i.test(s) && !looksLikeCodeGarbage(s));
-    if (candidate) {
-      extractedQuote = splitQuoteLines(candidate);
-    }
+    extractedQuote = pickQuoteSentence(rest);
   }
 
   const cleanWordCount = [lead, ...rest].join(' ').split(/\s+/).filter(Boolean).length;
@@ -315,7 +391,7 @@ export function markdownToEditorialParts(
     };
   }
 
-  const splitAt = Math.max(1, Math.min(rest.length - 1, Math.ceil(rest.length * 0.65)));
+  const splitAt = Math.max(1, Math.min(rest.length - 1, Math.ceil(rest.length * 0.6)));
   return {
     intro,
     lead,

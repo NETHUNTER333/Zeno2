@@ -34,7 +34,7 @@ export const MessageScroller: React.FC<MessageScrollerProps> = ({
   if (!isVisible) return null;
 
   return (
-    <div className="absolute bottom-[104px] sm:bottom-[110px] right-4 sm:right-6 z-30 animate-in fade-in slide-in-from-bottom-2 duration-150">
+    <div className="absolute bottom-[122px] sm:bottom-[128px] right-4 sm:right-6 z-30 animate-in fade-in slide-in-from-bottom-2 duration-150">
       <button
         type="button"
         onClick={onScrollToBottom}

@@ -13,9 +13,18 @@ export const DeleteAccountButton: React.FC<DeleteAccountButtonProps> = ({ isDark
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const border = isDark ? 'border-neutral-800' : 'border-neutral-200';
+  const muted = isDark ? 'text-neutral-400' : 'text-neutral-500';
+  const btn = isDark
+    ? 'border border-neutral-700 text-neutral-100 hover:bg-neutral-900'
+    : 'border border-neutral-300 text-neutral-900 hover:bg-neutral-100';
+  const solidBtn = isDark
+    ? 'bg-neutral-100 text-neutral-950 hover:bg-neutral-300'
+    : 'bg-neutral-900 text-white hover:bg-neutral-700';
+
   const handleDelete = async () => {
     if (confirmText.trim() !== 'DELETE') {
-      setError('Please type DELETE in uppercase to confirm permanent account deletion.');
+      setError('Type DELETE in uppercase to confirm.');
       return;
     }
     try {
@@ -43,7 +52,7 @@ export const DeleteAccountButton: React.FC<DeleteAccountButtonProps> = ({ isDark
       if (onDeleted) onDeleted();
     } catch (err: any) {
       console.error('Delete account failed:', err);
-      setError(err?.message || 'Failed to delete account. Please re-authenticate and try again.');
+      setError(err?.message || 'Failed to delete account. Re-authenticate and try again.');
     } finally {
       setLoading(false);
     }
@@ -51,14 +60,12 @@ export const DeleteAccountButton: React.FC<DeleteAccountButtonProps> = ({ isDark
 
   return (
     <>
-      <div className={`p-5 rounded-2xl border ${
-        isDark ? 'bg-red-950/10 border-red-500/20' : 'bg-red-50 border-red-200'
-      } space-y-3`}>
+      <div className={`pt-5 border-t ${border} space-y-2`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div className="text-sm font-bold text-red-500">Delete My Account (DPDP &amp; GDPR Right to Erasure)</div>
-            <div className="text-xs text-neutral-400 mt-0.5">
-              Permanently delete your account, chat history, study sets, and associated personal data (completed immediately and purged from backups within 30 days).
+            <div className="text-xs font-medium">Delete Account</div>
+            <div className={`text-xs mt-0.5 ${muted}`}>
+              Permanently deletes your account, chats, study sets, and personal data.
             </div>
           </div>
           <button
@@ -68,48 +75,46 @@ export const DeleteAccountButton: React.FC<DeleteAccountButtonProps> = ({ isDark
               setError(null);
               setShowConfirm(true);
             }}
-            className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer transition-all shrink-0"
+            className={`px-3.5 py-2 text-xs cursor-pointer transition-colors shrink-0 ${btn}`}
           >
-            Delete My Account
+            Delete Account
           </button>
         </div>
-        {error && <div className="text-xs text-red-400 font-medium">{error}</div>}
+        {error && <div className={`text-xs ${muted}`}>{error}</div>}
       </div>
 
       {showConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
-          <div className={`w-full max-w-md p-6 rounded-2xl border space-y-4 shadow-2xl ${
-            isDark ? 'bg-neutral-900 border-white/10 text-white' : 'bg-white border-black/10 text-neutral-900'
-          }`}>
-            <h3 className="text-lg font-bold text-red-500">Confirm Permanent Account Deletion</h3>
-            <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
-              This action is irreversible. Your profile, chat history, YouTube/PDF study sets, and referral records will be deleted immediately and fully purged within 30 days.
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div
+            className={`w-full max-w-md p-6 border space-y-4 ${
+              isDark ? 'bg-[#09090b] border-neutral-800 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+            }`}
+          >
+            <h3 className="text-sm font-medium">Confirm Account Deletion</h3>
+            <p className={`text-xs leading-relaxed ${muted}`}>
+              This action is irreversible. Your profile, chat history, study sets, and referral records will be deleted immediately and purged within 30 days.
             </p>
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold">
-                Type <code className="px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 font-mono">DELETE</code> to confirm:
-              </label>
+              <label className="block text-xs">Type DELETE to confirm</label>
               <input
                 type="text"
                 value={confirmText}
                 onChange={(e) => setConfirmText(e.target.value)}
-                placeholder="Type DELETE"
-                className={`w-full px-3 py-2 rounded-xl border text-xs font-mono outline-none ${
+                placeholder="DELETE"
+                className={`w-full px-3 py-2 border text-xs outline-none ${
                   isDark
-                    ? 'bg-black/40 border-white/15 text-white focus:border-red-500'
-                    : 'bg-neutral-50 border-black/15 text-black focus:border-red-500'
+                    ? 'bg-transparent border-neutral-700 text-neutral-100 focus:border-neutral-400'
+                    : 'bg-white border-neutral-300 text-neutral-900 focus:border-neutral-700'
                 }`}
               />
             </div>
-            {error && <div className="text-xs text-red-400 font-medium">{error}</div>}
-            <div className="flex justify-end gap-3 pt-2">
+            {error && <div className={`text-xs ${muted}`}>{error}</div>}
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setShowConfirm(false)}
                 disabled={loading}
-                className={`px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
-                  isDark ? 'border-white/10 hover:bg-white/10' : 'border-black/10 hover:bg-black/5'
-                }`}
+                className={`px-3.5 py-2 text-xs cursor-pointer ${btn}`}
               >
                 Cancel
               </button>
@@ -117,9 +122,9 @@ export const DeleteAccountButton: React.FC<DeleteAccountButtonProps> = ({ isDark
                 type="button"
                 onClick={handleDelete}
                 disabled={loading || confirmText.trim() !== 'DELETE'}
-                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                className={`px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${solidBtn}`}
               >
-                {loading ? 'Deleting...' : 'Delete My Account'}
+                {loading ? 'Deleting...' : 'Confirm Delete'}
               </button>
             </div>
           </div>

@@ -1548,16 +1548,10 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                     })}
                   </div>
 
-                  {/* Workspace tools placed directly beneath Anatomy (strict monochrome, no decorative icons) */}
+                  {/* Workspace tool placed directly beneath Anatomy (strict monochrome, no decorative icons) */}
                   <div className="my-1 mx-1.5 border-t border-border/60" />
                   <div className="flex flex-col gap-0.5">
-                    {[
-                      { label: "Writing Canvas", event: "kinich-open-canvas" },
-                      { label: "Project Spaces", event: "kinich-open-spaces" },
-                      { label: "Data Analyzer", event: "kinich-open-data-analyzer" },
-                      { label: "Live Voice", event: "kinich-open-live-voice" },
-                      { label: "User Memory", event: "kinich-open-memory" },
-                    ].map((tool) => (
+                    {[{ label: "Project Spaces", event: "kinich-open-spaces" }].map((tool) => (
                       <button
                         key={tool.event}
                         type="button"

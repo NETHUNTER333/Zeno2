@@ -139,7 +139,7 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
   const [loadingById, setLoadingById] = useState<Record<string, boolean>>({});
   const [aiBriefById, setAiBriefById] = useState<Record<string, string>>({});
   const [distilling, setDistilling] = useState(false);
-  const [fontMode, setFontMode] = useState<'sans' | 'serif'>('sans');
+  const [fontMode, setFontMode] = useState<'sans' | 'serif'>('serif');
   const [fontSize, setFontSize] = useState<'sm' | 'md' | 'lg'>('md');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [followUpText, setFollowUpText] = useState('');
@@ -396,19 +396,19 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
     onDiscuss(q, activeTarget);
   };
 
-  const pageBg = isDark ? 'bg-[#0c0c0d] text-zinc-100' : 'bg-[#ffffff] text-zinc-950';
-  const muted = isDark ? 'text-zinc-400' : 'text-zinc-500';
+  const pageBg = isDark ? 'bg-[#0f0f11] text-[#f2f1ee]' : 'bg-[#fdfcfa] text-[#1a1917]';
+  const muted = isDark ? 'text-[#9b9891]' : 'text-[#6b6760]';
   const surfaceCard = isDark
-    ? 'bg-[#121216] border-white/[0.09]'
-    : 'bg-zinc-50/90 border-black/[0.08]';
-  const borderCol = isDark ? 'border-white/[0.08]' : 'border-black/[0.08]';
+    ? 'bg-[#161619] border-[#242327]'
+    : 'bg-[#f4f1eb] border-[#e6e2da]';
+  const borderCol = isDark ? 'border-[#242327]' : 'border-[#e6e2da]';
 
   const proseScaleClass =
     fontSize === 'sm'
       ? 'text-[14.5px] leading-[1.72]'
       : fontSize === 'lg'
         ? 'text-[18px] sm:text-[18.5px] leading-[1.82]'
-        : 'text-[16px] leading-[1.76]';
+        : 'text-[16px] sm:text-[16.5px] leading-[1.78]';
 
   const handleDownloadMd = () => {
     const slug =
@@ -444,22 +444,23 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
       {/* Clean Single-Row Reader Header */}
       <header
         className={cn(
-          'shrink-0 h-12 px-3 sm:px-5 border-b flex items-center justify-between gap-2 backdrop-blur-2xl z-20',
+          'shrink-0 h-11 px-2.5 sm:px-5 border-b flex items-center justify-between gap-2 backdrop-blur-xl z-20',
           borderCol,
-          isDark ? 'bg-[#0c0c0d]/95' : 'bg-white/95'
+          isDark ? 'bg-[#0f0f11]/95' : 'bg-[#fdfcfa]/95'
         )}
       >
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={onClose}
+            aria-label="Back"
             className={cn(
-              'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12.5px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0',
-              isDark ? 'text-zinc-200 hover:bg-white/[0.08]' : 'text-zinc-800 hover:bg-zinc-100'
+              'inline-flex items-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-lg text-[12.5px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0',
+              isDark ? 'text-zinc-200 hover:bg-white/[0.08]' : 'text-zinc-800 hover:bg-zinc-200/60'
             )}
           >
-            <ArrowLeft className="size-3.5" strokeWidth={2.2} />
-            <span>Back</span>
+            <ArrowLeft className="size-4 sm:size-3.5" strokeWidth={2.2} />
+            <span className="hidden sm:inline">Back</span>
           </button>
 
           <div
@@ -485,7 +486,7 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
           className={cn(
             'flex items-center p-0.5 rounded-lg border shrink-0',
             borderCol,
-            isDark ? 'bg-white/[0.04]' : 'bg-zinc-100/80'
+            isDark ? 'bg-white/[0.04]' : 'bg-zinc-200/50'
           )}
           role="tablist"
           aria-label="Reading mode"
@@ -496,7 +497,7 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
             aria-selected={viewMode === 'magazine'}
             onClick={() => setViewMode('magazine')}
             className={cn(
-              'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0',
+              'inline-flex items-center gap-1 h-7 px-2 sm:px-2.5 rounded-md text-[11.5px] sm:text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0',
               viewMode === 'magazine'
                 ? isDark
                   ? 'bg-zinc-100 text-zinc-950'
@@ -515,7 +516,7 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
             aria-selected={viewMode === 'full'}
             onClick={() => setViewMode('full')}
             className={cn(
-              'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0',
+              'inline-flex items-center gap-1 h-7 px-2 sm:px-2.5 rounded-md text-[11.5px] sm:text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0',
               viewMode === 'full'
                 ? isDark
                   ? 'bg-zinc-100 text-zinc-950'
@@ -537,25 +538,27 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
                 type="button"
                 onClick={() => setFontMode((m) => (m === 'sans' ? 'serif' : 'sans'))}
                 className={cn(
-                  'hidden sm:inline-flex h-8 px-2 rounded-lg text-[11.5px] font-medium items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0',
-                  isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-100'
+                  'inline-flex h-8 px-2 rounded-lg text-[11.5px] font-medium items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                  isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-200/60'
                 )}
                 title="Switch font (Sans / Serif)"
+                aria-label="Switch font"
               >
                 <Type className="size-3.5" strokeWidth={2} />
-                <span>{fontMode === 'serif' ? 'Serif' : 'Sans'}</span>
+                <span className="hidden sm:inline">{fontMode === 'serif' ? 'Serif' : 'Sans'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setFontSize((s) => (s === 'sm' ? 'md' : s === 'md' ? 'lg' : 'sm'))}
                 className={cn(
-                  'hidden sm:inline-flex h-8 px-2 rounded-lg text-[11.5px] font-medium items-center cursor-pointer transition-colors uppercase whitespace-nowrap shrink-0',
-                  isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-100'
+                  'inline-flex h-8 px-1.5 sm:px-2 rounded-lg text-[11px] font-semibold items-center cursor-pointer transition-colors uppercase whitespace-nowrap shrink-0',
+                  isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-700 hover:bg-zinc-200/60'
                 )}
                 title="Cycle text size"
+                aria-label="Cycle text size"
               >
-                {fontSize}
+                {fontSize === 'sm' ? 'A-' : fontSize === 'lg' ? 'A+' : 'A'}
               </button>
             </>
           )}
@@ -633,8 +636,8 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
           <EditorialReader
             backdrop={false}
             fill
-            maxColumnWidth={560}
-            topInset={24}
+            maxColumnWidth={660}
+            topInset={14}
             theme={isDark ? 'dark' : 'light'}
             articles={editorialArticles}
             activeIndex={activeQueueIndex}
@@ -671,10 +674,10 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
         </div>
       ) : (
         /* FULL TEXT / VIDEO / DISCUSSION VIEW */
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y [-webkit-overflow-scrolling:touch]">
           <article
             className={cn(
-              'max-w-[720px] mx-auto px-5 sm:px-8 pt-7 sm:pt-10 pb-28 space-y-6',
+              'max-w-[660px] mx-auto px-5 sm:px-8 pt-6 sm:pt-9 pb-24 space-y-5',
               fontMode === 'serif' ? 'font-serif' : 'font-sans'
             )}
           >
@@ -709,9 +712,10 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
 
             {/* Headline */}
             <h1
+              style={{ fontFamily: '"Fraunces", "Source Serif 4", Georgia, serif' }}
               className={cn(
-                'text-[26px] sm:text-[34px] font-bold tracking-[-0.028em] leading-[1.16]',
-                isDark ? 'text-white' : 'text-zinc-950'
+                'text-[26px] sm:text-[36px] font-semibold tracking-[-0.025em] leading-[1.14] text-balance',
+                isDark ? 'text-[#f2f1ee]' : 'text-[#1a1917]'
               )}
             >
               {resolvedTitle}
@@ -864,11 +868,28 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
               ) : resolvedBody ? (
                 <div
                   className={cn(
-                    'reader-prose prose max-w-none dark:prose-invert prose-headings:tracking-[-0.02em] prose-a:underline',
+                    'reader-prose max-w-none space-y-4 break-words',
+                    isDark ? 'text-[#dedcd7]' : 'text-[#272522]',
+                    fontMode === 'serif' ? 'font-serif' : 'font-sans',
                     proseScaleClass
                   )}
                 >
-                  <MathMarkdown content={resolvedBody} isDark={isDark} />
+                  <MathMarkdown
+                    content={resolvedBody}
+                    isDark={isDark}
+                    className={cn(
+                      'space-y-4',
+                      '[&_h1]:text-[1.35em] [&_h1]:font-semibold [&_h1]:tracking-[-0.02em] [&_h1]:mt-7 [&_h1]:mb-2',
+                      '[&_h2]:text-[1.22em] [&_h2]:font-semibold [&_h2]:tracking-[-0.015em] [&_h2]:mt-6 [&_h2]:mb-2',
+                      '[&_h3]:text-[1.08em] [&_h3]:font-semibold [&_h3]:mt-5 [&_h3]:mb-1.5',
+                      '[&_p]:leading-[1.78] [&_p]:mb-0',
+                      '[&_blockquote]:italic [&_blockquote]:py-2 [&_blockquote]:border-y [&_blockquote]:my-5',
+                      isDark
+                        ? '[&_blockquote]:border-[#242327] [&_blockquote]:text-[#f2f1ee]'
+                        : '[&_blockquote]:border-[#e6e2da] [&_blockquote]:text-[#1a1917]',
+                      '[&_a]:underline [&_a]:underline-offset-2'
+                    )}
+                  />
                 </div>
               ) : (
                 <div className={cn('rounded-[18px] border p-5 space-y-2 font-sans', surfaceCard)}>

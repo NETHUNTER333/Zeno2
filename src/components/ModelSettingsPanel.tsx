@@ -1,8 +1,4 @@
 import React, { useState, useMemo } from 'react';
-import {
-  RotateCcw,
-  Save,
-} from 'lucide-react';
 import { UserAccountStore } from '../lib/userAccountStore';
 import {
   DEFAULT_MODEL_TEMPERATURE,
@@ -18,9 +14,18 @@ import {
 } from './GrokModelPicker';
 import { AgentSwarmControls } from './AgentSwarmControls';
 import { RangeSlider } from './ui/RangeSlider';
-import { DropdownSelect } from './ui/dropdown-select';
 import { mapSwarmEffortToReasoning } from '../lib/agentSwarmConfig';
 import type { ResponseLength, ResponseStyle, UserPersonalization } from '../types';
+
+const LEGACY_DEFAULT_PROMPT_PREFIX = 'You are Kinich, a sharp, natural, and reliable AI assistant.';
+
+function resolveDisplayedSystemPrompt(saved?: string): string {
+  const trimmed = (saved || '').trim();
+  if (!trimmed || trimmed.startsWith(LEGACY_DEFAULT_PROMPT_PREFIX)) {
+    return DEFAULT_REGULAR_MODEL_PROMPT;
+  }
+  return trimmed;
+}
 
 interface ModelSettingsPanelProps {
   isDark: boolean;
@@ -43,25 +48,30 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
   const [personalization, setPersonalization] = useState<UserPersonalization>(() =>
     UserAccountStore.getPersonalization()
   );
-  const [regularPromptDraft, setRegularPromptDraft] = useState<string>(
-    () => UserAccountStore.getPersonalization().regularSystemPrompt?.trim() || DEFAULT_REGULAR_MODEL_PROMPT
+  const [regularPromptDraft, setRegularPromptDraft] = useState<string>(() =>
+    resolveDisplayedSystemPrompt(UserAccountStore.getPersonalization().regularSystemPrompt)
   );
 
   const currentPlan = UserAccountStore.getNormalizedPlan();
   const visionModels = useMemo(() => GROK_MODELS.filter((m) => m.supportsVision), []);
 
-  const surfaceClass = isDark
-    ? 'bg-[#0E0E10] border-white/[0.08] text-neutral-100'
-    : 'bg-white border-black/[0.08] text-neutral-950';
-  const trackClass = isDark ? 'bg-white/[0.04]' : 'bg-black/[0.04]';
-  const activeSegClass = isDark
-    ? 'bg-[#1F1F24] text-white'
-    : 'bg-white text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.08)]';
-  const fieldClass = isDark
-    ? 'bg-white/[0.04] border-white/[0.08] text-neutral-100 placeholder-neutral-500 focus:border-white/30'
-    : 'bg-black/[0.03] border-black/[0.08] text-neutral-950 placeholder-neutral-400 focus:border-black/30';
-  const mutedText = isDark ? 'text-neutral-400' : 'text-neutral-500';
-  const dividerClass = isDark ? 'border-white/[0.07]' : 'border-black/[0.07]';
+  const muted = isDark ? 'text-neutral-400' : 'text-neutral-500';
+  const border = isDark ? 'border-neutral-800' : 'border-neutral-200';
+  const inputCls = isDark
+    ? 'bg-transparent border-neutral-800 text-neutral-100 placeholder-neutral-500 focus:border-neutral-500'
+    : 'bg-transparent border-neutral-300 text-neutral-900 placeholder-neutral-400 focus:border-neutral-700';
+  const activeSeg = isDark
+    ? 'bg-neutral-100 text-neutral-950 font-medium'
+    : 'bg-neutral-900 text-white font-medium';
+  const idleSeg = isDark
+    ? 'text-neutral-400 hover:text-neutral-100'
+    : 'text-neutral-500 hover:text-neutral-900';
+  const primaryBtn = isDark
+    ? 'bg-neutral-100 text-neutral-950 hover:bg-neutral-300'
+    : 'bg-neutral-900 text-white hover:bg-neutral-700';
+  const textBtn = isDark
+    ? 'text-neutral-400 hover:text-neutral-100'
+    : 'text-neutral-500 hover:text-neutral-900';
 
   const persistUpdate = (patch: Partial<UserPersonalization>, alertMessage?: string) => {
     const next: UserPersonalization = {
@@ -114,49 +124,45 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
       aria-checked={checked}
       aria-label={label}
       onClick={onClick}
-      className={`relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
-        isDark ? 'focus-visible:outline-white/40' : 'focus-visible:outline-black/40'
-      } ${
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
         checked
           ? isDark
-            ? 'bg-white'
-            : 'bg-neutral-950'
+            ? 'bg-neutral-100 border-neutral-100'
+            : 'bg-neutral-900 border-neutral-900'
           : isDark
-          ? 'bg-white/[0.14]'
-          : 'bg-black/[0.14]'
+          ? 'bg-transparent border-neutral-700'
+          : 'bg-transparent border-neutral-300'
       }`}
     >
       <span
-        className={`pointer-events-none block h-4 w-4 rounded-full transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`pointer-events-none block h-3.5 w-3.5 rounded-full transition-transform ${
           checked
             ? isDark
-              ? 'translate-x-[21px] bg-neutral-950'
-              : 'translate-x-[21px] bg-white'
+              ? 'translate-x-[18px] bg-neutral-950'
+              : 'translate-x-[18px] bg-white'
             : isDark
-            ? 'translate-x-[3px] bg-neutral-400'
-            : 'translate-x-[3px] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.18)]'
+            ? 'translate-x-[2px] bg-neutral-500'
+            : 'translate-x-[2px] bg-neutral-400'
         }`}
       />
     </button>
   );
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="space-y-8">
+      <div className={`pb-4 border-b ${border} flex flex-wrap items-baseline justify-between gap-2`}>
         <div>
-          <h2 className="text-xl sm:text-2xl font-semibold tracking-[-0.025em]">
-            Model &amp; Swarm Settings
-          </h2>
-          <p className={`text-xs sm:text-sm mt-1 ${mutedText}`}>
-            Tune research swarm budgets, reasoning depth, temperature, and your system prompt.
+          <h2 className="text-lg font-medium">Models</h2>
+          <p className={`text-xs mt-1 ${muted}`}>
+            Research swarm limits, inference parameters, and system prompt.
           </p>
         </div>
-        <div className={`text-xs tabular-nums ${mutedText}`}>
-          {currentPlan.charAt(0).toUpperCase() + currentPlan.slice(1)} · {selectedModel.name}
+        <div className={`text-xs ${muted}`}>
+          {currentPlan.charAt(0).toUpperCase() + currentPlan.slice(1)} / {selectedModel.name}
         </div>
       </div>
 
-      {/* Section 0: Agent Effort & Research Swarm Controls */}
+      {/* Agent Effort & Research Swarm */}
       <AgentSwarmControls
         isDark={isDark}
         value={personalization.agentSwarm}
@@ -169,15 +175,13 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
         onSaved={onSaved}
       />
 
-      {/* Section 1: Inference Parameters */}
-      <div className={`p-6 sm:p-7 rounded-2xl border space-y-6 ${surfaceClass}`}>
-        <div className="flex items-start justify-between gap-4">
+      {/* Inference Parameters */}
+      <section className={`pt-6 border-t ${border} space-y-6`}>
+        <div className="flex items-baseline justify-between gap-4">
           <div>
-            <h3 className="text-[15px] font-semibold tracking-[-0.015em]">
-              Inference &amp; Behavior
-            </h3>
-            <p className={`text-xs mt-1 ${mutedText}`}>
-              Control response creativity, reasoning depth, and default grounding behavior.
+            <h3 className="text-sm font-medium">Inference</h3>
+            <p className={`text-xs mt-0.5 ${muted}`}>
+              Creativity, reasoning depth, length, and tone.
             </p>
           </div>
           <button
@@ -190,32 +194,20 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
                   responseLength: 'balanced',
                   responseStyle: 'technical',
                 },
-                'Inference parameters reset to balanced defaults'
+                'Inference parameters reset'
               )
             }
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-              isDark
-                ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
-                : 'text-neutral-500 hover:text-neutral-950 hover:bg-black/[0.05]'
-            }`}
+            className={`text-xs underline underline-offset-4 cursor-pointer shrink-0 ${textBtn}`}
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset</span>
+            Reset
           </button>
         </div>
 
         {/* Temperature */}
         <div className="space-y-2.5">
           <div className="flex items-baseline justify-between gap-4">
-            <div>
-              <div className="text-[13px] font-medium">Temperature</div>
-              <div className={`text-xs mt-0.5 ${mutedText}`}>
-                Lower values favor deterministic output; higher values broaden phrasing.
-              </div>
-            </div>
-            <span className="font-mono text-sm font-semibold tabular-nums">
-              {temperatureVal.toFixed(2)}
-            </span>
+            <span className="text-xs font-medium">Temperature</span>
+            <span className={`text-xs tabular-nums ${muted}`}>{temperatureVal.toFixed(2)}</span>
           </div>
           <RangeSlider
             value={temperatureVal}
@@ -227,12 +219,12 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
             ticks={['0.0', '0.6', '1.2']}
             onChange={(nextVal) => persistUpdate({ temperature: nextVal })}
           />
-          <div className={`grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl ${trackClass}`}>
+          <div className={`grid grid-cols-2 sm:grid-cols-4 border ${border}`}>
             {[
-              { label: 'Exact', meta: '0.2', value: 0.2 },
-              { label: 'Balanced', meta: '0.5', value: 0.5 },
-              { label: 'Expressive', meta: '0.8', value: 0.8 },
-              { label: 'Unfiltered', meta: '1.0', value: 1.0 },
+              { label: 'Exact 0.2', value: 0.2 },
+              { label: 'Balanced 0.5', value: 0.5 },
+              { label: 'Expressive 0.8', value: 0.8 },
+              { label: 'Unfiltered 1.0', value: 1.0 },
             ].map((preset) => {
               const active = Math.abs(temperatureVal - preset.value) < 0.04;
               return (
@@ -246,16 +238,11 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
                       `Temperature set to ${preset.value.toFixed(2)}`
                     )
                   }
-                  className={`py-2 px-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer flex items-center justify-center gap-1.5 ${
-                    active
-                      ? activeSegClass
-                      : `${mutedText} ${isDark ? 'hover:text-neutral-200' : 'hover:text-neutral-900'}`
+                  className={`py-2 px-2 text-xs transition-colors cursor-pointer ${
+                    active ? activeSeg : idleSeg
                   }`}
                 >
-                  <span>{preset.label}</span>
-                  <span className="font-mono text-[10px] opacity-60 tabular-nums">
-                    {preset.meta}
-                  </span>
+                  {preset.label}
                 </button>
               );
             })}
@@ -263,10 +250,10 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
         </div>
 
         {/* Reasoning Depth & Response Length */}
-        <div className={`grid grid-cols-1 sm:grid-cols-2 gap-6 pt-5 border-t ${dividerClass}`}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
           <div className="space-y-2">
-            <span className="block text-[13px] font-medium">Reasoning Depth</span>
-            <div className={`grid grid-cols-3 gap-1 p-1 rounded-xl ${trackClass}`}>
+            <span className="block text-xs font-medium">Reasoning Depth</span>
+            <div className={`grid grid-cols-3 border ${border}`}>
               {(
                 [
                   { id: 'low', label: 'Fast' },
@@ -286,10 +273,8 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
                         `Reasoning depth set to ${opt.label}`
                       )
                     }
-                    className={`h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer ${
-                      active
-                        ? activeSegClass
-                        : `${mutedText} ${isDark ? 'hover:text-neutral-200' : 'hover:text-neutral-900'}`
+                    className={`py-2 text-xs transition-colors cursor-pointer ${
+                      active ? activeSeg : idleSeg
                     }`}
                   >
                     {opt.label}
@@ -300,8 +285,8 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
           </div>
 
           <div className="space-y-2">
-            <span className="block text-[13px] font-medium">Response Length</span>
-            <div className={`grid grid-cols-3 gap-1 p-1 rounded-xl ${trackClass}`}>
+            <span className="block text-xs font-medium">Response Length</span>
+            <div className={`grid grid-cols-3 border ${border}`}>
               {(
                 [
                   { id: 'concise', label: 'Concise' },
@@ -321,10 +306,8 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
                         `Response length set to ${opt.label}`
                       )
                     }
-                    className={`h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer ${
-                      active
-                        ? activeSegClass
-                        : `${mutedText} ${isDark ? 'hover:text-neutral-200' : 'hover:text-neutral-900'}`
+                    className={`py-2 text-xs transition-colors cursor-pointer ${
+                      active ? activeSeg : idleSeg
                     }`}
                   >
                     {opt.label}
@@ -336,9 +319,9 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
         </div>
 
         {/* Tone / Style */}
-        <div className={`space-y-2 pt-5 border-t ${dividerClass}`}>
-          <span className="block text-[13px] font-medium">Response Tone</span>
-          <div className={`grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl ${trackClass}`}>
+        <div className="space-y-2">
+          <span className="block text-xs font-medium">Response Tone</span>
+          <div className={`grid grid-cols-2 sm:grid-cols-4 border ${border}`}>
             {(
               [
                 { id: 'technical', label: 'Technical' },
@@ -356,10 +339,8 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
                   onClick={() =>
                     persistUpdate({ responseStyle: opt.id }, `Response tone set to ${opt.label}`)
                   }
-                  className={`h-9 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer ${
-                    active
-                      ? activeSegClass
-                      : `${mutedText} ${isDark ? 'hover:text-neutral-200' : 'hover:text-neutral-900'}`
+                  className={`py-2 px-2 text-xs transition-colors cursor-pointer ${
+                    active ? activeSeg : idleSeg
                   }`}
                 >
                   {opt.label}
@@ -369,32 +350,28 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
           </div>
         </div>
 
-        {/* Identity & Search Guardrails */}
-        <div
-          className={`divide-y pt-5 border-t ${dividerClass} ${
-            isDark ? 'divide-white/[0.07]' : 'divide-black/[0.07]'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-4 pb-3">
+        {/* Guardrails */}
+        <div className={`divide-y ${isDark ? 'divide-neutral-800' : 'divide-neutral-200'}`}>
+          <div className="flex items-center justify-between gap-4 py-3.5">
             <div>
-              <div className="text-[13px] font-medium">Strict Kinich Identity Lock</div>
-              <div className={`text-xs mt-0.5 ${mutedText}`}>
+              <div className="text-xs font-medium">Strict Kinich Identity Lock</div>
+              <div className={`text-xs mt-0.5 ${muted}`}>
                 Prevents upstream gateways from exposing third-party model vendor names.
               </div>
             </div>
             {renderSwitch(maskIdentityVal, 'Strict Kinich Identity Lock', () =>
               persistUpdate(
                 { maskProviderIdentity: !maskIdentityVal },
-                !maskIdentityVal ? 'Kinich identity lock enabled' : 'Kinich identity lock disabled'
+                !maskIdentityVal ? 'Identity lock enabled' : 'Identity lock disabled'
               )
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-4 pt-3">
+          <div className="flex items-center justify-between gap-4 py-3.5">
             <div>
-              <div className="text-[13px] font-medium">Default Web Search Grounding</div>
-              <div className={`text-xs mt-0.5 ${mutedText}`}>
-                Automatically ground regular chat turns with live citations and sources.
+              <div className="text-xs font-medium">Default Web Search Grounding</div>
+              <div className={`text-xs mt-0.5 ${muted}`}>
+                Ground regular chat turns with live citations and sources.
               </div>
             </div>
             {renderSwitch(webSearchDefault, 'Default Web Search Grounding', () =>
@@ -402,43 +379,38 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
             )}
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Section 2: System Prompt */}
-      <div className={`p-6 sm:p-7 rounded-2xl border space-y-4 ${surfaceClass}`}>
-        <div className="flex items-start justify-between gap-4">
+      {/* System Prompt */}
+      <section className={`pt-6 border-t ${border} space-y-3`}>
+        <div className="flex items-baseline justify-between gap-4">
           <div>
-            <h3 className="text-[15px] font-semibold tracking-[-0.015em]">System Prompt</h3>
-            <p className={`text-xs mt-1 ${mutedText}`}>
-              Applies across reasoning, coding, search, vision, and study models.
+            <h3 className="text-sm font-medium">System Prompt</h3>
+            <p className={`text-xs mt-0.5 ${muted}`}>
+              Applies to every model: reasoning, coding, search, vision, and study.
             </p>
           </div>
           <button
             type="button"
             onClick={() => {
               setRegularPromptDraft(DEFAULT_REGULAR_MODEL_PROMPT);
-              persistUpdate({ regularSystemPrompt: '' }, 'System prompt reset to Kinich default');
+              persistUpdate({ regularSystemPrompt: '' }, 'System prompt reset to default');
             }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-              isDark
-                ? 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
-                : 'text-neutral-500 hover:text-neutral-950 hover:bg-black/[0.05]'
-            }`}
+            className={`text-xs underline underline-offset-4 cursor-pointer shrink-0 ${textBtn}`}
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Default</span>
+            Default
           </button>
         </div>
         <textarea
-          rows={5}
+          rows={10}
           value={regularPromptDraft}
           onChange={(e) => setRegularPromptDraft(e.target.value)}
           aria-label="System Prompt"
-          className={`w-full p-3.5 rounded-xl border text-xs leading-relaxed outline-none resize-y transition-colors ${fieldClass}`}
+          className={`w-full p-3 border text-xs leading-relaxed outline-none resize-y transition-colors ${inputCls}`}
         />
-        <div className="flex items-center justify-between pt-0.5">
-          <span className={`text-xs font-mono tabular-nums ${mutedText}`}>
-            {regularPromptDraft.length} chars
+        <div className="flex items-center justify-between pt-1">
+          <span className={`text-xs tabular-nums ${muted}`}>
+            {regularPromptDraft.length} characters
           </span>
           <button
             type="button"
@@ -453,48 +425,40 @@ export const ModelSettingsPanel: React.FC<ModelSettingsPanelProps> = ({
                 'System prompt saved'
               )
             }
-            className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              isDark
-                ? 'bg-white text-black hover:bg-neutral-200'
-                : 'bg-neutral-950 text-white hover:bg-neutral-800'
-            }`}
+            className={`px-4 py-2 text-xs font-medium cursor-pointer transition-colors ${primaryBtn}`}
           >
-            <Save className="w-3.5 h-3.5" />
-            <span>Save Prompt</span>
+            Save Prompt
           </button>
         </div>
-      </div>
+      </section>
 
-      {/* Section 3: Default Vision Model */}
-      <div className={`p-6 sm:p-7 rounded-2xl border ${surfaceClass}`}>
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h3 className="text-[15px] font-semibold tracking-[-0.015em]">
-              Default Vision Routing
-            </h3>
-            <p className={`text-xs mt-1 ${mutedText}`}>
-              Used when attaching images or diagrams while a text-only model is active.
-            </p>
-          </div>
-          <div className="min-w-[220px] w-full sm:w-auto">
-            <DropdownSelect
-              value={personalization.defaultVisionModelId || getDefaultVisionModel().id}
-              onChange={(modelId) => handleSelectDefaultVisionModel(modelId)}
-              ariaLabel="Default Vision Model"
-              isDark={isDark}
-              options={visionModels.map((vm) => {
-                const tier = getModelRequiredTier(vm);
-                const unlocked = UserAccountStore.canUseModel(tier);
-                return {
-                  value: vm.id,
-                  label: vm.name,
-                  hint: `${vm.contextLength || '1M'}${!unlocked ? ' · Upgrade required' : ''}`,
-                };
-              })}
-            />
-          </div>
+      {/* Default Vision Model */}
+      <section className={`pt-6 border-t ${border} flex flex-wrap items-center justify-between gap-4`}>
+        <div>
+          <h3 className="text-sm font-medium">Default Vision Model</h3>
+          <p className={`text-xs mt-0.5 ${muted}`}>
+            Used when attaching images while a text-only model is active.
+          </p>
         </div>
-      </div>
+        <select
+          value={personalization.defaultVisionModelId || getDefaultVisionModel().id}
+          onChange={(e) => handleSelectDefaultVisionModel(e.target.value)}
+          aria-label="Default Vision Model"
+          className={`px-3 py-2 border text-xs outline-none min-w-[220px] w-full sm:w-auto ${
+            isDark ? 'bg-[#09090b] border-neutral-800 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+          }`}
+        >
+          {visionModels.map((vm) => {
+            const tier = getModelRequiredTier(vm);
+            const unlocked = UserAccountStore.canUseModel(tier);
+            return (
+              <option key={vm.id} value={vm.id}>
+                {vm.name} ({vm.contextLength || '1M'}{!unlocked ? ' - upgrade required' : ''})
+              </option>
+            );
+          })}
+        </select>
+      </section>
     </div>
   );
 };

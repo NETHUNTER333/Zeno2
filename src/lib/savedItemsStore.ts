@@ -391,13 +391,20 @@ export interface FullUserContextSnapshot {
     subject?: string;
     summary: string;
   }>;
+  recentChats?: Array<{
+    title: string;
+    userPrompts: string[];
+  }>;
 }
 
 /**
  * Ranks the user's saved bookmarks, favorites, profile, and Vault items against the active prompt
  * so AI agents always know the user's preferences and saved posts/media intelligently.
  */
-export function buildFullUserContextSnapshot(promptText = ''): FullUserContextSnapshot {
+export function buildFullUserContextSnapshot(
+  promptText = '',
+  threadsOverride?: Array<any>
+): FullUserContextSnapshot {
   const profile = UserAccountStore.getProfile();
   const pref = UserAccountStore.getPersonalization();
   const profileBits: string[] = [];
@@ -461,9 +468,53 @@ export function buildFullUserContextSnapshot(promptText = ''): FullUserContextSn
     vaultHighlights = [];
   }
 
+  let recentChats: FullUserContextSnapshot['recentChats'] = [];
+  try {
+    let sourceThreads: Array<any> = [];
+    if (Array.isArray(threadsOverride) && threadsOverride.length > 0) {
+      sourceThreads = threadsOverride;
+    } else if (typeof localStorage !== 'undefined') {
+      const rawThreads =
+        localStorage.getItem('kinich_threads_v2') || localStorage.getItem('kinich_threads');
+      if (rawThreads) {
+        const parsed = JSON.parse(rawThreads);
+        if (Array.isArray(parsed)) sourceThreads = parsed;
+      }
+    }
+    if (sourceThreads.length > 0) {
+      recentChats = [...sourceThreads]
+        .filter((t: any) => t && Array.isArray(t.messages) && t.messages.length > 0)
+        .sort((a: any, b: any) => {
+          const ta = Number(a?.updatedAt || a?.createdAt || 0);
+          const tb = Number(b?.updatedAt || b?.createdAt || 0);
+          return tb - ta;
+        })
+        .slice(0, 15)
+        .map((t: any) => {
+          const userPrompts = t.messages
+            .filter(
+              (m: any) =>
+                m?.role === 'user' &&
+                typeof (m.content || m.text) === 'string'
+            )
+            .map((m: any) => String(m.content || m.text).replace(/\s+/g, ' ').trim().slice(0, 160))
+            .filter((s: string) => s.length > 2)
+            .slice(-5);
+          return {
+            title: String(t.title || 'Chat').slice(0, 100),
+            userPrompts,
+          };
+        })
+        .filter((t) => t.userPrompts.length > 0 || (t.title && t.title !== 'New Chat'));
+    }
+  } catch {
+    recentChats = [];
+  }
+
   return {
     profileSummary: profileBits.join(' · '),
     savedItems,
     vaultHighlights,
+    recentChats,
   };
 }

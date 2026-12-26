@@ -22,6 +22,8 @@ import {
   Upload,
   Film,
   Workflow,
+  Archive,
+  ArchiveRestore,
 } from 'lucide-react';
 import { GrokLogo } from './GrokLogo';
 import { ChatMessage, SavedBookmark, KnowledgeVaultItem } from '../types';
@@ -59,6 +61,8 @@ interface SidebarProps {
   onDeleteThread: (threadId: string) => void;
   onUpdateThreadTitle: (threadId: string, newTitle: string) => void;
   onExportThread?: (threadId: string, format: 'markdown' | 'pdf') => void;
+  archivedThreadIds?: string[];
+  onToggleArchiveThread?: (threadId: string) => void;
   onOpenSettings: () => void;
   onOpenAccountModal?: (tab?: string) => void;
   onOpenOnboarding?: () => void;
@@ -98,10 +102,20 @@ function getMatchingSnippet(thread: ChatThread, rawQuery: string): string | unde
 const ThreadTrailingMenu: React.FC<{
   thread: ChatThread;
   isDark: boolean;
+  isArchived?: boolean;
   onDeleteThread: (id: string) => void;
   onUpdateThreadTitle: (id: string, title: string) => void;
   onExportThread?: (id: string, format: 'markdown' | 'pdf') => void;
-}> = ({ thread, isDark, onDeleteThread, onUpdateThreadTitle, onExportThread }) => {
+  onToggleArchiveThread?: (id: string) => void;
+}> = ({
+  thread,
+  isDark,
+  isArchived = false,
+  onDeleteThread,
+  onUpdateThreadTitle,
+  onExportThread,
+  onToggleArchiveThread,
+}) => {
   const [showMenu, setShowMenu] = useState(false);
   const [openUpward, setOpenUpward] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -268,6 +282,27 @@ const ThreadTrailingMenu: React.FC<{
               </>
             )}
 
+            {onToggleArchiveThread && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowMenu(false);
+                  onToggleArchiveThread(thread.id);
+                }}
+                className={`w-full text-left px-3.5 py-2 text-xs flex items-center gap-2.5 transition-colors cursor-pointer ${
+                  isDark ? 'hover:bg-[#2a2a2a]' : 'hover:bg-[#f0f0f0]'
+                }`}
+              >
+                {isArchived ? (
+                  <ArchiveRestore className="w-3.5 h-3.5 opacity-80" />
+                ) : (
+                  <Archive className="w-3.5 h-3.5 opacity-80" />
+                )}
+                <span>{isArchived ? 'Unarchive' : 'Archive'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={(e) => {
@@ -299,6 +334,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteThread,
   onUpdateThreadTitle,
   onExportThread,
+  archivedThreadIds,
+  onToggleArchiveThread,
   onOpenSettings,
   onOpenAccountModal,
   onOpenOnboarding,
@@ -315,6 +352,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [isWorkspaceCollapsed, setIsWorkspaceCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('kinich_sidebar_workspace_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isArchivesExpanded, setIsArchivesExpanded] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('kinich_sidebar_archives_expanded') === 'true';
     } catch {
       return false;
     }
@@ -372,6 +416,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       const next = !prev;
       try {
         localStorage.setItem('kinich_sidebar_workspace_collapsed', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const toggleArchivesExpanded = () => {
+    setIsArchivesExpanded((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('kinich_sidebar_archives_expanded', String(next));
       } catch {}
       return next;
     });
@@ -513,6 +567,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return false;
     });
   }, [threads, normalizedQuery]);
+
+  const archivedIdSet = useMemo(
+    () => new Set(archivedThreadIds || []),
+    [archivedThreadIds]
+  );
+
+  const activeThreads = useMemo(
+    () => filteredThreads.filter((t) => !archivedIdSet.has(t.id)),
+    [filteredThreads, archivedIdSet]
+  );
+
+  const archivedThreads = useMemo(
+    () => filteredThreads.filter((t) => archivedIdSet.has(t.id)),
+    [filteredThreads, archivedIdSet]
+  );
 
   const filteredPinnedMessages = useMemo(() => {
     if (!normalizedQuery) return pinnedMessages;
@@ -663,7 +732,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       });
     }
 
-    if (filteredThreads.length > 0) {
+    if (activeThreads.length > 0) {
       const now = Date.now();
       const oneDayMs = 24 * 60 * 60 * 1000;
       const todayStart = new Date(new Date().setHours(0, 0, 0, 0)).getTime();
@@ -677,7 +746,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         Older: [],
       };
 
-      filteredThreads.forEach((t) => {
+      activeThreads.forEach((t) => {
         const ts = t.createdAt || now;
         if (ts >= todayStart) {
           groups['Today'].push(t);
@@ -715,9 +784,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <ThreadTrailingMenu
                 thread={thread}
                 isDark={isDark}
+                isArchived={false}
                 onDeleteThread={onDeleteThread}
                 onUpdateThreadTitle={onUpdateThreadTitle}
                 onExportThread={onExportThread}
+                onToggleArchiveThread={onToggleArchiveThread}
               />
             ),
           });
@@ -725,14 +796,66 @@ export const Sidebar: React.FC<SidebarProps> = ({
       });
     }
 
+    if (onToggleArchiveThread) {
+      const showArchivedList = isArchivesExpanded || (normalizedQuery.length > 0 && archivedThreads.length > 0);
+      items.push({
+        id: 'heading-archived',
+        label: archivedThreads.length > 0 ? `Archived (${archivedThreads.length})` : 'Archived',
+        heading: true,
+        onClick: toggleArchivesExpanded,
+        trailing: (
+          <span className="inline-flex items-center gap-1 text-[10px] font-medium tracking-normal normal-case opacity-80">
+            <span className="text-[10px]">{showArchivedList ? 'Hide' : 'Show'}</span>
+            <ChevronRight
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                showArchivedList ? 'rotate-90' : ''
+              }`}
+            />
+          </span>
+        ),
+      });
+
+      if (showArchivedList) {
+        archivedThreads.forEach((thread) => {
+          const idx = items.length;
+          if (thread.id === activeThreadId) {
+            currentActiveIdx = idx;
+          }
+          items.push({
+            id: `thread-archived-${thread.id}`,
+            label: thread.title,
+            sublabel: normalizedQuery ? getMatchingSnippet(thread, normalizedQuery) : undefined,
+            icon: <Archive className="w-3 h-3 opacity-60" />,
+            onClick: () => {
+              onSelectThread(thread.id);
+              if (window.innerWidth < 768) onClose();
+            },
+            trailing: (
+              <ThreadTrailingMenu
+                thread={thread}
+                isDark={isDark}
+                isArchived
+                onDeleteThread={onDeleteThread}
+                onUpdateThreadTitle={onUpdateThreadTitle}
+                onExportThread={onExportThread}
+                onToggleArchiveThread={onToggleArchiveThread}
+              />
+            ),
+          });
+        });
+      }
+    }
+
     return { bounceItems: items, activeBounceIndex: currentActiveIdx };
   }, [
-    filteredThreads,
+    activeThreads,
+    archivedThreads,
     filteredPinnedMessages,
     activeThreadId,
     normalizedQuery,
     isDark,
     isWorkspaceCollapsed,
+    isArchivesExpanded,
     onNewChat,
     onClose,
     onSelectThread,
@@ -744,6 +867,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onDeleteThread,
     onUpdateThreadTitle,
     onExportThread,
+    onToggleArchiveThread,
     dailyStreak.currentStreak,
     unlockedBadgesCount,
     evaluatedBadges.length,
@@ -1186,6 +1310,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             value={activeBounceIndex}
             dotColor={isDark ? '#ffffff' : '#0a0a0a'}
           />
+
+          {onToggleArchiveThread && isArchivesExpanded && archivedThreads.length === 0 && (
+            <div
+              className={`px-3 py-2 text-[11px] ${
+                isDark ? 'text-white/35' : 'text-black/40'
+              }`}
+            >
+              No archived chats
+            </div>
+          )}
 
           {filteredThreads.length === 0 && (
             <div
