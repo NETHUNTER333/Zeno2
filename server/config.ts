@@ -138,19 +138,42 @@ export function getTinyfishBaseUrl(): string {
 
 export function getMonidApiKey(): string {
   if (isTestRuntime()) {
-    return (process.env.MONID_API_KEY || '').trim();
+    return (
+      process.env.MONID_API_KEY ||
+      process.env.FREEAPI_API_KEY ||
+      process.env.FREEAPI_SO_API_KEY ||
+      ''
+    ).trim();
   }
-  const envVal = (process.env.MONID_API_KEY || '').trim();
+  const envVal = (
+    process.env.MONID_API_KEY ||
+    process.env.FREEAPI_API_KEY ||
+    process.env.FREEAPI_SO_API_KEY ||
+    ''
+  ).trim();
   if (envVal) return envVal;
   const localKeys = loadLocalRouterKeys();
   return String(
     localKeys?.tokens?.monid ||
       localKeys?.tokens?.monidApi ||
+      localKeys?.tokens?.freeapi ||
       localKeys?.monid?.apiKey ||
       localKeys?.monid?.token ||
       localKeys?.MONID_API_KEY ||
+      localKeys?.FREEAPI_API_KEY ||
       ''
   ).trim();
+}
+
+export function getMonidBaseUrl(): string {
+  return (
+    process.env.MONID_API_BASE_URL ||
+    process.env.FREEAPI_SO_BASE_URL ||
+    process.env.FREEAPI_BASE_URL ||
+    'https://api.monid.ai'
+  )
+    .trim()
+    .replace(/\/+$/, '');
 }
 
 export function isStrictAuthRequired(): boolean {

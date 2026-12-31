@@ -1400,7 +1400,7 @@ export async function callComposioMcpTool(
       }
     }
 
-    const response = await fetch(endpoint, {
+    let response = await fetch(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -1412,8 +1412,29 @@ export async function callComposioMcpTool(
           arguments: args || {},
         },
       }),
-      signal: AbortSignal.timeout(7500),
+      signal: AbortSignal.timeout(15000),
     });
+
+    if (!response.ok && !headers['mcp-session-id']) {
+      const sessionId = await negotiateStreamableHttpSession(endpoint, headers);
+      if (sessionId) {
+        headers['mcp-session-id'] = sessionId;
+        response = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: `mcp-call-retry-${Date.now()}`,
+            method: 'tools/call',
+            params: {
+              name: toolName,
+              arguments: args || {},
+            },
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+      }
+    }
 
     const latencyMs = Date.now() - startedAt;
     const rawText = await response.text();

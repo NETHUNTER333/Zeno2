@@ -50,6 +50,9 @@ const RESPOND_SCHEMA = z.object({
   agentArchetype: z.string().trim().max(120).optional().default(''),
   agentPersona: z.string().trim().max(1200).optional().default(''),
   agentGoals: z.string().trim().max(600).optional().default(''),
+  agentSystemPrompt: z.string().trim().max(2400).optional().default(''),
+  searchWebsites: z.array(z.string().trim().max(160)).max(12).optional().default([]),
+  autoSearch: z.boolean().optional().default(true),
   engagementStyle: z.enum(['invoked', 'relevant', 'engaged']).optional().default('relevant'),
   listName: z.string().trim().max(80).optional().default('Everything'),
   userMessage: z.string().trim().min(1).max(4000),
@@ -107,6 +110,156 @@ function shortStableId(input: string): string {
   return createHash('sha256').update(input).digest('hex').slice(0, 14);
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    }),
+  ]);
+}
+
+function cleanAgentSiteDomain(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^www\./i, '')
+    .replace(/\/.*$/, '')
+    .toLowerCase();
+}
+
+const SEARCH_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'what', 'when', 'where', 'who', 'why', 'how',
+  'about', 'into', 'over', 'under', 'just', 'some', 'more', 'most', 'very', 'like', 'good', 'best',
+  'latest', 'today', 'yesterday', 'recent', 'recently', 'breaking', 'update', 'updates', 'news',
+  'current', 'currently', 'now', 'week', 'month', 'year', 'day', 'days', 'tell', 'give', 'show',
+  'find', 'search', 'look', 'check', 'please', 'bro', 'man', 'hey', 'yo', 'soo', 'so', 'can', 'you',
+  'all', 'are', 'was', 'were', 'has', 'have', 'had', 'been', 'will', 'would', 'could', 'should',
+  'did', 'does', 'doing', 'any', 'out', 'off', 'new', 'happening', 'going', 'right',
+]);
+
+function buildCompactSearchQuery(rawMsg: string): string {
+  return rawMsg
+    .replace(/\[Mode:[^\]]+\]/gi, '')
+    .replace(/@[a-zA-Z0-9_]+/g, '')
+    .replace(/^(?:(?:soo?|so|hey|yo|bro|man|please|tell\s+me|give\s+me|can\s+you|search\s+for|find|look\s+up|check)\s+)+/i, '')
+    .replace(/[^\w\s./+-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+}
+
+function extractQueryKeywords(query: string): string[] {
+  const words = query
+    .toLowerCase()
+    .replace(/site:\S+/gi, ' ')
+    .replace(/when:\S+/gi, ' ')
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !SEARCH_STOP_WORDS.has(w));
+  return Array.from(new Set(words)).slice(0, 8);
+}
+
+function buildNewsKeywordQuery(cleanQuery: string): string {
+  const kws = extractQueryKeywords(cleanQuery);
+  return kws.length > 0 ? kws.join(' ') : cleanQuery;
+}
+
+function hitMatchesKeywords(hit: ThreadSourceCitation, keywords: string[]): boolean {
+  if (keywords.length === 0) return true;
+  const hay = `${hit.title} ${hit.snippet || ''}`.toLowerCase();
+  return keywords.some((kw) => {
+    const stem = kw.length >= 5 ? kw.slice(0, kw.length - 1) : kw;
+    return hay.includes(kw) || (stem.length >= 4 && hay.includes(stem));
+  });
+}
+
+async function fetchGoogleNewsRssHits(
+  query: string,
+  limit = 6,
+  timeoutMs = 5500,
+  keywords: string[] = []
+): Promise<ThreadSourceCitation[]> {
+  const cleanQ = query.trim();
+  if (!cleanQ) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQ)}&hl=en-US&gl=US&ceid=US:en`;
+    const res = await fetch(rssUrl, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; KinichThreadsBot/1.0)' },
+    });
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const out: ThreadSourceCitation[] = [];
+    const items = xml.match(/<item>[\s\S]*?<\/item>/g) || [];
+    for (const block of items) {
+      if (out.length >= limit) break;
+      const titleRaw = (block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+      const link = decodeHtmlEntities((block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '').trim());
+      const pubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || '').trim();
+      const sourceHost = (block.match(/<source[^>]*url="([^"]+)"[^>]*>([\s\S]*?)<\/source>/i)?.[1] || '');
+      const sourceName = decodeHtmlEntities((block.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] || '').trim());
+      const title = decodeHtmlEntities(titleRaw).trim();
+      if (!title || !link) continue;
+      const domain = sourceHost ? normalizeDomain(sourceHost) : sourceName || normalizeDomain(link);
+      const hit: ThreadSourceCitation = {
+        title,
+        url: link,
+        domain,
+        snippet: [sourceName, pubDate ? pubDate.slice(0, 16) : ''].filter(Boolean).join(' · '),
+        platform: 'news',
+      };
+      if (keywords.length > 0 && !hitMatchesKeywords(hit, keywords)) continue;
+      out.push(hit);
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchHnAlgoliaHits(
+  query: string,
+  limit = 4,
+  timeoutMs = 4500
+): Promise<ThreadSourceCitation[]> {
+  const cleanQ = query.trim();
+  if (!cleanQ) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const apiUrl = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(cleanQ)}&hitsPerPage=${limit}`;
+    const res = await fetch(apiUrl, { signal: controller.signal });
+    if (!res.ok) return [];
+    const json: any = await res.json();
+    const hits = Array.isArray(json?.hits) ? json.hits : [];
+    const out: ThreadSourceCitation[] = [];
+    for (const h of hits) {
+      const title = String(h?.title || h?.story_title || '').trim();
+      const url = String(h?.url || (h?.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : '')).trim();
+      if (!title || !url) continue;
+      out.push({
+        title,
+        url,
+        domain: normalizeDomain(url),
+        snippet: `${h?.points ?? 0} pts · ${h?.num_comments ?? 0} comments${h?.created_at ? ` · ${String(h.created_at).slice(0, 10)}` : ''}`,
+        platform: 'hn',
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function callThreadsLlmWithFallback(opts: {
   selectedModel?: string;
   systemPrompt: string;
@@ -114,15 +267,14 @@ async function callThreadsLlmWithFallback(opts: {
   timeoutMs?: number;
   isResearch?: boolean;
 }) {
-  const perAttemptMs = opts.timeoutMs || 18_000;
+  const perAttemptMs = Math.min(opts.timeoutMs || 12_000, 14_000);
   const preferred = (opts.selectedModel || '').trim();
-  const candidates: Array<string | undefined> = [];
+  const candidates: string[] = [];
   if (preferred) candidates.push(preferred);
   if (!candidates.includes('zro/deepseek-v4.1-flash')) candidates.push('zro/deepseek-v4.1-flash');
   if (!candidates.includes('flm/auto')) candidates.push('flm/auto');
-  candidates.push(undefined);
 
-  for (const provider of candidates) {
+  for (const provider of candidates.slice(0, 3)) {
     try {
       const llm = await callAgentLlm({
         preferredProvider: provider,
@@ -1182,6 +1334,9 @@ export function registerThreadsRoutes(app: Express): void {
       agentArchetype,
       agentPersona,
       agentGoals,
+      agentSystemPrompt,
+      searchWebsites,
+      autoSearch,
       engagementStyle,
       listName,
       userMessage,
@@ -1191,6 +1346,7 @@ export function registerThreadsRoutes(app: Express): void {
       forceSearch,
     } = parsed.data;
 
+    const searchStartMs = Date.now();
     const liveSources: ThreadSourceCitation[] = [];
     const seenSrcUrls = new Set<string>();
     const addSource = (item: ThreadSourceCitation) => {
@@ -1201,23 +1357,170 @@ export function registerThreadsRoutes(app: Express): void {
     };
     const toolsUsed: Array<{ label: string; count: number }> = [];
     const liveContextBlocks: string[] = [];
+    const searchQueriesUsed: string[] = [];
+    const sitesSearched = new Set<string>();
 
-    // Run real-time social & web retrieval when the user asks about X, Reddit, news, or recent posts
-    if (needsLiveSearch(userMessage, forceSearch)) {
-      const cleanQuery = userMessage
-        .replace(/\[Mode:[^\]]+\]/gi, '')
-        .replace(/@[a-zA-Z0-9_]+/g, '')
-        .trim();
-      const wantsX = /\b(on x\b|twitter|x\.com|tweet|posted)\b/i.test(cleanQuery);
+    const configuredSites = Array.from(
+      new Set((searchWebsites || []).map(cleanAgentSiteDomain).filter(Boolean))
+    ).slice(0, 5);
+    const shouldSearch = autoSearch !== false || forceSearch || needsLiveSearch(userMessage, forceSearch);
 
-      const [socialRes, webRes, xWebRes] = await Promise.allSettled([
-        pullSocialContextForChat(cleanQuery, { includeComments: true }),
-        searchWebReliable(cleanQuery, /\b(today|yesterday|news|latest|breaking)\b/i.test(cleanQuery) ? 'news' : 'organic', false),
+    // Real per-agent search engine: Google News RSS + custom agent websites + Web search + HN + X/Reddit
+    if (shouldSearch) {
+      const cleanQuery = buildCompactSearchQuery(userMessage) || userMessage.trim().slice(0, 140);
+      const newsKeywords = extractQueryKeywords(cleanQuery);
+      const coreTopicQuery = buildNewsKeywordQuery(cleanQuery);
+      const wantsRecent = /\b(latest|today|yesterday|last day|this week|news|recent|trending|breaking|crime|crimes|hack|hacks|scam|scams|arrest|lawsuit|current)\b/i.test(
+        userMessage
+      );
+      const generalNewsQuery = wantsRecent ? `${coreTopicQuery} when:7d` : coreTopicQuery;
+      searchQueriesUsed.push(generalNewsQuery);
+      const wantsX =
+        /\b(on x\b|twitter|x\.com|tweet|posted)\b/i.test(cleanQuery) ||
+        configuredSites.some((d) => d.includes('x.com') || d.includes('twitter.com'));
+      const wantsReddit =
+        /\b(reddit|r\/|subreddit)\b/i.test(cleanQuery) ||
+        configuredSites.some((d) => d.includes('reddit.com'));
+      const wantsHn =
+        /\b(hn|hacker\s*news|tech|ai|crypto|security|hack|dev|startup|programming|bug|exploit)\b/i.test(cleanQuery) ||
+        configuredSites.some((d) => d.includes('ycombinator.com'));
+
+      // Pick up to 3 agent-configured sites to query specifically in parallel
+      const targetSites = configuredSites
+        .filter((d) => !d.includes('x.com') && !d.includes('twitter.com'))
+        .slice(0, 3);
+      for (const site of targetSites) {
+        sitesSearched.add(site);
+        searchQueriesUsed.push(`site:${site} ${coreTopicQuery}${wantsRecent ? ' when:30d' : ''}`);
+      }
+      sitesSearched.add('news.google.com');
+      if (wantsHn) sitesSearched.add('news.ycombinator.com');
+      if (wantsReddit) sitesSearched.add('reddit.com');
+      if (wantsX) sitesSearched.add('x.com');
+
+      const siteSearchPromises = targetSites.map((site) =>
+        withTimeout(
+          fetchGoogleNewsRssHits(
+            `site:${site} ${coreTopicQuery}${wantsRecent ? ' when:30d' : ''}`,
+            3,
+            4500,
+            newsKeywords
+          ),
+          5000,
+          []
+        )
+      );
+
+      const [newsRes, hnRes, webRes, socialRes, xWebRes, ...siteResults] = await Promise.allSettled([
+        withTimeout(fetchGoogleNewsRssHits(generalNewsQuery, 6, 5000, newsKeywords), 5500, []),
+        wantsHn ? withTimeout(fetchHnAlgoliaHits(coreTopicQuery, 4, 4200), 4700, []) : Promise.resolve([]),
+        withTimeout(
+          searchWebReliable(
+            coreTopicQuery || cleanQuery,
+            wantsRecent ? 'news' : 'organic',
+            false
+          ),
+          6000,
+          { results: [] } as any
+        ),
+        wantsX || wantsReddit
+          ? withTimeout(pullSocialContextForChat(cleanQuery, { includeComments: true }), 5500, {
+              xPosts: [],
+              redditPosts: [],
+              socialPosts: [],
+              detectedHandles: [],
+              groundingBlock: '',
+              toolsUsed: [],
+            })
+          : Promise.resolve({
+              xPosts: [],
+              redditPosts: [],
+              socialPosts: [],
+              detectedHandles: [],
+              groundingBlock: '',
+              toolsUsed: [],
+            }),
         wantsX
-          ? searchWebReliable(`${cleanQuery.replace(/\bon x\b/gi, '').trim()} site:x.com OR site:twitter.com`, 'organic', false)
+          ? withTimeout(
+              searchWebReliable(`${cleanQuery.replace(/\bon x\b/gi, '').trim()} site:x.com OR site:twitter.com`, 'organic', false),
+              5500,
+              null
+            )
           : Promise.resolve(null),
+        ...siteSearchPromises,
       ]);
 
+      // 1. Agent's own configured websites
+      const siteHitsAll: ThreadSourceCitation[] = [];
+      for (const sr of siteResults) {
+        if (sr.status === 'fulfilled' && Array.isArray(sr.value)) {
+          for (const hit of sr.value) {
+            siteHitsAll.push(hit);
+            addSource(hit);
+          }
+        }
+      }
+      if (siteHitsAll.length > 0) {
+        liveContextBlocks.push(
+          `=== AGENT WEBSITE SEARCH (${targetSites.join(', ')}) ===\n${siteHitsAll
+            .slice(0, 8)
+            .map((h, i) => `[Site ${i + 1}] ${h.title} — ${h.domain} (${h.url})${h.snippet ? ` | ${h.snippet}` : ''}`)
+            .join('\n')}`
+        );
+        toolsUsed.push({ label: 'Agent sites', count: siteHitsAll.length });
+      }
+
+      // 2. Google News live RSS (super reliable & fast)
+      if (newsRes.status === 'fulfilled' && Array.isArray(newsRes.value) && newsRes.value.length > 0) {
+        for (const h of newsRes.value) addSource(h);
+        liveContextBlocks.push(
+          `=== LIVE NEWS RESULTS ===\n${newsRes.value
+            .slice(0, 6)
+            .map((h, i) => `[News ${i + 1}] ${h.title} — ${h.domain} (${h.url})${h.snippet ? ` | ${h.snippet}` : ''}`)
+            .join('\n')}`
+        );
+        toolsUsed.push({ label: 'News', count: newsRes.value.length });
+      }
+
+      // 3. Hacker News live API
+      if (hnRes.status === 'fulfilled' && Array.isArray(hnRes.value) && hnRes.value.length > 0) {
+        for (const h of hnRes.value) addSource(h);
+        liveContextBlocks.push(
+          `=== HACKER NEWS RESULTS ===\n${hnRes.value
+            .slice(0, 4)
+            .map((h, i) => `[HN ${i + 1}] ${h.title} (${h.url})${h.snippet ? ` | ${h.snippet}` : ''}`)
+            .join('\n')}`
+        );
+        toolsUsed.push({ label: 'Hacker News', count: hnRes.value.length });
+      }
+
+      // 4. General Web Search
+      if (webRes.status === 'fulfilled' && webRes.value && Array.isArray(webRes.value.results) && webRes.value.results.length > 0) {
+        const hits = webRes.value.results.slice(0, 6);
+        liveContextBlocks.push(
+          `=== LIVE WEB RESULTS ===\n${hits
+            .map((r: any, i: number) => `[Web ${i + 1}] ${r.title} — ${r.domain || normalizeDomain(r.url)} (${r.url})\n${String(r.snippet || '').slice(0, 220)}`)
+            .join('\n')}`
+        );
+        for (const r of hits) {
+          const dom = r.domain || normalizeDomain(r.url);
+          if (dom) sitesSearched.add(dom);
+          addSource({
+            title: r.title || dom,
+            url: r.url,
+            domain: dom,
+            snippet: String(r.snippet || '').slice(0, 180),
+            platform: /x\.com|twitter\.com/i.test(r.url)
+              ? 'x'
+              : /reddit\.com/i.test(r.url)
+                ? 'reddit'
+                : 'web',
+          });
+        }
+        toolsUsed.push({ label: 'Web', count: hits.length });
+      }
+
+      // 5. X / Reddit Social Pull
       if (socialRes.status === 'fulfilled') {
         const s = socialRes.value;
         if (s.groundingBlock.trim()) liveContextBlocks.push(s.groundingBlock.trim());
@@ -1226,7 +1529,7 @@ export function registerThreadsRoutes(app: Express): void {
             title: `${p.authorName || p.authorHandle || 'X post'}: ${(p.text || '').slice(0, 90)}`,
             url: p.url,
             domain: 'x.com',
-            snippet: (p.text || '').slice(0, 200),
+            snippet: (p.text || '').slice(0, 180),
             platform: 'x',
           });
         }
@@ -1235,28 +1538,19 @@ export function registerThreadsRoutes(app: Express): void {
             title: `r/${p.subreddit} · ${p.title}`,
             url: p.url,
             domain: 'reddit.com',
-            snippet: (p.text || '').slice(0, 200),
+            snippet: (p.text || '').slice(0, 180),
             platform: 'reddit',
           });
         }
-        for (const p of s.socialPosts.slice(0, 4)) {
-          addSource({
-            title: p.title,
-            url: p.url,
-            domain: normalizeDomain(p.url),
-            snippet: (p.text || '').slice(0, 180),
-            platform: 'video',
-          });
-        }
-        if (s.redditPosts.length > 0) toolsUsed.push({ label: 'Reddit search', count: s.redditPosts.length });
-        if (s.xPosts.length > 0) toolsUsed.push({ label: 'X posts', count: s.xPosts.length });
+        if (s.redditPosts.length > 0) toolsUsed.push({ label: 'Reddit', count: s.redditPosts.length });
+        if (s.xPosts.length > 0) toolsUsed.push({ label: 'X', count: s.xPosts.length });
       }
 
       if (xWebRes.status === 'fulfilled' && xWebRes.value && Array.isArray(xWebRes.value.results) && xWebRes.value.results.length > 0) {
-        const xHits = xWebRes.value.results.slice(0, 5);
+        const xHits = xWebRes.value.results.slice(0, 4);
         liveContextBlocks.push(
-          `=== LIVE X / TWITTER WEB RESULTS ===\n${xHits
-            .map((r: any, i: number) => `[X ${i + 1}] ${r.title} (${r.url})\n${String(r.snippet || '').slice(0, 240)}`)
+          `=== LIVE X / TWITTER RESULTS ===\n${xHits
+            .map((r: any, i: number) => `[X ${i + 1}] ${r.title} (${r.url})\n${String(r.snippet || '').slice(0, 200)}`)
             .join('\n')}`
         );
         for (const r of xHits) {
@@ -1270,84 +1564,78 @@ export function registerThreadsRoutes(app: Express): void {
         }
         toolsUsed.push({ label: 'X search', count: xHits.length });
       }
-
-      if (webRes.status === 'fulfilled' && webRes.value && Array.isArray(webRes.value.results) && webRes.value.results.length > 0) {
-        const hits = webRes.value.results.slice(0, 6);
-        liveContextBlocks.push(
-          `=== LIVE WEB & NEWS RESULTS ===\n${hits
-            .map((r: any, i: number) => `[Web ${i + 1}] ${r.title} — ${r.domain || normalizeDomain(r.url)} (${r.url})\n${String(r.snippet || '').slice(0, 240)}`)
-            .join('\n')}`
-        );
-        for (const r of hits) {
-          addSource({
-            title: r.title || normalizeDomain(r.url),
-            url: r.url,
-            domain: r.domain || normalizeDomain(r.url),
-            snippet: String(r.snippet || '').slice(0, 180),
-            platform: /x\.com|twitter\.com/i.test(r.url)
-              ? 'x'
-              : /reddit\.com/i.test(r.url)
-                ? 'reddit'
-                : 'web',
-          });
-        }
-        toolsUsed.push({ label: 'Web search', count: hits.length });
-      }
     }
 
+    const searchDurationMs = Date.now() - searchStartMs;
+    const searchTrace = {
+      queries: searchQueriesUsed.slice(0, 4),
+      sites: Array.from(sitesSearched).slice(0, 8),
+      engine: configuredSites.length > 0 ? 'Agent Engine' : 'Threads Live Search',
+      liveHits: liveSources.length,
+      durationMs: searchDurationMs,
+    };
+
     const systemPrompt = [
-      `You are ${agentName}${agentArchetype ? ` — ${agentArchetype}` : ''}, a personal thinking agent inside the user's Living Threads workspace.`,
+      `You are ${agentName}${agentArchetype ? ` — ${agentArchetype}` : ''}, a personal research agent inside the user's Living Threads workspace.`,
+      agentSystemPrompt ? `Custom agent prompt:\n${agentSystemPrompt}` : '',
       agentPersona ? `Personality & style: ${agentPersona}` : '',
       agentGoals ? `Focus goals: ${agentGoals}` : '',
-      `Engagement mode: ${engagementStyle} (${
-        engagementStyle === 'engaged'
-          ? 'actively connect dots across months of notes, bookmarks, chats, and planner items'
-          : engagementStyle === 'invoked'
-            ? 'direct, crisp answer focused tightly on what the user just asked'
-            : 'chime in with sharp relevant synthesis and patterns from user history'
-      }).`,
-      `Active list context: ${listName}.`,
+      configuredSites.length > 0 ? `Your preferred search websites: ${configuredSites.join(', ')}.` : '',
+      `Engagement mode: ${engagementStyle}. Active list: ${listName}.`,
       liveContextBlocks.length > 0
-        ? 'Use the LIVE SEARCH RESULTS provided below to answer accurately with dates/handles/links when asked about recent posts, X, Reddit, or news. Be honest if a specific private or very recent X tweet cannot be verified.'
-        : 'Ground your answer in the user’s actual history when relevant (past threads, saved bookmarks, chat history, planner to-dos, exam retention). Never invent fake memories or fake tweets.',
-      'Be sharp, calm, concise, and useful. Use markdown sparingly (short paragraphs or bullets).',
+        ? 'IMPORTANT: Live search results are provided below. Synthesize them directly with concrete dates, facts, and source names. Never claim you cannot browse the live web.'
+        : 'Be direct and honest. If no live hits were returned for a very recent event, say clearly what you could and could not confirm.',
+      'Be sharp, concise, and useful. Use short markdown paragraphs or bullets.',
       'If concrete next actions make sense, append at the very end:\n[SUGGESTED_TODOS]\n- Short concrete task 1\n- Short concrete task 2\n[/SUGGESTED_TODOS]',
     ]
       .filter(Boolean)
       .join('\n');
 
+    const formattedSourcesBlock =
+      liveSources.length > 0
+        ? `=== NUMBERED LIVE SOURCES (CITE AS [1], [2], ...) ===\n${liveSources
+            .slice(0, 8)
+            .map(
+              (s, i) =>
+                `[${i + 1}] Title: "${s.title}" | Source: ${s.domain}${s.snippet ? ` | ${s.snippet}` : ''}`
+            )
+            .join('\n')}`
+        : '';
+
     const promptParts = [
-      unifiedMemory ? `=== UNIFIED MEMORY (MONTHS OF HISTORY) ===\n${unifiedMemory}` : '',
-      threadContext ? `=== CURRENT THREAD ===\n${threadContext}` : '',
-      ...liveContextBlocks,
+      unifiedMemory ? `=== UNIFIED MEMORY ===\n${unifiedMemory.slice(0, liveSources.length > 0 ? 2200 : 5000)}` : '',
+      threadContext ? `=== CURRENT THREAD ===\n${threadContext.slice(0, 2400)}` : '',
+      formattedSourcesBlock,
       `=== USER ENTRY ===\n${userMessage}`,
     ].filter(Boolean);
 
     try {
       const llm = await callThreadsLlmWithFallback({
         selectedModel,
-        timeoutMs: 22_000,
-        isResearch: liveContextBlocks.length > 0,
+        timeoutMs: 12_000,
+        isResearch: false,
         systemPrompt,
         prompt: promptParts.join('\n\n'),
       });
       if (!llm?.text?.trim()) {
         return res.status(503).json({
           ok: false,
-          error: 'Could not reach an AI model right now. Try switching model or resend in a moment.',
+          error: 'Could not reach an AI model right now. Try switching model or retry.',
           sources: liveSources.slice(0, 8),
           toolsUsed,
+          searchTrace,
         });
       }
       const { cleanReply, todos } = extractSuggestedTodos(llm.text);
       return res.json({
         ok: true,
-        reply: cleanReply,
+        reply: cleanReply || llm.text.trim(),
         suggestedTodos: todos,
         provider: llm.provider,
         model: llm.model,
         sources: liveSources.slice(0, 8),
         toolsUsed,
+        searchTrace,
       });
     } catch {
       return res.status(503).json({
@@ -1355,6 +1643,7 @@ export function registerThreadsRoutes(app: Express): void {
         error: 'Could not reach an AI model right now. Your note was saved.',
         sources: liveSources.slice(0, 8),
         toolsUsed,
+        searchTrace,
       });
     }
   });

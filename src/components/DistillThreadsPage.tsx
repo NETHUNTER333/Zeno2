@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowUp,
   Bookmark,
+  BookOpen,
   Calendar,
   Check,
   ChevronDown,
@@ -16,7 +16,6 @@ import {
   PlaySquare,
   Plus,
   Search,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -33,7 +32,6 @@ import {
   type DistillAgent,
   type EngagementStyle,
   type PlannerRepeat,
-  type SidecarBriefArtifact,
   type ThreadEntry,
   type ThreadReplySource,
 } from '@/lib/distillThreadsStore';
@@ -41,36 +39,27 @@ import { drawerSpring, EASE_OUT } from '@/lib/motion-tokens';
 import { onSavedItemsUpdated, SavedItemsStore, type SavedLibraryItem } from '@/lib/savedItemsStore';
 import { ChatThreadsSwitcher } from './ChatThreadsSwitcher';
 import { getPreferredDefaultModel, type ModelOption } from './GrokModelPicker';
-import { MathMarkdown } from './MathMarkdown';
 import { ThreadsDiscoverFeed, type DiscoverFeedItem } from './ThreadsDiscoverFeed';
 import { ThreadsOnboarding } from './ThreadsOnboarding';
-import { AgentQuestion } from './ui/agent-question';
 import { Badge } from './ui/badge';
-import { Bubble, BubbleContent, BubbleGroup } from './ui/bubble';
+import { Bubble, BubbleContent } from './ui/bubble';
 import { EmptyState } from './ui/empty-state';
-import { Spinner, Thinking } from './ui/loader';
+import { Thinking } from './ui/loader';
 import {
-  LiquidGlassPromptInput,
   type ComposerAttachmentItem,
   type PromptMenuMode,
 } from './ui/liquid-glass-prompt-input';
 import { Segmented } from './ui/segmented-control';
-import { Trace, TraceCollapsible, TraceLine } from './ui/trace';
 import { parseVideoUrl, type ThreadVideoSearchItem } from '@/lib/videoEmbeds';
+import { ThreadAgentAvatar } from './ThreadAgentAvatar';
 import { ThreadVideoPlayer } from './ThreadVideoPlayer';
 import { ThreadVideosView } from './ThreadVideosView';
 import { ThreadsReaderView, type ThreadsReaderTarget } from './ThreadsReaderView';
+import { StudyFeedView } from './studyFeed/StudyFeedView';
+import { DailyTop3ThreadCard } from './studyFeed/DailyTop3ThreadCard';
 
-type CenterMode = 'home' | 'list' | 'videos' | 'planner' | 'bookmarks' | 'chats';
+type CenterMode = 'home' | 'study' | 'list' | 'videos' | 'planner' | 'bookmarks' | 'chats';
 type PlannerFilter = 'today' | 'scheduled' | 'all' | 'completed';
-
-interface SidecarTab {
-  id: string;
-  kind: 'hub' | 'entry' | 'brief' | 'calendar';
-  title: string;
-  entryId?: string;
-  briefId?: string;
-}
 
 interface DistillThreadsPageProps {
   isDark: boolean;
@@ -186,28 +175,19 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
   const [discoverError, setDiscoverError] = useState<string | null>(null);
   const [discoverKeyLoaded, setDiscoverKeyLoaded] = useState<string>('');
   const [topicsModalOpen, setTopicsModalOpen] = useState(false);
+  const [topicMenuOpen, setTopicMenuOpen] = useState(false);
 
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
-  const [sidecarOpen, setSidecarOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1100 : true
-  );
-  const [sidecarTabs, setSidecarTabs] = useState<SidecarTab[]>([
-    { id: 'hub', kind: 'hub', title: 'Context' },
-  ]);
-  const [activeSidecarTabId, setActiveSidecarTabId] = useState<string>('hub');
-  const [sidecarSearch, setSidecarSearch] = useState('');
-  const [briefLoadingKind, setBriefLoadingKind] = useState<string | null>(null);
 
   const [composerText, setComposerText] = useState('');
   const [composerAgentId, setComposerAgentId] = useState<string>('auto');
   const [isSending, setIsSending] = useState(false);
   const [pendingEntryIds, setPendingEntryIds] = useState<Set<string>>(() => new Set());
+  const [entryErrors, setEntryErrors] = useState<Record<string, string>>({});
   const [isRecording, setIsRecording] = useState(false);
   const recognitionRef = useRef<any>(null);
   const monthPickerRef = useRef<HTMLDivElement>(null);
-
-  const [sidecarReplyText, setSidecarReplyText] = useState('');
-  const [sidecarReplyBusy, setSidecarReplyBusy] = useState(false);
+  const topicMenuRef = useRef<HTMLDivElement>(null);
 
   const [plannerFilter, setPlannerFilter] = useState<PlannerFilter>('today');
   const [newTodoTitle, setNewTodoTitle] = useState('');
@@ -232,6 +212,9 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
   const [agentDraftStyle, setAgentDraftStyle] = useState<EngagementStyle>('relevant');
   const [agentDraftTraits, setAgentDraftTraits] = useState('');
   const [agentDraftKeywords, setAgentDraftKeywords] = useState('');
+  const [agentDraftSystemPrompt, setAgentDraftSystemPrompt] = useState('');
+  const [agentDraftSearchWebsites, setAgentDraftSearchWebsites] = useState('');
+  const [agentDraftAutoSearch, setAgentDraftAutoSearch] = useState(true);
 
   const [createListOpen, setCreateListOpen] = useState(false);
   const [listDraftName, setListDraftName] = useState('');
@@ -270,6 +253,24 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
     window.addEventListener('mousedown', onOutside);
     return () => window.removeEventListener('mousedown', onOutside);
   }, [monthPickerOpen]);
+
+  useEffect(() => {
+    if (!topicMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (topicMenuRef.current && !topicMenuRef.current.contains(e.target as Node)) {
+        setTopicMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTopicMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [topicMenuOpen]);
 
   const setEntryPending = (entryId: string, pending: boolean) => {
     setPendingEntryIds((prev) => {
@@ -431,68 +432,9 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
     );
   }, [chatThreads, chatQuery]);
 
-  const sidecarSearchResults = useMemo(() => {
-    const q = sidecarSearch.trim().toLowerCase();
-    if (!q) return null;
-    return {
-      entries: state.entries
-        .filter((e) => e.text.toLowerCase().includes(q) || (e.link?.title || '').toLowerCase().includes(q))
-        .slice(0, 6),
-      bookmarks: bookmarks
-        .filter(
-          (b) =>
-            b.title.toLowerCase().includes(q) ||
-            b.url.toLowerCase().includes(q) ||
-            (b.text || '').toLowerCase().includes(q)
-        )
-        .slice(0, 6),
-      chats: chatThreads
-        .filter((c) => c.title.toLowerCase().includes(q) || (c.preview || '').toLowerCase().includes(q))
-        .slice(0, 6),
-    };
-  }, [sidecarSearch, state.entries, bookmarks, chatThreads]);
-
   const openEntryTab = (entry: ThreadEntry) => {
-    const id = `entry:${entry.id}`;
-    setSidecarTabs((prev) =>
-      prev.some((t) => t.id === id)
-        ? prev
-        : [...prev, { id, kind: 'entry', title: entry.link?.title || entry.text.slice(0, 24), entryId: entry.id }]
-    );
-    setActiveSidecarTabId(id);
-    setSidecarOpen(true);
-  };
-
-  const openBriefTab = (brief: SidecarBriefArtifact) => {
-    const id = `brief:${brief.id}`;
-    setSidecarTabs((prev) =>
-      prev.some((t) => t.id === id)
-        ? prev
-        : [...prev, { id, kind: 'brief', title: brief.title.slice(0, 24), briefId: brief.id }]
-    );
-    setActiveSidecarTabId(id);
-    setSidecarOpen(true);
-  };
-
-  const openCalendarTab = () => {
-    setSidecarTabs((prev) =>
-      prev.some((t) => t.id === 'calendar')
-        ? prev
-        : [...prev, { id: 'calendar', kind: 'calendar', title: 'Schedule' }]
-    );
-    setActiveSidecarTabId('calendar');
-    setSidecarOpen(true);
-  };
-
-  const closeSidecarTab = (id: string) => {
-    if (id === 'hub') return;
-    setSidecarTabs((prev) => {
-      const next = prev.filter((t) => t.id !== id);
-      if (activeSidecarTabId === id) {
-        setActiveSidecarTabId(next[next.length - 1]?.id || 'hub');
-      }
-      return next;
-    });
+    setLeftDrawerOpen(false);
+    openReaderForEntry(entry);
   };
 
   const handleSubmitEntry = async (
@@ -528,14 +470,11 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
     setEntryPending(created.id, true);
 
     if (centerMode === 'home') {
-      setActiveFeedTab('following');
-      setSelectedYear(new Date().getFullYear());
-      setSelectedMonth(new Date().getMonth());
+      setCenterMode('list');
+      setActiveListId(targetListId || 'ideas');
     } else if (centerMode !== 'list') {
-      setCenterMode('home');
-      setActiveFeedTab('following');
-      setSelectedYear(new Date().getFullYear());
-      setSelectedMonth(new Date().getMonth());
+      setCenterMode('list');
+      setActiveListId(targetListId || 'ideas');
     }
 
     try {
@@ -632,50 +571,141 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
         return;
       }
 
-      const res = await apiFetch('/api/threads/respond', {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agentName: chosenAgent.name,
-          agentArchetype: chosenAgent.archetype,
-          agentPersona: chosenAgent.persona,
-          agentGoals: chosenAgent.goals,
-          engagementStyle: chosenAgent.engagementStyle,
-          listName: targetListName,
-          userMessage: `${modePrefix}${raw}`,
-          unifiedMemory,
-          selectedModel: modelId,
-          forceSearch,
-        }),
+      await requestReplyForEntry({
+        entry: created,
+        agent: chosenAgent,
+        listName: targetListName,
+        userMessage: `${modePrefix}${raw}`,
+        unifiedMemory,
+        modelId,
+        forceSearch,
       });
-      const json = await safeReadJson(res);
-      if (json.ok && json.data?.reply) {
-        DistillThreadsStore.addReply(created.id, {
-          role: 'agent',
-          agentId: chosenAgent.id,
-          agentName: chosenAgent.name,
-          agentDotColor: '#a1a1aa',
-          modelName: json.data.model || activeModel.name,
-          text: json.data.reply,
-          suggestedTodos: Array.isArray(json.data.suggestedTodos) ? json.data.suggestedTodos : [],
-          sources: Array.isArray(json.data.sources) ? (json.data.sources as ThreadReplySource[]) : undefined,
-          toolsUsed: Array.isArray(json.data.toolsUsed) ? json.data.toolsUsed : undefined,
-        });
-      } else {
-        showNotice(json.error || 'Saved to timeline');
-      }
     } catch {
-      showNotice('Saved offline');
+      setEntryErrors((prev) => ({
+        ...prev,
+        [created.id]: 'Could not reach agent right now. Tap Retry to try again.',
+      }));
+      showNotice('Could not reach agent');
     } finally {
       setEntryPending(created.id, false);
       setIsSending(false);
     }
   };
 
+  const requestReplyForEntry = async (opts: {
+    entry: ThreadEntry;
+    agent: DistillAgent;
+    listName: string;
+    userMessage: string;
+    unifiedMemory: string;
+    modelId: string;
+    forceSearch?: boolean;
+  }) => {
+    const { entry, agent, listName, userMessage, unifiedMemory, modelId, forceSearch = false } = opts;
+    setEntryErrors((prev) => {
+      if (!prev[entry.id]) return prev;
+      const next = { ...prev };
+      delete next[entry.id];
+      return next;
+    });
+    const headers = await getAuthHeaders();
+    const payload = JSON.stringify({
+      agentName: agent.name,
+      agentArchetype: agent.archetype,
+      agentPersona: agent.persona,
+      agentGoals: agent.goals,
+      agentSystemPrompt: agent.systemPrompt || '',
+      searchWebsites: Array.isArray(agent.searchWebsites) ? agent.searchWebsites : [],
+      autoSearch: agent.autoSearch !== false,
+      engagementStyle: agent.engagementStyle,
+      listName,
+      userMessage: userMessage.slice(0, 3900),
+      unifiedMemory: unifiedMemory.slice(0, 13000),
+      selectedModel: modelId,
+      forceSearch,
+    });
+
+    let lastError = 'Could not get a reply. Tap Retry.';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 45_000);
+      try {
+        const res = await apiFetch('/api/threads/respond', {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: payload,
+          signal: controller.signal,
+        });
+        const json = await safeReadJson(res);
+        if (json.ok && typeof json.data?.reply === 'string' && json.data.reply.trim()) {
+          DistillThreadsStore.addReply(entry.id, {
+            role: 'agent',
+            agentId: agent.id,
+            agentName: agent.name,
+            agentDotColor: '#a1a1aa',
+            modelName: json.data.model || activeModel.name,
+            text: json.data.reply,
+            suggestedTodos: Array.isArray(json.data.suggestedTodos) ? json.data.suggestedTodos : [],
+            sources: Array.isArray(json.data.sources) ? (json.data.sources as ThreadReplySource[]) : undefined,
+            toolsUsed: Array.isArray(json.data.toolsUsed) ? json.data.toolsUsed : undefined,
+            searchTrace: json.data.searchTrace || undefined,
+          });
+          return;
+        }
+        lastError = json.error || `HTTP ${res.status || 503}`;
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 900));
+          continue;
+        }
+        break;
+      } catch (err: any) {
+        const isAbort = err?.name === 'AbortError';
+        lastError = isAbort
+          ? 'Request timed out. Tap Retry.'
+          : 'Network error. Tap Retry.';
+        if (!isAbort && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 900));
+          continue;
+        }
+        break;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    setEntryErrors((prev) => ({ ...prev, [entry.id]: lastError }));
+    showNotice(lastError);
+  };
+
+  const handleRetryEntry = async (entry: ThreadEntry) => {
+    if (pendingEntryIds.has(entry.id)) return;
+    const chosenAgent = pickRelevantAgent(entry.text, state.agents, entry.agentId);
+    const listName = listById.get(entry.listId)?.name || 'Ideas';
+    const modelId = activeModel.geminiModel || activeModel.id;
+    setEntryPending(entry.id, true);
+    try {
+      const unifiedMemory = DistillThreadsStore.buildUnifiedContext({
+        listId: entry.listId,
+        chatThreads,
+        savedItems: bookmarks,
+      });
+      await requestReplyForEntry({
+        entry,
+        agent: chosenAgent,
+        listName,
+        userMessage: entry.text,
+        unifiedMemory,
+        modelId,
+        forceSearch: false,
+      });
+    } finally {
+      setEntryPending(entry.id, false);
+    }
+  };
+
   const sendReplyTextToEntry = async (entry: ThreadEntry, rawText: string) => {
     const text = rawText.trim();
     if (!text) return;
-    setSidecarReplyBusy(true);
     setEntryPending(entry.id, true);
 
     DistillThreadsStore.addReply(entry.id, { role: 'user', text });
@@ -708,16 +738,19 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
           agentArchetype: ag.archetype,
           agentPersona: ag.persona,
           agentGoals: ag.goals,
+          agentSystemPrompt: ag.systemPrompt || '',
+          searchWebsites: Array.isArray(ag.searchWebsites) ? ag.searchWebsites : [],
+          autoSearch: ag.autoSearch !== false,
           engagementStyle: ag.engagementStyle,
           listName: listById.get(entry.listId)?.name || 'Everything',
-          userMessage: text,
-          threadContext,
-          unifiedMemory,
+          userMessage: text.slice(0, 3900),
+          threadContext: threadContext.slice(0, 9500),
+          unifiedMemory: unifiedMemory.slice(0, 13000),
           selectedModel: activeModel.geminiModel || activeModel.id,
         }),
       });
       const json = await safeReadJson(res);
-      if (json.ok && json.data?.reply) {
+      if (json.ok && typeof json.data?.reply === 'string' && json.data.reply.trim()) {
         DistillThreadsStore.addReply(entry.id, {
           role: 'agent',
           agentId: ag.id,
@@ -728,23 +761,20 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
           suggestedTodos: Array.isArray(json.data.suggestedTodos) ? json.data.suggestedTodos : [],
           sources: Array.isArray(json.data.sources) ? (json.data.sources as ThreadReplySource[]) : undefined,
           toolsUsed: Array.isArray(json.data.toolsUsed) ? json.data.toolsUsed : undefined,
+          searchTrace: json.data.searchTrace || undefined,
         });
       } else {
-        showNotice(json.error || 'Could not reach agent');
+        const msg = json.error || `HTTP ${res.status || 503}`;
+        setEntryErrors((prev) => ({ ...prev, [entry.id]: msg }));
+        showNotice(msg);
       }
     } catch {
-      showNotice('Reply saved');
+      const msg = 'Network error. Tap Retry.';
+      setEntryErrors((prev) => ({ ...prev, [entry.id]: msg }));
+      showNotice(msg);
     } finally {
       setEntryPending(entry.id, false);
-      setSidecarReplyBusy(false);
     }
-  };
-
-  const handleSidecarReply = async (entry: ThreadEntry) => {
-    const text = sidecarReplyText.trim();
-    if (!text || sidecarReplyBusy) return;
-    setSidecarReplyText('');
-    await sendReplyTextToEntry(entry, text);
   };
 
   const openReaderForDiscover = (item: DiscoverFeedItem) => {
@@ -853,7 +883,8 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
     };
     DistillThreadsStore.updateEntryLink(created.id, linkPayload);
     setEntryPending(created.id, true);
-    setActiveFeedTab('following');
+    setCenterMode('list');
+    setActiveListId(targetListId);
     openEntryTab({ ...created, link: linkPayload });
 
     try {
@@ -996,52 +1027,6 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
     }
   };
 
-  const handleRunSidecarBrief = async (kind: 'weekly_distill' | 'reading_review' | 'focus_next') => {
-    if (briefLoadingKind) return;
-    setBriefLoadingKind(kind);
-    const listId = centerMode === 'list' ? activeListId : 'everything';
-    const listName = listId === 'everything' ? 'Everything' : listById.get(listId)?.name || 'Everything';
-    const agentName = kind === 'reading_review' ? 'Archimedes' : 'Neo';
-    try {
-      const headers = await getAuthHeaders();
-      const unifiedMemory = DistillThreadsStore.buildUnifiedContext({
-        listId,
-        chatThreads,
-        savedItems: bookmarks,
-        maxChars: 17000,
-      });
-      const res = await apiFetch('/api/threads/sidecar-brief', {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          kind,
-          listName,
-          agentName,
-          unifiedMemory,
-          selectedModel: activeModel.geminiModel || activeModel.id,
-        }),
-      });
-      const json = await safeReadJson(res);
-      if (json.ok && json.data?.content) {
-        const artifact = DistillThreadsStore.addBrief({
-          kind,
-          title: json.data.title || `${kind.replace('_', ' ')} · ${listName}`,
-          listId,
-          agentName,
-          content: json.data.content,
-          suggestedTodos: Array.isArray(json.data.suggestedTodos) ? json.data.suggestedTodos : [],
-        });
-        openBriefTab(artifact);
-      } else {
-        showNotice(json.error || 'Could not generate brief');
-      }
-    } catch {
-      showNotice('Network error while generating brief');
-    } finally {
-      setBriefLoadingKind(null);
-    }
-  };
-
   const toggleVoiceDictation = () => {
     if (isRecording && recognitionRef.current) {
       try {
@@ -1083,6 +1068,9 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
       setAgentDraftStyle(agent.engagementStyle);
       setAgentDraftTraits((agent.traits || []).join(', '));
       setAgentDraftKeywords((agent.keywords || []).join(', '));
+      setAgentDraftSystemPrompt(agent.systemPrompt || '');
+      setAgentDraftSearchWebsites((agent.searchWebsites || []).join(', '));
+      setAgentDraftAutoSearch(agent.autoSearch !== false);
     } else {
       setEditingAgent(null);
       setCreatingAgent(true);
@@ -1093,6 +1081,9 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
       setAgentDraftStyle('relevant');
       setAgentDraftTraits('');
       setAgentDraftKeywords('');
+      setAgentDraftSystemPrompt('');
+      setAgentDraftSearchWebsites('reuters.com, apnews.com, news.ycombinator.com');
+      setAgentDraftAutoSearch(true);
     }
   };
 
@@ -1102,8 +1093,15 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
       id: editingAgent?.id,
       name: agentDraftName.trim(),
       archetype: agentDraftArchetype.trim() || 'Personal Agent',
-      persona: agentDraftPersona.trim() || 'Calm, concise, and grounded in your history.',
+      persona: agentDraftPersona.trim() || 'Calm, concise, and grounded in live sources.',
       goals: agentDraftGoals.trim(),
+      systemPrompt: agentDraftSystemPrompt.trim(),
+      searchWebsites: agentDraftSearchWebsites
+        .split(/[\n,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 12),
+      autoSearch: agentDraftAutoSearch,
       engagementStyle: agentDraftStyle,
       orbGradient: 'linear-gradient(135deg, #3f3f46 0%, #09090b 100%)',
       dotColor: '#d4d4d8',
@@ -1139,15 +1137,6 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
     ? 'bg-white text-zinc-950 hover:bg-zinc-200'
     : 'bg-zinc-900 text-white hover:bg-zinc-800';
 
-  const activeSidecarTab = sidecarTabs.find((t) => t.id === activeSidecarTabId) || sidecarTabs[0];
-  const activeTabEntry =
-    activeSidecarTab?.kind === 'entry'
-      ? state.entries.find((e) => e.id === activeSidecarTab.entryId)
-      : undefined;
-  const activeTabBrief =
-    activeSidecarTab?.kind === 'brief'
-      ? state.briefs.find((b) => b.id === activeSidecarTab.briefId)
-      : undefined;
   const activeListObj = listById.get(activeListId);
 
   const composerAgents = useMemo(
@@ -1285,6 +1274,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
       <nav className="space-y-0.5" aria-label="Threads navigation">
         {([
           { id: 'home', label: 'Feed', icon: Home, count: activeMonthCount },
+          { id: 'study', label: 'Study Feed', icon: BookOpen, count: 0 },
           { id: 'videos', label: 'Videos', icon: PlaySquare, count: videosCount },
           { id: 'planner', label: 'Planner', icon: ListTodo, count: openTodosCount },
           { id: 'bookmarks', label: 'Bookmarks', icon: Bookmark, count: bookmarks.length },
@@ -1319,7 +1309,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
       </nav>
 
       {/* Lists */}
-      <div>
+      <div className="flex-1 min-h-0">
         <div className="flex items-center justify-between px-3 mb-1.5">
           <span className={`text-[11px] font-bold uppercase tracking-[0.04em] ${muted}`}>Lists</span>
           <button
@@ -1332,8 +1322,8 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
             <Plus className="size-3.5" strokeWidth={2.4} />
           </button>
         </div>
-        <div className="space-y-0.5">
-          {state.lists.slice(0, 5).map((list) => {
+        <div className="space-y-0.5 pb-4">
+          {state.lists.map((list) => {
             const active = centerMode === 'list' && activeListId === list.id;
             return (
               <button
@@ -1353,606 +1343,6 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
             );
           })}
         </div>
-      </div>
-
-      {/* Agents (simplified) */}
-      <div className="flex-1 min-h-0">
-        <div className="flex items-center justify-between px-3 mb-1.5">
-          <span className={`text-[11px] font-bold uppercase tracking-[0.04em] ${muted}`}>Agents</span>
-          <button
-            type="button"
-            onClick={() => openAgentEditor()}
-            className={`size-6 rounded-full flex items-center justify-center cursor-pointer transition-colors ${subtleBtn}`}
-            title="New agent"
-            aria-label="New agent"
-          >
-            <Plus className="size-3.5" strokeWidth={2.4} />
-          </button>
-        </div>
-        <div className="space-y-0.5 pb-4">
-          {sidebarAgents.map((ag) => (
-            <button
-              key={ag.id}
-              type="button"
-              onClick={() => {
-                openAgentEditor(ag);
-                setLeftDrawerOpen(false);
-              }}
-              className={`w-full flex items-center gap-2.5 px-3 h-9 rounded-xl text-[13px] font-semibold transition-all duration-150 cursor-pointer active:scale-[0.98] ${subtleBtn}`}
-            >
-              <span
-                className={`size-5.5 rounded-full border inline-flex items-center justify-center text-[9.5px] font-bold shrink-0 ${monoTile}`}
-              >
-                {getAgentMonogram(ag.name)}
-              </span>
-              <span className="truncate">{ag.name}</span>
-            </button>
-          ))}
-          {(hiddenAgentsCount > 0 || showAllAgents) && (
-            <button
-              type="button"
-              onClick={() => setShowAllAgents((v) => !v)}
-              className={`w-full text-left px-3 py-1.5 rounded-xl text-[12px] font-semibold cursor-pointer ${muted} hover:opacity-100`}
-            >
-              {showAllAgents ? 'Show less' : `Show all (${state.agents.length})`}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderSidecarContent = () => (
-    <div className="flex flex-col h-full min-h-0">
-      {/* Sidecar Tab Bar */}
-      <div className={`flex items-center gap-1.5 px-4 h-14 border-b overflow-x-auto no-scrollbar ${borderLine}`}>
-        {sidecarTabs.map((tab) => {
-          const active = tab.id === activeSidecarTabId;
-          return (
-            <div
-              key={tab.id}
-              onClick={() => setActiveSidecarTabId(tab.id)}
-              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-semibold shrink-0 transition-colors cursor-pointer ${
-                active ? activeNav : subtleBtn
-              }`}
-            >
-              <span className="max-w-[120px] truncate">{tab.title}</span>
-              {tab.id !== 'hub' && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeSidecarTab(tab.id);
-                  }}
-                  className="opacity-60 hover:opacity-100 cursor-pointer"
-                  aria-label="Close tab"
-                >
-                  <X className="size-3.5" strokeWidth={2.2} />
-                </button>
-              )}
-            </div>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setSidecarOpen(false)}
-          className={`ml-auto size-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${subtleBtn}`}
-          aria-label="Close panel"
-        >
-          <X className="size-4" strokeWidth={2.2} />
-        </button>
-      </div>
-
-      {/* Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-5">
-        <AnimatePresence mode="wait" initial={false}>
-          {activeSidecarTab?.kind === 'hub' && (
-            <motion.div
-              key="hub"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0, transition: { duration: 0.18, ease: EASE_OUT } }}
-              exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }}
-              className="space-y-5"
-            >
-              {/* Search */}
-              <div className="relative">
-                <Search className={`size-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 ${muted}`} strokeWidth={2.1} />
-                <input
-                  type="text"
-                  value={sidecarSearch}
-                  onChange={(e) => setSidecarSearch(e.target.value)}
-                  placeholder="Search everything…"
-                  className={`w-full h-9 pl-9 pr-3.5 rounded-full border text-[13px] font-medium outline-none transition-colors ${
-                    isDark
-                      ? 'bg-[#111114] border-white/[0.1] text-white placeholder:text-zinc-500 focus:border-white/[0.25]'
-                      : 'bg-[#f4f4f5]/80 border-black/[0.06] text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:border-black/[0.2]'
-                  }`}
-                />
-              </div>
-
-              {sidecarSearchResults ? (
-                <div className="space-y-3 text-[12.5px]">
-                  {sidecarSearchResults.entries.length > 0 && (
-                    <div className="space-y-1">
-                      <div className={`text-[11px] font-medium px-0.5 ${muted}`}>Threads</div>
-                      {sidecarSearchResults.entries.map((e) => (
-                        <button
-                          key={e.id}
-                          type="button"
-                          onClick={() => openEntryTab(e)}
-                          className={`w-full text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${surfaceBg}`}
-                        >
-                          <div className="line-clamp-2">{e.text}</div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {sidecarSearchResults.bookmarks.length > 0 && (
-                    <div className="space-y-1">
-                      <div className={`text-[11px] font-medium px-0.5 ${muted}`}>Bookmarks</div>
-                      {sidecarSearchResults.bookmarks.map((b) => (
-                        <button
-                          key={b.id}
-                          type="button"
-                          onClick={() => openReaderForBookmark(b)}
-                          className={`w-full text-left block p-2.5 rounded-xl border cursor-pointer transition-colors ${surfaceBg}`}
-                        >
-                          <div className="font-medium truncate">{b.title}</div>
-                          <div className={`text-[11px] truncate ${muted}`}>{extractDomain(b.url)}</div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {sidecarSearchResults.chats.length > 0 && (
-                    <div className="space-y-1">
-                      <div className={`text-[11px] font-medium px-0.5 ${muted}`}>Chat history</div>
-                      {sidecarSearchResults.chats.map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => onOpenChatThread?.(c.id)}
-                          className={`w-full text-left p-2.5 rounded-xl border cursor-pointer ${surfaceBg}`}
-                        >
-                          <div className="font-medium truncate">{c.title}</div>
-                          {c.preview && <div className={`text-[11px] truncate ${muted}`}>{c.preview}</div>}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {sidecarSearchResults.entries.length === 0 &&
-                    sidecarSearchResults.bookmarks.length === 0 &&
-                    sidecarSearchResults.chats.length === 0 && (
-                      <EmptyState
-                        compact
-                        isDark={isDark}
-                        icon={Search}
-                        title="No matches"
-                        description={`Nothing matched “${sidecarSearch}”.`}
-                      />
-                    )}
-                </div>
-              ) : (
-                <>
-                  {/* Intelligence Actions */}
-                  <AgentQuestion
-                    isDark={isDark}
-                    title="Reviews & synthesis"
-                    subtitle="Run grounded briefs across your full history"
-                    actionIcon="arrow"
-                    options={[
-                      {
-                        id: 'weekly_distill',
-                        label: briefLoadingKind === 'weekly_distill' ? 'Generating weekly distill…' : 'Weekly distill',
-                        description: 'Themes, connections, open loops',
-                      },
-                      {
-                        id: 'reading_review',
-                        label: briefLoadingKind === 'reading_review' ? 'Generating reading review…' : 'Reading review',
-                        description: 'Synthesize saved URLs and bookmarks',
-                      },
-                      {
-                        id: 'focus_next',
-                        label: briefLoadingKind === 'focus_next' ? 'Finding next priorities…' : 'What should I focus on next?',
-                        description: 'Ranked moves for this list',
-                      },
-                      {
-                        id: 'calendar',
-                        label: 'Schedule',
-                        description: `${openTodosCount} open planner items`,
-                      },
-                    ]}
-                    onSelect={(opt) => {
-                      if (opt.id === 'calendar') {
-                        openCalendarTab();
-                      } else {
-                        void handleRunSidecarBrief(opt.id as 'weekly_distill' | 'reading_review' | 'focus_next');
-                      }
-                    }}
-                  />
-
-                  {briefLoadingKind && (
-                    <div className="px-1">
-                      <Thinking size="sm" isDark={isDark} words={['Reading memory', 'Connecting notes', 'Drafting brief']} />
-                    </div>
-                  )}
-
-                  {/* Recent briefs */}
-                  {state.briefs.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className={`text-[11px] font-medium px-0.5 ${muted}`}>Recent briefs</div>
-                      {state.briefs.slice(0, 6).map((b) => (
-                        <button
-                          key={b.id}
-                          type="button"
-                          onClick={() => openBriefTab(b)}
-                          className={`w-full text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${surfaceBg} ${
-                            isDark ? 'hover:bg-white/[0.04]' : 'hover:bg-zinc-100'
-                          }`}
-                        >
-                          <div className="text-[12.5px] font-medium truncate">{b.title}</div>
-                          <div className={`text-[11px] mt-0.5 tabular-nums ${muted}`}>
-                            {b.agentName} · {formatDateShort(b.createdAt)}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Memory Trace */}
-                  <div className={`pt-3 border-t ${borderLine}`}>
-                    <Trace>
-                      <TraceCollapsible
-                        defaultOpen
-                        label="Active memory context"
-                        meta={`${state.entries.length + bookmarks.length + chatThreads.length} items`}
-                      >
-                        <TraceLine title="Living threads" meta={`${state.entries.length}`} />
-                        <TraceLine title="Saved bookmarks" meta={`${bookmarks.length}`} />
-                        <TraceLine title="Chat conversations" meta={`${chatThreads.length}`} />
-                        <TraceLine title="Open planner tasks" meta={`${openTodosCount}`} />
-                        <TraceLine title="Configured agents" meta={`${state.agents.length}`} />
-                      </TraceCollapsible>
-                    </Trace>
-                  </div>
-                </>
-              )}
-            </motion.div>
-          )}
-
-          {activeSidecarTab?.kind === 'entry' && activeTabEntry && (
-            <motion.div
-              key={activeSidecarTab.id}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0, transition: { duration: 0.16, ease: EASE_OUT } }}
-              exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
-              className="space-y-4"
-            >
-              {/* Root post */}
-              <div className={`p-4 rounded-[26px] border space-y-2.5 ${surfaceBg}`}>
-                <div className={`flex items-center justify-between text-[11px] font-semibold tabular-nums ${muted}`}>
-                  <span>
-                    {formatDateShort(activeTabEntry.createdAt)} · {formatTimeShort(activeTabEntry.createdAt)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      DistillThreadsStore.deleteEntry(activeTabEntry.id);
-                      closeSidecarTab(activeSidecarTab.id);
-                    }}
-                    className={`hover:underline inline-flex items-center gap-1 cursor-pointer ${muted}`}
-                  >
-                    <Trash2 className="size-3" /> Delete
-                  </button>
-                </div>
-                <p className="text-[13.5px] font-medium leading-relaxed whitespace-pre-wrap">
-                  {activeTabEntry.text}
-                </p>
-                {activeTabEntry.link && (() => {
-                  const sideVid = activeTabEntry.link.video || parseVideoUrl(activeTabEntry.link.url);
-                  if (sideVid) {
-                    return (
-                      <ThreadVideoPlayer
-                        url={activeTabEntry.link.url}
-                        title={activeTabEntry.link.title}
-                        thumbnailUrl={activeTabEntry.link.image}
-                        video={activeTabEntry.link.video}
-                        isDark={isDark}
-                        autoExpand
-                        onBookmark={() => {
-                          void SavedItemsStore.saveItem({
-                            title: activeTabEntry.link!.title,
-                            url: activeTabEntry.link!.url,
-                            text: activeTabEntry.link!.summary || activeTabEntry.text,
-                            thumbnail: activeTabEntry.link!.image,
-                            tags: ['video', 'threads'],
-                          });
-                          showNotice('Saved video to Bookmarks');
-                        }}
-                      />
-                    );
-                  }
-                  return (
-                    <a
-                      href={activeTabEntry.link.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`block p-3 rounded-2xl border text-[12px] transition-colors ${elevatedBg}`}
-                    >
-                      <div className="font-semibold flex items-center gap-1">
-                        <span className="truncate">{activeTabEntry.link.title}</span>
-                        <ExternalLink className="size-3 opacity-55 shrink-0" />
-                      </div>
-                      <div className={`text-[11px] ${muted}`}>{activeTabEntry.link.domain}</div>
-                    </a>
-                  );
-                })()}
-              </div>
-
-              {/* Replies: shadcn Bubble + Reddit-style hairline nested thread connectors */}
-              <BubbleGroup className="gap-3.5">
-                {activeTabEntry.replies.map((r) => {
-                  if (r.role === 'user') {
-                    return (
-                      <Bubble key={r.id} align="end" variant="default" className="max-w-[88%]">
-                        <BubbleContent
-                          className={`rounded-[22px] rounded-br-md px-3.5 py-2.5 text-[13px] font-medium leading-relaxed ${
-                            isDark
-                              ? 'bg-white text-zinc-950'
-                              : 'bg-zinc-950 text-white'
-                          }`}
-                        >
-                          {r.text}
-                        </BubbleContent>
-                        <span className={`self-end text-[10px] font-medium tabular-nums pr-1 ${muted}`}>
-                          You · {formatTimeShort(r.createdAt)}
-                        </span>
-                      </Bubble>
-                    );
-                  }
-
-                  return (
-                    <div key={r.id} className="flex gap-2.5 items-stretch">
-                      {/* Reddit-style subtle vertical hairline rail */}
-                      <div className="flex flex-col items-center shrink-0">
-                        <span
-                          className={`size-6 rounded-full border inline-flex items-center justify-center text-[9.5px] font-bold shrink-0 ${monoTile}`}
-                        >
-                          {getAgentMonogram(r.agentName || 'A')}
-                        </span>
-                        <div
-                          className={`w-px flex-1 mt-1.5 rounded-full ${
-                            isDark ? 'bg-white/[0.11]' : 'bg-black/[0.09]'
-                          }`}
-                        />
-                      </div>
-
-                      <div className="min-w-0 flex-1 space-y-1.5 pb-1">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                          <span className="font-bold">{r.agentName || 'Agent'}</span>
-                          {r.modelName && (
-                            <span className={`text-[10.5px] font-medium truncate max-w-[120px] ${muted}`}>
-                              · {r.modelName.replace(/\s+(Flash|Free|Pro|Max|VL)$/i, '')}
-                            </span>
-                          )}
-                          <span className={`text-[10.5px] tabular-nums ${muted}`}>
-                            · {formatTimeShort(r.createdAt)}
-                          </span>
-                        </div>
-
-                        {r.toolsUsed && r.toolsUsed.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 pb-0.5">
-                            {r.toolsUsed.map((t, ti) => (
-                              <span
-                                key={`${r.id}-tool-${ti}`}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${
-                                  isDark
-                                    ? 'bg-white/[0.05] border-white/[0.1] text-zinc-300'
-                                    : 'bg-zinc-100 border-black/[0.06] text-zinc-600'
-                                }`}
-                              >
-                                <Search className="size-2.5 opacity-70" strokeWidth={2.3} />
-                                {t.label} ({t.count})
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        <Bubble align="start" variant="muted" className="max-w-full w-full">
-                          <BubbleContent
-                            className={`w-full rounded-[22px] rounded-tl-md border px-3.5 py-2.5 text-[13px] ${
-                              isDark
-                                ? 'bg-[#141418] border-white/[0.09] text-zinc-100'
-                                : 'bg-zinc-100/80 border-black/[0.06] text-zinc-900'
-                            }`}
-                          >
-                            <div className="prose prose-sm max-w-none dark:prose-invert">
-                              <MathMarkdown content={r.text} isDark={isDark} />
-                            </div>
-                          </BubbleContent>
-                        </Bubble>
-
-                        {r.sources && r.sources.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {r.sources.slice(0, 6).map((src, si) => (
-                              <a
-                                key={`${r.id}-src-${si}`}
-                                href={src.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className={`inline-flex items-center gap-1.5 max-w-[200px] h-6.5 px-2.5 rounded-full border text-[10.5px] font-semibold transition-colors ${
-                                  isDark
-                                    ? 'bg-white/[0.05] border-white/[0.1] text-zinc-200 hover:bg-white/[0.1]'
-                                    : 'bg-white border-black/[0.08] text-zinc-700 hover:bg-zinc-100'
-                                }`}
-                                title={src.title}
-                              >
-                                <span className="truncate">{src.domain || src.title}</span>
-                                <ExternalLink className="size-2.5 shrink-0 opacity-55" />
-                              </a>
-                            ))}
-                          </div>
-                        )}
-
-                        {r.suggestedTodos && r.suggestedTodos.length > 0 && (
-                          <AgentQuestion
-                            isDark={isDark}
-                            className="mt-2"
-                            title="Suggested actions"
-                            options={r.suggestedTodos.map((t, i) => ({ id: `${r.id}-${i}`, label: t }))}
-                            onSelect={(opt) => {
-                              DistillThreadsStore.addTodo({
-                                title: opt.label,
-                                listId: activeTabEntry.listId,
-                                dueDate: todayIso(),
-                                sourceEntryId: activeTabEntry.id,
-                              });
-                              showNotice('Added to Planner');
-                            }}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {(sidecarReplyBusy || pendingEntryIds.has(activeTabEntry.id)) && (
-                  <div className="flex gap-2.5 items-center pt-1">
-                    <span
-                      className={`size-6 rounded-full border inline-flex items-center justify-center text-[9.5px] font-bold shrink-0 ${monoTile}`}
-                    >
-                      {getAgentMonogram(agentById.get(activeTabEntry.agentId)?.name || 'N')}
-                    </span>
-                    <Bubble align="start" variant="muted">
-                      <BubbleContent
-                        className={`rounded-[20px] rounded-tl-md border px-3.5 py-2 ${
-                          isDark
-                            ? 'bg-[#141418] border-white/[0.09]'
-                            : 'bg-zinc-100/80 border-black/[0.06]'
-                        }`}
-                      >
-                        <Thinking
-                          size="sm"
-                          isDark={isDark}
-                          words={['Searching X', 'Checking Reddit', 'Thinking', `Writing · ${activeModel.name.split(' ')[0]}`]}
-                        />
-                      </BubbleContent>
-                    </Bubble>
-                  </div>
-                )}
-              </BubbleGroup>
-
-              {/* Inline rounded follow-up */}
-              <div className={`flex items-end gap-2 p-2 pl-3 rounded-[24px] border ${elevatedBg}`}>
-                <textarea
-                  rows={2}
-                  value={sidecarReplyText}
-                  onChange={(e) => setSidecarReplyText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleSidecarReply(activeTabEntry);
-                    }
-                  }}
-                  placeholder="Reply to this thread…"
-                  className="flex-1 bg-transparent outline-none text-[13px] font-medium resize-none py-1"
-                />
-                <button
-                  type="button"
-                  disabled={!sidecarReplyText.trim() || sidecarReplyBusy}
-                  onClick={() => void handleSidecarReply(activeTabEntry)}
-                  className={`size-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-30 transition-all active:scale-[0.95] ${primaryBtn}`}
-                  aria-label="Send reply"
-                >
-                  {sidecarReplyBusy ? <Spinner size="sm" /> : <ArrowUp className="size-3.5" strokeWidth={2.4} />}
-                </button>
-              </div>
-            </motion.div>
-          )}
-
-          {activeSidecarTab?.kind === 'brief' && activeTabBrief && (
-            <motion.div
-              key={activeSidecarTab.id}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0, transition: { duration: 0.16, ease: EASE_OUT } }}
-              exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
-              className="space-y-3"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-[14px] font-semibold tracking-[-0.015em]">{activeTabBrief.title}</div>
-                  <div className={`text-[11px] mt-0.5 tabular-nums ${muted}`}>
-                    {activeTabBrief.agentName} · {formatDateShort(activeTabBrief.createdAt)}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    DistillThreadsStore.deleteBrief(activeTabBrief.id);
-                    closeSidecarTab(activeSidecarTab.id);
-                  }}
-                  className={`text-[11.5px] hover:underline cursor-pointer ${muted}`}
-                >
-                  Delete
-                </button>
-              </div>
-              <div className={`p-3.5 rounded-xl border text-[13px] ${surfaceBg}`}>
-                <div className="prose prose-sm max-w-none dark:prose-invert">
-                  <MathMarkdown content={activeTabBrief.content} isDark={isDark} />
-                </div>
-              </div>
-              {activeTabBrief.suggestedTodos && activeTabBrief.suggestedTodos.length > 0 && (
-                <AgentQuestion
-                  isDark={isDark}
-                  title="Commit to Planner"
-                  options={activeTabBrief.suggestedTodos.map((t, i) => ({ id: `${activeTabBrief.id}-${i}`, label: t }))}
-                  onSelect={(opt) => {
-                    DistillThreadsStore.addTodo({
-                      title: opt.label,
-                      dueDate: todayIso(),
-                      listId: activeTabBrief.listId === 'everything' ? undefined : activeTabBrief.listId,
-                    });
-                    showNotice('Added to Planner');
-                  }}
-                />
-              )}
-            </motion.div>
-          )}
-
-          {activeSidecarTab?.kind === 'calendar' && (
-            <motion.div
-              key="calendar"
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0, transition: { duration: 0.16, ease: EASE_OUT } }}
-              exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
-              className="space-y-3"
-            >
-              <div className="text-[13.5px] font-semibold">Scheduled commitments</div>
-              {state.todos.filter((t) => !t.completed && (t.dueDate || t.repeat !== 'none')).length === 0 ? (
-                <EmptyState
-                  compact
-                  isDark={isDark}
-                  icon={Calendar}
-                  title="No scheduled items"
-                  description="Tasks with due dates or repeats appear here."
-                />
-              ) : (
-                <div className="space-y-2">
-                  {state.todos
-                    .filter((t) => !t.completed && (t.dueDate || t.repeat !== 'none'))
-                    .map((t) => (
-                      <div key={t.id} className={`p-3 rounded-xl border text-[12.5px] ${surfaceBg}`}>
-                        <div className="font-medium">{t.title}</div>
-                        <div className={`text-[11px] mt-0.5 tabular-nums ${muted}`}>
-                          {t.dueDate || 'Unscheduled'}
-                          {t.repeat !== 'none' ? ` · repeats ${t.repeat}` : ''}
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
     </div>
   );
@@ -2007,40 +1397,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
           />
         </div>
 
-        <div className="flex items-center shrink-0">
-          <button
-            type="button"
-            onClick={() => setSidecarOpen((v) => !v)}
-            className={`size-8.5 p-2 rounded-full border flex items-center justify-center cursor-pointer shrink-0 transition-colors active:scale-[0.95] ${
-              isDark
-                ? 'bg-[#09090b] hover:bg-white/[0.07] border-white/[0.12] text-neutral-200'
-                : 'bg-white hover:bg-black/[0.04] border-black/[0.1] text-neutral-900'
-            }`}
-            title={sidecarOpen ? 'Hide context panel' : 'Show context panel'}
-            aria-label={sidecarOpen ? 'Hide context panel' : 'Show context panel'}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.65"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="w-3.5 h-3.5 opacity-85"
-              aria-hidden="true"
-            >
-              <rect x="3" y="3" width="18" height="18" rx="4.5" />
-              <path d="M14.5 3v18" />
-              <path d="M16.5 8H18" />
-              <path d="M16.5 11.5H18" />
-              {sidecarOpen ? (
-                <path d="M8.5 9.5 11 12l-2.5 2.5" />
-              ) : (
-                <path d="M10.5 9.5 8 12l2.5 2.5" />
-              )}
-            </svg>
-          </button>
-        </div>
+        <div className="size-8.5 shrink-0" aria-hidden="true" />
       </header>
 
       {/* Body */}
@@ -2067,61 +1424,151 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
             )}
           </AnimatePresence>
 
-          {/* X-style scrollable topic tabs bar (no bottom nav bar) */}
+          {/* Clean scrollable topic tabs bar with compact overflow menu */}
           {centerMode === 'home' && (
-            <div
-              className={`shrink-0 border-b flex items-center gap-0.5 px-3 sm:px-6 overflow-x-auto no-scrollbar ${borderLine}`}
-              role="tablist"
-              aria-label="Feed topics"
-            >
-              {(['for-you', 'following', ...state.selectedTopics] as string[]).map((tabKey) => {
-                const isActive = activeFeedTab === tabKey;
-                const label = getTopicLabel(tabKey);
-                return (
-                  <button
-                    key={tabKey}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => setActiveFeedTab(tabKey)}
-                    className={`relative shrink-0 px-3.5 h-11 flex items-center justify-center text-[13.5px] tracking-[-0.01em] cursor-pointer transition-colors whitespace-nowrap ${
-                      isActive
-                        ? isDark
-                          ? 'text-white font-bold'
-                          : 'text-zinc-950 font-bold'
-                        : isDark
-                          ? 'text-zinc-400 font-semibold hover:text-zinc-200'
-                          : 'text-zinc-500 font-semibold hover:text-zinc-900'
-                    }`}
-                  >
-                    <span>{label}</span>
-                    {isActive && (
-                      <motion.span
-                        layoutId="threads-topic-underline"
-                        transition={{ duration: 0.2, ease: EASE_OUT }}
-                        className={`absolute bottom-0 left-3 right-3 h-[3px] rounded-full ${
-                          isDark ? 'bg-white' : 'bg-zinc-950'
+            <div className={`shrink-0 border-b flex items-center gap-1 pl-3 pr-2.5 sm:px-6 relative z-20 ${borderLine}`}>
+              <div className="relative flex-1 min-w-0">
+                <div
+                  className="flex items-center gap-0.5 overflow-x-auto no-scrollbar pr-6"
+                  role="tablist"
+                  aria-label="Feed topics"
+                >
+                  {(['for-you', ...state.selectedTopics] as string[]).map((tabKey) => {
+                    const isActive = activeFeedTab === tabKey;
+                    const label = getTopicLabel(tabKey);
+                    return (
+                      <button
+                        key={tabKey}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setActiveFeedTab(tabKey)}
+                        className={`relative shrink-0 px-3 h-11 flex items-center justify-center text-[13.5px] tracking-[-0.01em] cursor-pointer transition-colors whitespace-nowrap ${
+                          isActive
+                            ? isDark
+                              ? 'text-white font-bold'
+                              : 'text-zinc-950 font-bold'
+                            : isDark
+                              ? 'text-zinc-400 font-semibold hover:text-zinc-200'
+                              : 'text-zinc-500 font-semibold hover:text-zinc-900'
                         }`}
-                      />
-                    )}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setTopicsModalOpen(true)}
-                aria-label="Customize feed topics"
-                title="Customize feed topics"
-                className={`ml-auto shrink-0 size-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${subtleBtn}`}
-              >
-                <Plus className="size-4" strokeWidth={2.2} />
-              </button>
+                      >
+                        <span>{label}</span>
+                        {isActive && (
+                          <motion.span
+                            layoutId="threads-topic-underline"
+                            transition={{ duration: 0.2, ease: EASE_OUT }}
+                            className={`absolute bottom-0 left-3 right-3 h-[2.5px] rounded-full ${
+                              isDark ? 'bg-white' : 'bg-zinc-950'
+                            }`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l ${
+                    isDark ? 'from-[#000000] to-transparent' : 'from-white to-transparent'
+                  }`}
+                />
+              </div>
+
+              <div ref={topicMenuRef} className="relative shrink-0 flex items-center">
+                <button
+                  type="button"
+                  onClick={() => setTopicMenuOpen((v) => !v)}
+                  aria-label="Feed options and topics"
+                  aria-haspopup="menu"
+                  aria-expanded={topicMenuOpen}
+                  title="Topics & views"
+                  className={`shrink-0 size-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                    topicMenuOpen
+                      ? isDark
+                        ? 'bg-white/[0.12] text-white'
+                        : 'bg-zinc-900/[0.08] text-zinc-950'
+                      : subtleBtn
+                  }`}
+                >
+                  <Plus
+                    className={`size-4 transition-transform duration-150 ${topicMenuOpen ? 'rotate-45' : ''}`}
+                    strokeWidth={2.2}
+                  />
+                </button>
+
+                <AnimatePresence>
+                  {topicMenuOpen && (
+                    <motion.div
+                      role="menu"
+                      initial={{ opacity: 0, y: -4, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.14, ease: EASE_OUT } }}
+                      exit={{ opacity: 0, y: -4, scale: 0.97, transition: { duration: 0.1 } }}
+                      className={`absolute right-0 top-10 w-48 rounded-xl border p-1.5 shadow-lg z-40 ${
+                        isDark
+                          ? 'bg-[#141418] border-white/[0.12] text-zinc-100'
+                          : 'bg-white border-black/[0.09] text-zinc-900'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setTopicMenuOpen(false);
+                          setTopicsModalOpen(true);
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 h-9 rounded-lg text-[13px] font-medium cursor-pointer transition-colors ${subtleBtn}`}
+                      >
+                        <Plus className="size-3.5 shrink-0 opacity-80" strokeWidth={2.2} />
+                        <span className="truncate">Customize topics</span>
+                      </button>
+                      <div className={`my-1 border-t ${borderLine}`} />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setTopicMenuOpen(false);
+                          setCenterMode('study');
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 h-9 rounded-lg text-[13px] font-medium cursor-pointer transition-colors ${subtleBtn}`}
+                      >
+                        <BookOpen className="size-3.5 shrink-0 opacity-80" strokeWidth={2.1} />
+                        <span className="truncate">Study Feed</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setTopicMenuOpen(false);
+                          setCenterMode('videos');
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 h-9 rounded-lg text-[13px] font-medium cursor-pointer transition-colors ${subtleBtn}`}
+                      >
+                        <PlaySquare className="size-3.5 shrink-0 opacity-80" strokeWidth={2.1} />
+                        <span className="truncate">Videos</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setTopicMenuOpen(false);
+                          setCenterMode('planner');
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 h-9 rounded-lg text-[13px] font-medium cursor-pointer transition-colors ${subtleBtn}`}
+                      >
+                        <ListTodo className="size-3.5 shrink-0 opacity-80" strokeWidth={2.1} />
+                        <span className="truncate">Planner</span>
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
           )}
 
-          <div className="flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 lg:px-10 pt-5 pb-28 sm:pb-32">
+          <div className="flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 lg:px-10 pt-5 pb-6 sm:pb-8">
             <AnimatePresence mode="wait" initial={false}>
-              {centerMode === 'home' && activeFeedTab !== 'following' && (
+              {centerMode === 'home' && (
                 <motion.div
                   key={`discover-${activeFeedTab}-${state.onboardingDone ? 'ready' : 'onboard'}`}
                   initial={{ opacity: 0, y: 6 }}
@@ -2141,7 +1588,29 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                       }}
                     />
                   ) : (
-                    <ThreadsDiscoverFeed
+                    <div className="space-y-4">
+                      {activeFeedTab === 'for-you' && (
+                        <DailyTop3ThreadCard
+                          isDark={isDark}
+                          onNotice={showNotice}
+                          onDiscuss={(title, url, context) =>
+                            void handleDiscussDiscoverItem(
+                              {
+                                id: `top3-${Date.now()}`,
+                                platform: 'rss',
+                                platformLabel: 'Daily Top 3',
+                                topic: 'tech',
+                                title,
+                                snippet: context,
+                                url,
+                                domain: extractDomain(url),
+                              },
+                              context
+                            )
+                          }
+                        />
+                      )}
+                      <ThreadsDiscoverFeed
                       items={discoverItems}
                       loading={discoverLoading}
                       error={discoverError}
@@ -2172,39 +1641,76 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                       onBookmark={handleBookmarkDiscoverItem}
                       onDownloaded={(msg) => showNotice(msg)}
                     />
+                    </div>
                   )}
                 </motion.div>
               )}
 
-              {((centerMode === 'home' && activeFeedTab === 'following') || centerMode === 'list') && (
+              {centerMode === 'study' && (
                 <motion.div
-                  key={centerMode === 'home' ? `following-${activeMonthKey}` : `list-${activeListId}`}
+                  key="study-feed"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: EASE_OUT } }}
+                  exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+                >
+                  <div className="max-w-2xl mx-auto mb-3">
+                    <button
+                      type="button"
+                      onClick={() => setCenterMode('home')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-[13px] font-medium cursor-pointer transition-colors ${subtleBtn}`}
+                    >
+                      <ChevronLeft className="size-4" strokeWidth={2} />
+                      <span>Back to Feed</span>
+                    </button>
+                  </div>
+                  <StudyFeedView
+                    isDark={isDark}
+                    onNotice={showNotice}
+                    onReadArticle={(item) =>
+                      openReaderForDiscover({
+                        id: `study-${item.url}`,
+                        platform: 'rss',
+                        platformLabel: item.domain,
+                        topic: 'study',
+                        title: item.title,
+                        snippet: item.snippet,
+                        url: item.url,
+                        domain: item.domain,
+                      })
+                    }
+                    onDiscuss={(title, url, context) =>
+                      void handleDiscussDiscoverItem(
+                        {
+                          id: `study-discuss-${Date.now()}`,
+                          platform: 'rss',
+                          platformLabel: 'Study Feed',
+                          topic: 'study',
+                          title,
+                          snippet: context,
+                          url: url || 'https://en.wikipedia.org/wiki/Active_recall',
+                          domain: url ? extractDomain(url) : 'study-feed',
+                        },
+                        context
+                      )
+                    }
+                  />
+                </motion.div>
+              )}
+
+              {centerMode === 'list' && (
+                <motion.div
+                  key={`list-${activeListId}`}
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: EASE_OUT } }}
                   exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
                   className="max-w-2xl mx-auto pb-8"
                 >
                   {centerMode === 'list' && activeListObj && (
-                    <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
-                      <div>
-                        <h1 className="text-xl font-bold tracking-[-0.025em]">{activeListObj.name}</h1>
-                        {activeListObj.description && (
-                          <p className={`text-[13px] mt-1 ${muted}`}>{activeListObj.description}</p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleRunSidecarBrief('focus_next')}
-                        disabled={Boolean(briefLoadingKind)}
-                        className={`inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-full border text-[12px] font-bold cursor-pointer transition-colors disabled:opacity-50 ${elevatedBg} ${subtleBtn}`}
-                      >
-                        {briefLoadingKind === 'focus_next' ? (
-                          <Spinner size="sm" />
-                        ) : (
-                          <Sparkles className="size-3.5 opacity-75" strokeWidth={2} />
-                        )}
-                        Focus next
-                      </button>
+                    <div className="mb-6">
+                      <h1 className="text-xl font-bold tracking-[-0.025em]">{activeListObj.name}</h1>
+                      {activeListObj.description && (
+                        <p className={`text-[13px] mt-1 ${muted}`}>{activeListObj.description}</p>
+                      )}
                     </div>
                   )}
 
@@ -2212,12 +1718,8 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                     <EmptyState
                       isDark={isDark}
                       icon={GalleryVerticalEnd}
-                      title={
-                        centerMode === 'home'
-                          ? `Nothing in ${MONTH_NAMES[selectedMonth]} ${selectedYear} yet`
-                          : `${activeListObj?.name || 'List'} is empty`
-                      }
-                      description="Capture a thought below, paste any URL or video link, or ask about latest X and Reddit posts."
+                      title={`${activeListObj?.name || 'List'} is empty`}
+                      description="Discuss any post from For you to save threads and notes into this list."
                       action={{
                         label: 'Explore For you',
                         onClick: () => {
@@ -2259,7 +1761,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                                     y: 0,
                                     transition: { duration: 0.2, delay: Math.min(idx * 0.025, 0.14), ease: EASE_OUT },
                                   }}
-                                  onClick={() => openReaderForEntry(entry)}
+                                  onClick={() => openEntryTab(entry)}
                                   className={`rounded-[28px] border p-4 sm:p-5 flex flex-col justify-between min-h-[176px] cursor-pointer transition-colors duration-150 ${
                                     isWide ? 'col-span-2' : 'col-span-2 min-[430px]:col-span-1'
                                   } ${surfaceBg} ${
@@ -2271,11 +1773,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                                   <div>
                                     <div className="flex items-center justify-between gap-2">
                                       <div className="flex items-center gap-2 min-w-0">
-                                        <span
-                                          className={`size-6 rounded-full border inline-flex items-center justify-center text-[9.5px] font-bold shrink-0 ${monoTile}`}
-                                        >
-                                          {getAgentMonogram(ag?.name || 'Neo')}
-                                        </span>
+                                        <ThreadAgentAvatar name={ag?.name || 'Neo'} size={24} />
                                         <div className="flex items-center gap-1 min-w-0 text-[11.5px]">
                                           <span className={isDark ? 'text-white font-bold truncate' : 'text-zinc-950 font-bold truncate'}>
                                             {ag?.name || 'Neo'}
@@ -2375,14 +1873,38 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                                             size="sm"
                                             isDark={isDark}
                                             words={[
-                                              'Searching X',
-                                              'Checking Reddit',
-                                              'Thinking',
+                                              ag?.searchWebsites && ag.searchWebsites.length > 0
+                                                ? `Searching ${ag.searchWebsites.slice(0, 2).join(', ')}`
+                                                : 'Searching news & web',
+                                              'Checking sources',
                                               `Writing · ${activeModel.name.split(' ')[0]}`,
                                             ]}
                                           />
                                         </BubbleContent>
                                       </Bubble>
+                                    </div>
+                                  )}
+
+                                  {/* Empty / Failed reply state with Retry */}
+                                  {!isEntryPending && !lastAgentReply && (
+                                    <div className="mt-3.5 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2">
+                                      <span className={`text-[11.5px] truncate ${muted}`}>
+                                        {entryErrors[entry.id] || `No reply from ${ag?.name || 'agent'} yet`}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          void handleRetryEntry(entry);
+                                        }}
+                                        className={`h-7 px-3 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                                          isDark
+                                            ? 'bg-white text-zinc-950 hover:bg-zinc-200'
+                                            : 'bg-zinc-950 text-white hover:bg-zinc-800'
+                                        }`}
+                                      >
+                                        {entryErrors[entry.id] ? 'Retry' : `Ask ${ag?.name || 'agent'}`}
+                                      </button>
                                     </div>
                                   )}
 
@@ -2403,12 +1925,20 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                                           {lastAgentReply.text.replace(/[#*`]/g, '')}
                                         </BubbleContent>
                                       </Bubble>
+                                      {lastAgentReply.searchTrace?.queries?.[0] && (
+                                        <div className={`mt-1.5 px-1 text-[10.5px] truncate ${muted}`}>
+                                          Searched “{lastAgentReply.searchTrace.queries[0]}”
+                                          {lastAgentReply.searchTrace.sites.length > 0
+                                            ? ` · ${lastAgentReply.searchTrace.sites.slice(0, 3).join(', ')}`
+                                            : ''}
+                                        </div>
+                                      )}
                                       <div
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           openEntryTab(entry);
                                         }}
-                                        className={`flex items-center justify-between mt-2 px-1 text-[11px] font-semibold tabular-nums hover:underline ${muted}`}
+                                        className={`flex items-center justify-between mt-1.5 px-1 text-[11px] font-semibold tabular-nums hover:underline ${muted}`}
                                       >
                                         <span>
                                           {entry.replies.length > 1
@@ -2726,51 +2256,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
             </AnimatePresence>
           </div>
 
-          {/* Floating dynamic-grow prompt bar: zero scrim, zero background strip */}
-          {(centerMode === 'home' || centerMode === 'list') && (
-            <div className="absolute inset-x-0 bottom-0 z-30 pointer-events-none bg-transparent px-3.5 sm:px-6 lg:px-10 pb-[max(0.95rem,env(safe-area-inset-bottom))] pt-2">
-              <div className="max-w-2xl mx-auto">
-                <LiquidGlassPromptInput
-                  value={composerText}
-                  onChange={setComposerText}
-                  onSubmit={(val, modes, atts) => void handleSubmitEntry(val, modes, atts)}
-                  placeholder="Ask anything, search X/Reddit, or @agent…"
-                  isDark={isDark}
-                  isSending={isSending}
-                  agents={composerAgents}
-                  selectedAgentId={composerAgentId}
-                  onSelectAgent={setComposerAgentId}
-                  lists={composerLists}
-                  selectedListId={activeListId}
-                  onSelectList={(id) => {
-                    setActiveListId(id);
-                    if (centerMode === 'list') setCenterMode('list');
-                  }}
-                  selectedModel={activeModel}
-                  onSelectModel={handleSelectModel}
-                  isRecording={isRecording}
-                  onToggleVoice={toggleVoiceDictation}
-                  onQuickCreateAgent={() => openAgentEditor()}
-                  onOpenTopics={() => setTopicsModalOpen(true)}
-                />
-              </div>
-            </div>
-          )}
         </main>
-
-        {/* Desktop Sidecar */}
-        <AnimatePresence initial={false}>
-          {sidecarOpen && (
-            <motion.aside
-              initial={{ opacity: 0, x: 24 }}
-              animate={{ opacity: 1, x: 0, transition: { duration: 0.22, ease: EASE_OUT } }}
-              exit={{ opacity: 0, x: 24, transition: { duration: 0.14, ease: EASE_OUT } }}
-              className={`hidden lg:flex lg:flex-col w-80 xl:w-96 shrink-0 border-l ${railBg}`}
-            >
-              {renderSidecarContent()}
-            </motion.aside>
-          )}
-        </AnimatePresence>
 
         {/* Mobile Left Drawer */}
         <AnimatePresence>
@@ -2780,192 +2266,21 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1, transition: { duration: 0.18 } }}
                 exit={{ opacity: 0, transition: { duration: 0.14 } }}
-                className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
+                className="absolute inset-0 bg-black/65"
                 onClick={() => setLeftDrawerOpen(false)}
               />
               <motion.div
                 initial={{ x: '-100%' }}
                 animate={{ x: 0, transition: drawerSpring }}
-                exit={{ x: '-100%', transition: { duration: 0.18, ease: EASE_OUT } }}
-                className={`relative w-[248px] max-w-[76vw] h-full rounded-r-3xl overflow-hidden border-r shadow-2xl ${railBg}`}
+                exit={{ x: '-100%', transition: { duration: 0.16, ease: EASE_OUT } }}
+                className={`relative w-[248px] max-w-[76vw] h-full rounded-r-3xl overflow-hidden border-r shadow-xl ${railBg}`}
               >
                 {renderLeftRailContent(true)}
               </motion.div>
             </div>
           )}
         </AnimatePresence>
-
-        {/* Mobile Sidecar Sheet */}
-        <AnimatePresence>
-          {sidecarOpen && (
-            <div className="lg:hidden fixed inset-0 z-50 flex justify-end">
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1, transition: { duration: 0.18 } }}
-                exit={{ opacity: 0, transition: { duration: 0.14 } }}
-                className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
-                onClick={() => setSidecarOpen(false)}
-              />
-              <motion.div
-                initial={{ x: '100%' }}
-                animate={{ x: 0, transition: drawerSpring }}
-                exit={{ x: '100%', transition: { duration: 0.18, ease: EASE_OUT } }}
-                className={`relative w-[86vw] max-w-[332px] h-full rounded-l-3xl overflow-hidden border-l shadow-2xl ${railBg}`}
-              >
-                {renderSidecarContent()}
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
       </div>
-
-      {/* Create / Edit Agent Modal */}
-      <AnimatePresence>
-        {(editingAgent || creatingAgent) && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: { duration: 0.16 } }}
-            exit={{ opacity: 0, transition: { duration: 0.12 } }}
-            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-sm"
-            onClick={() => {
-              setEditingAgent(null);
-              setCreatingAgent(false);
-            }}
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 20, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.22, ease: EASE_OUT } }}
-              exit={{ opacity: 0, y: 12, scale: 0.97, transition: { duration: 0.14, ease: EASE_OUT } }}
-              onClick={(e) => e.stopPropagation()}
-              className={`w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border p-5 space-y-4 shadow-2xl ${elevatedBg}`}
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className={`size-7 rounded-lg border inline-flex items-center justify-center text-[11px] font-semibold ${monoTile}`}
-                  >
-                    {getAgentMonogram(agentDraftName || 'A')}
-                  </span>
-                  <h2 className="text-[15.5px] font-semibold tracking-[-0.015em]">
-                    {editingAgent ? `Edit ${editingAgent.name}` : 'Create agent'}
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingAgent(null);
-                    setCreatingAgent(false);
-                  }}
-                  className={`size-7 rounded-lg flex items-center justify-center cursor-pointer ${subtleBtn}`}
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
-
-              <div className="space-y-3 text-[13px]">
-                <div>
-                  <label className={`block text-[11px] font-medium mb-1 ${muted}`}>Name</label>
-                  <input
-                    value={agentDraftName}
-                    onChange={(e) => setAgentDraftName(e.target.value)}
-                    className={`w-full h-9 px-3 rounded-lg border outline-none ${surfaceBg}`}
-                    placeholder="e.g., MP3, Dexter, Heisenberg"
-                  />
-                </div>
-                <div>
-                  <label className={`block text-[11px] font-medium mb-1 ${muted}`}>Role</label>
-                  <input
-                    value={agentDraftArchetype}
-                    onChange={(e) => setAgentDraftArchetype(e.target.value)}
-                    className={`w-full h-9 px-3 rounded-lg border outline-none ${surfaceBg}`}
-                    placeholder="e.g., Voice & Audio Producer"
-                  />
-                </div>
-                <div>
-                  <label className={`block text-[11px] font-medium mb-1.5 ${muted}`}>Engagement</label>
-                  <Segmented<EngagementStyle>
-                    label="Engagement style"
-                    size="sm"
-                    isDark={isDark}
-                    value={agentDraftStyle}
-                    onValueChange={setAgentDraftStyle}
-                    className="w-full"
-                    itemClassName="flex-1"
-                    options={[
-                      { value: 'invoked', label: 'Invoked' },
-                      { value: 'relevant', label: 'Relevant' },
-                      { value: 'engaged', label: 'Engaged' },
-                    ]}
-                  />
-                </div>
-                <div>
-                  <label className={`block text-[11px] font-medium mb-1 ${muted}`}>Personality & instructions</label>
-                  <textarea
-                    rows={3}
-                    value={agentDraftPersona}
-                    onChange={(e) => setAgentDraftPersona(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-lg border outline-none resize-none ${surfaceBg}`}
-                  />
-                </div>
-                <div>
-                  <label className={`block text-[11px] font-medium mb-1 ${muted}`}>Goals</label>
-                  <textarea
-                    rows={2}
-                    value={agentDraftGoals}
-                    onChange={(e) => setAgentDraftGoals(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-lg border outline-none resize-none ${surfaceBg}`}
-                  />
-                </div>
-                <div>
-                  <label className={`block text-[11px] font-medium mb-1 ${muted}`}>
-                    Trigger keywords (comma-separated)
-                  </label>
-                  <input
-                    value={agentDraftKeywords}
-                    onChange={(e) => setAgentDraftKeywords(e.target.value)}
-                    className={`w-full h-9 px-3 rounded-lg border outline-none ${surfaceBg}`}
-                    placeholder="audio, voice, podcast, mp3"
-                  />
-                </div>
-                <div>
-                  <label className={`block text-[11px] font-medium mb-1 ${muted}`}>Traits</label>
-                  <input
-                    value={agentDraftTraits}
-                    onChange={(e) => setAgentDraftTraits(e.target.value)}
-                    className={`w-full h-9 px-3 rounded-lg border outline-none ${surfaceBg}`}
-                    placeholder="Calm, Precise, Voice-first"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-1">
-                {editingAgent && !editingAgent.isPrimary ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      DistillThreadsStore.deleteAgent(editingAgent.id);
-                      setEditingAgent(null);
-                      showNotice(`Removed ${editingAgent.name}`);
-                    }}
-                    className={`text-[12.5px] hover:underline cursor-pointer ${muted}`}
-                  >
-                    Delete agent
-                  </button>
-                ) : (
-                  <span />
-                )}
-                <button
-                  type="button"
-                  onClick={saveAgentDraft}
-                  className={`h-8 px-4 rounded-lg text-[13px] font-medium cursor-pointer transition-colors ${primaryBtn}`}
-                >
-                  Save
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* Create List Modal */}
       <AnimatePresence>
@@ -2974,7 +2289,7 @@ export const DistillThreadsPage: React.FC<DistillThreadsPageProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transition: { duration: 0.16 } }}
             exit={{ opacity: 0, transition: { duration: 0.12 } }}
-            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-sm"
+            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75"
             onClick={() => setCreateListOpen(false)}
           >
             <motion.div

@@ -27,6 +27,7 @@ import {
   AttachmentMedia,
   AttachmentTitle,
 } from '@/components/ui/attachment';
+import { ThreadAgentAvatar } from '@/components/ThreadAgentAvatar';
 import { cn } from '@/lib/utils';
 
 export type PromptMenuMode = 'Auto' | 'Max' | 'Search' | 'Plan';
@@ -95,7 +96,7 @@ export const LiquidGlassPromptInput: React.FC<LiquidGlassPromptInputProps> = ({
   value,
   onChange,
   onSubmit,
-  placeholder = 'Ask anything, search X/Reddit, or @agent…',
+  placeholder = 'Ask anything or paste a link…',
   disabled = false,
   isSending = false,
   isDark,
@@ -193,19 +194,8 @@ export const LiquidGlassPromptInput: React.FC<LiquidGlassPromptInputProps> = ({
     };
   }, [plusOpen, plusView, modelOpen]);
 
-  const spawnRipple = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const el = surfaceRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const size = Math.max(rect.width, rect.height) * 1.15;
-    const id = ++rippleIdRef.current;
-    setRipples((prev) => [
-      ...prev.slice(-2),
-      { id, x: e.clientX - rect.left, y: e.clientY - rect.top, size },
-    ]);
-    window.setTimeout(() => {
-      setRipples((prev) => prev.filter((r) => r.id !== id));
-    }, 560);
+  const spawnRipple = useCallback((_e: React.PointerEvent<HTMLDivElement>) => {
+    // Kept as a no-op to avoid triggering extra re-renders/paint passes on mobile tap
   }, []);
 
   const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -335,11 +325,11 @@ export const LiquidGlassPromptInput: React.FC<LiquidGlassPromptInputProps> = ({
           {plusOpen && (
             <motion.div
               key="plus-popover"
-              initial={{ opacity: 0, y: 10, scale: 0.94 }}
+              initial={{ opacity: 0, y: 6, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.94 }}
-              transition={{ duration: 0.18, ease: POPUP_EASE }}
-              style={{ transformOrigin: 'bottom left', backdropFilter: 'blur(18px)' }}
+              exit={{ opacity: 0, y: 6, scale: 0.97 }}
+              transition={{ duration: 0.14, ease: POPUP_EASE }}
+              style={{ transformOrigin: 'bottom left' }}
               className={cn(popupSurface, 'absolute left-0 bottom-[calc(100%+10px)] w-[244px] z-50')}
             >
               <AnimatePresence mode="wait" initial={false}>
@@ -377,24 +367,19 @@ export const LiquidGlassPromptInput: React.FC<LiquidGlassPromptInputProps> = ({
 
                     <div className={cn('my-1 h-px mx-2', isDark ? 'bg-white/[0.08]' : 'bg-black/[0.07]')} />
 
-                    <button
-                      type="button"
-                      onClick={() => setPlusView('agents')}
-                      className={cn(rowBtn, 'justify-between')}
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={cn(
-                            'size-5 rounded-full border inline-flex items-center justify-center text-[9.5px] font-bold shrink-0',
-                            isDark ? 'border-white/20 bg-zinc-900' : 'border-black/15 bg-zinc-50'
-                          )}
-                        >
-                          {activeAgent ? activeAgent.monogram : 'A'}
+                    {agents.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPlusView('agents')}
+                        className={cn(rowBtn, 'justify-between')}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <ThreadAgentAvatar name={activeAgent ? activeAgent.name : 'Auto'} size={20} />
+                          <span className="truncate">Agent: {activeAgent ? activeAgent.name : 'Auto'}</span>
                         </span>
-                        <span className="truncate">Agent: {activeAgent ? activeAgent.name : 'Auto'}</span>
-                      </span>
-                      <ChevronRight className="size-3.5 opacity-55 shrink-0" strokeWidth={2.2} />
-                    </button>
+                        <ChevronRight className="size-3.5 opacity-55 shrink-0" strokeWidth={2.2} />
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -482,14 +467,7 @@ export const LiquidGlassPromptInput: React.FC<LiquidGlassPromptInputProps> = ({
                         className={cn(rowBtn, 'justify-between')}
                       >
                         <span className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={cn(
-                              'size-5 rounded-full border inline-flex items-center justify-center text-[9px] font-bold shrink-0',
-                              isDark ? 'border-white/20 bg-zinc-900' : 'border-black/15 bg-white'
-                            )}
-                          >
-                            {ag.monogram}
-                          </span>
+                          <ThreadAgentAvatar name={ag.name} size={20} />
                           <span className="truncate">{ag.name}</span>
                         </span>
                         {selectedAgentId === ag.id && (
@@ -599,11 +577,11 @@ export const LiquidGlassPromptInput: React.FC<LiquidGlassPromptInputProps> = ({
           {modelOpen && (
             <motion.div
               key="model-popover"
-              initial={{ opacity: 0, y: 10, scale: 0.94 }}
+              initial={{ opacity: 0, y: 6, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.94 }}
-              transition={{ duration: 0.18, ease: POPUP_EASE }}
-              style={{ transformOrigin: 'bottom right', backdropFilter: 'blur(18px)' }}
+              exit={{ opacity: 0, y: 6, scale: 0.97 }}
+              transition={{ duration: 0.14, ease: POPUP_EASE }}
+              style={{ transformOrigin: 'bottom right' }}
               className={cn(
                 popupSurface,
                 'absolute right-0 bottom-[calc(100%+10px)] w-[276px] max-w-[calc(100vw-2rem)] max-h-[320px] overflow-y-auto z-50'
@@ -644,53 +622,30 @@ export const LiquidGlassPromptInput: React.FC<LiquidGlassPromptInputProps> = ({
           )}
         </AnimatePresence>
 
-        {/* Main Floating Dynamic Surface */}
-        <motion.div
+        {/* Main Floating Dynamic Surface (compositor-friendly, zero backdrop blur lag) */}
+        <div
           ref={surfaceRef}
-          layout
           onPointerDown={(e) => {
             spawnRipple(e);
             if (!isExpanded) {
               setIsFocused(true);
-              window.setTimeout(() => textareaRef.current?.focus(), 40);
+              window.setTimeout(() => textareaRef.current?.focus(), 0);
             }
           }}
-          transition={SPRING_GROW}
           style={{
-            borderRadius: isExpanded ? 26 : 999,
-            backdropFilter: 'blur(20px)',
+            borderRadius: isExpanded ? 24 : 28,
           }}
           className={cn(
-            'relative overflow-hidden border transition-[border-color,box-shadow,background-color] duration-200',
+            'relative overflow-hidden border transition-[border-color,box-shadow] duration-150',
             isDark
               ? isExpanded
-                ? 'bg-[#121215]/95 border-white/[0.2] text-zinc-100 shadow-[0_18px_46px_-14px_rgba(0,0,0,0.9)]'
-                : 'bg-[#121215]/88 border-white/[0.13] text-zinc-100 shadow-[0_10px_28px_-10px_rgba(0,0,0,0.8)] hover:border-white/[0.22]'
+                ? 'bg-[#121215] border-white/[0.2] text-zinc-100 shadow-[0_14px_34px_-14px_rgba(0,0,0,0.85)]'
+                : 'bg-[#121215] border-white/[0.13] text-zinc-100 shadow-[0_8px_22px_-10px_rgba(0,0,0,0.75)] hover:border-white/[0.22]'
               : isExpanded
-                ? 'bg-white/95 border-black/[0.16] text-zinc-950 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.24)]'
-                : 'bg-white/90 border-black/[0.1] text-zinc-950 shadow-[0_10px_28px_-12px_rgba(0,0,0,0.18)] hover:border-black/[0.18]'
+                ? 'bg-white border-black/[0.16] text-zinc-950 shadow-[0_14px_32px_-16px_rgba(0,0,0,0.2)]'
+                : 'bg-white border-black/[0.1] text-zinc-950 shadow-[0_8px_20px_-12px_rgba(0,0,0,0.14)] hover:border-black/[0.18]'
           )}
         >
-          {/* On-click expanding ripple waves */}
-          {ripples.map((r) => (
-            <motion.span
-              key={r.id}
-              aria-hidden="true"
-              initial={{ scale: 0, opacity: isDark ? 0.16 : 0.08 }}
-              animate={{ scale: 1.4, opacity: 0 }}
-              transition={{ duration: 0.55, ease: POPUP_EASE }}
-              style={{
-                left: r.x - r.size / 2,
-                top: r.y - r.size / 2,
-                width: r.size,
-                height: r.size,
-              }}
-              className={cn(
-                'pointer-events-none absolute rounded-full',
-                isDark ? 'bg-white' : 'bg-zinc-950'
-              )}
-            />
-          ))}
 
           {/* Top animated attachments & active pill strip */}
           <AnimatePresence initial={false}>
@@ -832,7 +787,7 @@ export const LiquidGlassPromptInput: React.FC<LiquidGlassPromptInputProps> = ({
               onChange={(e) => onChange(e.target.value)}
               onFocus={() => setIsFocused(true)}
               onKeyDown={handleKeyDown}
-              placeholder={isExpanded ? placeholder : 'Ask or @agent…'}
+              placeholder={isExpanded ? placeholder : agents.length > 0 ? 'Ask or @agent…' : 'Ask or paste a link…'}
               aria-label="Message input"
               rows={1}
               disabled={disabled}
@@ -997,7 +952,7 @@ export const LiquidGlassPromptInput: React.FC<LiquidGlassPromptInputProps> = ({
               )}
             </AnimatePresence>
           </div>
-        </motion.div>
+        </div>
       </motion.form>
     </div>
   );

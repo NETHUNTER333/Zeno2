@@ -169,8 +169,8 @@ export function BounceSidebar({
               }
               data-slot="bounce-sidebar-heading"
               className={cn(
-                "flex items-center justify-between px-1.5 pb-1 pt-4 text-[11px] font-bold tracking-tight text-foreground/60 first:pt-1 rounded-lg transition-colors",
-                item.onClick && "cursor-pointer hover:text-foreground/85 hover:bg-foreground/[0.04] py-1.5 first:pt-1.5 select-none"
+                "flex items-center justify-between px-1.5 pb-1 pt-4 text-[11.5px] font-medium tracking-tight text-zinc-500 dark:text-zinc-400 first:pt-1 rounded-lg transition-colors",
+                item.onClick && "cursor-pointer hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] py-1.5 first:pt-1.5 select-none"
               )}
             >
               <span>{label}</span>
@@ -185,8 +185,10 @@ export function BounceSidebar({
         const trailing = typeof item === "string" ? undefined : item.trailing;
         const isActive = index === activeIndex;
         const itemClassName = cn(
-          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left text-[12.5px] transition-colors duration-200 hover:bg-foreground/[0.05]",
-          isActive ? "text-foreground font-bold" : "text-foreground/75 font-semibold hover:text-foreground",
+          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2 py-2 text-left text-[14px] transition-colors duration-200",
+          isActive
+            ? "bg-black/[0.06] text-zinc-950 dark:bg-white/[0.09] dark:text-white font-medium"
+            : "text-zinc-700 dark:text-zinc-300 font-normal hover:bg-black/[0.04] dark:hover:bg-white/[0.06] hover:text-zinc-950 dark:hover:text-white",
         );
 
         const content = (
@@ -195,7 +197,7 @@ export function BounceSidebar({
             <div className="min-w-0 flex-1">
               <div className="truncate">{label}</div>
               {sublabel && (
-                <div className="mt-0.5 line-clamp-1 text-[10.5px] font-medium text-foreground/50">
+                <div className="mt-0.5 line-clamp-1 text-[11.5px] font-normal text-zinc-500 dark:text-zinc-400">
                   {sublabel}
                 </div>
               )}

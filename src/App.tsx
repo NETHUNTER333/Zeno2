@@ -172,6 +172,8 @@ const DistillThreadsPage = lazyWithRetry(() =>
   }))
 );
 import { ChatThreadsSwitcher } from './components/ChatThreadsSwitcher';
+import { type DistillAgent } from './lib/distillThreadsStore';
+import { ThreadAgentAvatar } from './components/ThreadAgentAvatar';
 import { getComposioSessionConfig } from './lib/workspaceToken';
 import { DeleteThreadConfirmDialog, DeleteThreadTarget } from './components/DeleteThreadConfirmDialog';
 import {
@@ -760,6 +762,7 @@ export default function App() {
   const nsfwMode = false;
   const [isResearchMode, setIsResearchMode] = useState(false);
   const [agentMode, setAgentMode] = useState<AgentOrchestrationMode | null>(null);
+  const [activeChatAgent, setActiveChatAgent] = useState<DistillAgent | null>(null);
   const [isSkillsConnectorsOpen, setIsSkillsConnectorsOpen] = useState(false);
   const [isSideChatOpen, setIsSideChatOpen] = useState(false);
 
@@ -1996,7 +1999,9 @@ export default function App() {
       searchMode: mode === 'news' ? 'news' : 'organic',
       hasAttachments: hasAnyAtt,
     });
-    const hasSearchIntent = !isClockQuery && !isCasualOrGreeting && searchIntentDecision.shouldSearch;
+    const agentAutoSearch = Boolean(activeChatAgent && activeChatAgent.autoSearch !== false);
+    const hasSearchIntent =
+      !isClockQuery && !isCasualOrGreeting && (searchIntentDecision.shouldSearch || agentAutoSearch);
 
     const computedLoadingMode: 'vision' | 'file' | 'search' | 'thinking' = hasImageAtt
       ? 'vision'
@@ -2568,12 +2573,27 @@ export default function App() {
       const authHeaders = await getAuthHeaders();
       const clientClock = getClientRealTimeClock();
       const userPersonalization = UserAccountStore.getPersonalization();
+      const activeAgentPromptBlock = activeChatAgent
+        ? [
+            `=== ACTIVE CHAT AGENT: ${activeChatAgent.name}${activeChatAgent.archetype ? ` (${activeChatAgent.archetype})` : ''} ===`,
+            activeChatAgent.systemPrompt ? `System instructions:\n${activeChatAgent.systemPrompt}` : '',
+            activeChatAgent.persona ? `Personality & style: ${activeChatAgent.persona}` : '',
+            activeChatAgent.goals ? `Goals: ${activeChatAgent.goals}` : '',
+            activeChatAgent.searchWebsites && activeChatAgent.searchWebsites.length > 0
+              ? `Preferred websites to prioritize and reference when live results are available: ${activeChatAgent.searchWebsites.join(', ')}.`
+              : '',
+            'Stay in character cleanly, lead with real grounded facts and sources when live search results are provided, and never say you cannot browse the live web if search results are attached.',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : '';
       const clockSystemPrompt = [
         buildClientClockSystemDirective(
           clientClock,
           query,
           userPersonalization?.preferredLanguage
         ),
+        activeAgentPromptBlock,
         buildMemoryPromptBlock(),
         retrieveProjectContextBlock(getActiveProjectSpace(), query),
       ]
@@ -3990,6 +4010,14 @@ export default function App() {
             onOpenAutomations={() => {
               setCurrentView('automations');
             }}
+            activeChatAgentId={activeChatAgent?.id || null}
+            onSelectChatAgent={(agent) => {
+              setActiveChatAgent(agent);
+              if (typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/threads')) {
+                window.history.pushState({}, '', '/');
+              }
+              setCurrentView('chat');
+            }}
             onSelectPinnedMessage={(threadId, messageId, snippet) => {
               handleSelectThread(threadId);
               setTimeout(() => {
@@ -4237,9 +4265,9 @@ export default function App() {
               {isThreadEmpty ? (
                 /* Empty State: Center logo, Smart Continuation strip, and prompt input anchored at bottom */
                 <div className="flex-1 min-w-0 flex flex-col items-center justify-between px-3 sm:px-4 lg:px-8 w-full overflow-y-auto pt-14 sm:pt-16 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-8">
-                  {/* Center Area: Clean spacer or exhausted quota fire greeting */}
-                  <div className="flex-1 my-auto flex items-center justify-center">
-                    {freeQuotaWindow.isExhausted && (
+                  {/* Center Area: Sharp single hero experience (or quota exhausted notice) */}
+                  <div className="flex-1 my-auto w-full flex items-center justify-center">
+                    {freeQuotaWindow.isExhausted ? (
                       <div className="flex items-center justify-center gap-3 px-4 py-6 select-none animate-in fade-in duration-200">
                         <span className="text-[28px] leading-none drop-shadow-sm" role="img" aria-label="Fire">
                           🔥
@@ -4251,6 +4279,77 @@ export default function App() {
                         >
                           Hi, please come back later.
                         </span>
+                      </div>
+                    ) : (
+                      <div className="w-full max-w-2xl px-2 sm:px-4 text-center flex flex-col items-center">
+                        <h1
+                          className={`text-[clamp(1.85rem,4vw,2.85rem)] font-semibold tracking-[-0.035em] leading-[1.1] ${
+                            isDark ? 'text-zinc-50' : 'text-zinc-950'
+                          }`}
+                          style={{ textWrap: 'balance' }}
+                        >
+                          Research, learn, and synthesize in one place.
+                        </h1>
+                        <p
+                          className={`mt-3 text-[15px] sm:text-[15.5px] leading-relaxed max-w-xl ${
+                            isDark ? 'text-zinc-400' : 'text-zinc-600'
+                          }`}
+                        >
+                          Live-sourced answers, YouTube and PDF study bundles, and focused daily briefs without the noise.
+                        </p>
+                        <div className="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2.5 text-[13.5px] font-medium">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeepResearchState({ isOpen: true, initialTopic: '' })
+                            }
+                            className={`whitespace-nowrap shrink-0 underline underline-offset-4 decoration-1 transition-colors cursor-pointer ${
+                              isDark
+                                ? 'text-zinc-200 decoration-zinc-700 hover:text-white hover:decoration-white'
+                                : 'text-zinc-900 decoration-zinc-300 hover:text-black hover:decoration-zinc-900'
+                            }`}
+                          >
+                            Deep Research
+                          </button>
+                          <span aria-hidden="true" className={isDark ? 'text-zinc-700' : 'text-zinc-300'}>
+                            ·
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (typeof window !== 'undefined') {
+                                window.history.pushState({}, '', '/study');
+                              }
+                              setCurrentView('study');
+                            }}
+                            className={`whitespace-nowrap shrink-0 underline underline-offset-4 decoration-1 transition-colors cursor-pointer ${
+                              isDark
+                                ? 'text-zinc-200 decoration-zinc-700 hover:text-white hover:decoration-white'
+                                : 'text-zinc-900 decoration-zinc-300 hover:text-black hover:decoration-zinc-900'
+                            }`}
+                          >
+                            Study Workspace
+                          </button>
+                          <span aria-hidden="true" className={isDark ? 'text-zinc-700' : 'text-zinc-300'}>
+                            ·
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (typeof window !== 'undefined') {
+                                window.history.pushState({}, '', '/threads');
+                              }
+                              setCurrentView('threads');
+                            }}
+                            className={`whitespace-nowrap shrink-0 underline underline-offset-4 decoration-1 transition-colors cursor-pointer ${
+                              isDark
+                                ? 'text-zinc-200 decoration-zinc-700 hover:text-white hover:decoration-white'
+                                : 'text-zinc-900 decoration-zinc-300 hover:text-black hover:decoration-zinc-900'
+                            }`}
+                          >
+                            Daily Threads
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -4304,6 +4403,34 @@ export default function App() {
                       </div>
                     )}
                     {/* ChatInput with integrated top Agent bar */}
+                    {activeChatAgent && (
+                      <div className="mb-2 flex items-center">
+                        <span
+                          className={`inline-flex items-center gap-2 h-8 pl-1.5 pr-2.5 rounded-full border text-xs font-semibold ${
+                            isDark
+                              ? 'bg-violet-500/15 border-violet-400/30 text-violet-100'
+                              : 'bg-violet-50 border-violet-200 text-violet-950'
+                          }`}
+                        >
+                          <ThreadAgentAvatar name={activeChatAgent.name} size={22} />
+                          <span>{activeChatAgent.name}</span>
+                          {activeChatAgent.searchWebsites && activeChatAgent.searchWebsites.length > 0 && (
+                            <span className="text-[10.5px] opacity-65 truncate max-w-[160px] hidden sm:inline">
+                              · {activeChatAgent.searchWebsites.slice(0, 2).join(', ')}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setActiveChatAgent(null)}
+                            className="ml-0.5 opacity-65 hover:opacity-100 cursor-pointer"
+                            aria-label="Clear active agent"
+                            title="Switch back to default chat"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      </div>
+                    )}
                     <div className="w-full relative z-10">
                       <ChatInput
                         onSend={handleSend}
@@ -4507,6 +4634,34 @@ export default function App() {
                               Learn more
                             </button>
                           </div>
+                        </div>
+                      )}
+                      {activeChatAgent && (
+                        <div className="mb-2 flex items-center">
+                          <span
+                            className={`inline-flex items-center gap-2 h-8 pl-1.5 pr-2.5 rounded-full border text-xs font-semibold ${
+                              isDark
+                                ? 'bg-violet-500/15 border-violet-400/30 text-violet-100'
+                                : 'bg-violet-50 border-violet-200 text-violet-950'
+                            }`}
+                          >
+                            <ThreadAgentAvatar name={activeChatAgent.name} size={22} />
+                            <span>{activeChatAgent.name}</span>
+                            {activeChatAgent.searchWebsites && activeChatAgent.searchWebsites.length > 0 && (
+                              <span className="text-[10.5px] opacity-65 truncate max-w-[160px] hidden sm:inline">
+                                · {activeChatAgent.searchWebsites.slice(0, 2).join(', ')}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setActiveChatAgent(null)}
+                              className="ml-0.5 opacity-65 hover:opacity-100 cursor-pointer"
+                              aria-label="Clear active agent"
+                              title="Switch back to default chat"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </span>
                         </div>
                       )}
                       <div className="w-full relative z-10">

@@ -249,6 +249,13 @@ export function resolveSpaClientRouteMeta(pathname: string): SpaRouteMeta | null
       canonicalPath: '/',
     };
   }
+  if (clean === '/threads' || clean.startsWith('/threads/')) {
+    return {
+      title: 'Threads · Kinich',
+      description: 'Explore live news, social feeds, and curated topics in Kinich Threads.',
+      canonicalPath: '/threads',
+    };
+  }
   if (clean === '/hitaishi' || clean.startsWith('/hitaishi/') || clean === '/stage' || clean.startsWith('/stage/')) {
     return {
       title: 'Hitaishi Stage — AI VTuber Studio · Kinich',

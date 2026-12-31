@@ -1,18 +1,15 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  Check, Film, ImagePlus, Layers, Loader2, Play, Shirt, Sliders,
+  Check, ImagePlus, Layers, Loader2, Shirt, Sliders,
   Trash2, Upload, Users, Wand2, X,
 } from 'lucide-react';
 import {
   HITAISHI_BACKGROUNDS,
   HITAISHI_CATALOG,
-  HITAISHI_MOTION_PRESETS,
   HITAISHI_WARDROBE_AURAS,
   HITAISHI_WARDROBE_LOOKS,
-  type HitaishiActionId,
   type HitaishiCatalogCharacter,
-  type HitaishiLoopMotionId,
   type HitaishiStageCharacter,
   type HitaishiWardrobeAuraId,
   type HitaishiWardrobeLookId,
@@ -44,7 +41,6 @@ interface HitaishiWardrobeModalProps {
   onUpdateCharacter: (patch: Partial<HitaishiStageCharacter>) => void;
   onSaveVrmaClip: (clip: StoredVrmaClip) => void;
   onDeleteVrmaClip: (id: string) => void;
-  onTriggerGesture: (actionId: HitaishiActionId) => void;
 }
 
 const PROMPT_PRESETS = [
@@ -93,14 +89,11 @@ export const HitaishiWardrobeModal: React.FC<HitaishiWardrobeModalProps> = ({
   backgroundId,
   onChangeBackground,
   customCharacters,
-  vrmaClips,
   onSelectCharacter,
   onDeleteCustomCharacter,
   onCreatedCustomCharacter,
   onUpdateCharacter,
   onSaveVrmaClip,
-  onDeleteVrmaClip,
-  onTriggerGesture,
 }) => {
   const [activeTab, setActiveTab] = useState<WardrobeTabId>(initialTab);
   const [castFilter, setCastFilter] = useState<'all' | 'custom' | '2.5d-half' | '2.5d-full' | '3d-studio'>('all');
@@ -125,7 +118,6 @@ export const HitaishiWardrobeModal: React.FC<HitaishiWardrobeModalProps> = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   const imageUploadInputRef = useRef<HTMLInputElement | null>(null);
-  const vrmaUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
     if (open) setActiveTab(initialTab);
@@ -398,25 +390,6 @@ export const HitaishiWardrobeModal: React.FC<HitaishiWardrobeModalProps> = ({
     }
   };
 
-  const handleVrmaFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const baseName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 26) || 'VRMA Clip';
-    const clip: StoredVrmaClip = {
-      id: `vrma-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      name: baseName,
-      blob: file,
-      createdAt: Date.now(),
-    };
-    onSaveVrmaClip(clip);
-    onUpdateCharacter({
-      loopMotion: isVrm ? 'vrma' : 'groove',
-      activeVrmaBlob: file,
-      activeVrmaName: clip.name,
-    });
-    e.target.value = '';
-  };
-
   return (
     <AnimatePresence>
       {open && (
@@ -437,13 +410,6 @@ export const HitaishiWardrobeModal: React.FC<HitaishiWardrobeModalProps> = ({
             className="fixed inset-x-0 bottom-0 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:bottom-4 z-50 w-full sm:max-w-[474px] max-h-[84dvh] rounded-t-[30px] sm:rounded-[30px] bg-[#0b0b10]/96 backdrop-blur-3xl border border-white/[0.12] text-white shadow-[0_-18px_70px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden"
             aria-label="Hitaishi Wardrobe & Character Studio"
           >
-            <input
-              ref={vrmaUploadInputRef}
-              type="file"
-              accept=".vrma"
-              onChange={handleVrmaFilePicked}
-              className="hidden"
-            />
             <input
               ref={imageUploadInputRef}
               type="file"
@@ -569,103 +535,6 @@ export const HitaishiWardrobeModal: React.FC<HitaishiWardrobeModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="space-y-3 pt-3 border-t border-white/[0.08]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-white">Real-Time Gestures</span>
-                      <span className="text-[11px] text-zinc-400">Works on 2.5D &amp; 3D</span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {HITAISHI_MOTION_PRESETS.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => onTriggerGesture(m.id)}
-                          className="min-h-[36px] px-3 rounded-full bg-white/[0.05] hover:bg-white/[0.14] active:scale-95 border border-white/[0.1] text-xs font-medium text-zinc-100 inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                          title={m.hint}
-                        >
-                          <Play className="w-3 h-3 text-zinc-400" />
-                          <span>{m.label}</span>
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="pt-2 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-medium text-zinc-400">Continuous Motion / VRMA</span>
-                        <button
-                          type="button"
-                          onClick={() => vrmaUploadInputRef.current?.click()}
-                          className="px-3 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.14] text-[11px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                        >
-                          <Film className="w-3 h-3" />
-                          <span>Load .VRMA</span>
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-4 gap-1 p-1 rounded-full bg-white/[0.04] border border-white/[0.08]">
-                        {([
-                          ['idle', 'Idle'],
-                          ['wave', 'Wave'],
-                          ['groove', 'Groove'],
-                          ['think', 'Think'],
-                        ] as Array<[HitaishiLoopMotionId, string]>).map(([id, label]) => (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => onUpdateCharacter({ loopMotion: id })}
-                            className={`min-h-[30px] rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
-                              (character.loopMotion || 'idle') === id
-                                ? 'bg-white text-zinc-950 font-semibold'
-                                : 'text-zinc-400 hover:text-white'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-
-                      {vrmaClips.length > 0 && (
-                        <div className="space-y-1.5 pt-1">
-                          {vrmaClips.map((clip) => {
-                            const active = character.loopMotion === 'vrma' && character.activeVrmaName === clip.name;
-                            return (
-                              <div
-                                key={clip.id}
-                                className={`px-3 py-2 rounded-2xl border flex items-center justify-between gap-2 ${
-                                  active ? 'bg-white/[0.12] border-white/40' : 'bg-white/[0.03] border-white/[0.08]'
-                                }`}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onUpdateCharacter({
-                                      loopMotion: isVrm ? 'vrma' : 'groove',
-                                      activeVrmaBlob: clip.blob,
-                                      activeVrmaName: clip.name,
-                                    })
-                                  }
-                                  className="flex-1 flex items-center gap-2 text-left min-w-0 cursor-pointer"
-                                >
-                                  <Film className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                                  <span className="text-xs font-medium text-white truncate">{clip.name}.vrma</span>
-                                  {!isVrm && (
-                                    <span className="text-[10px] text-zinc-400 shrink-0">(2.5D mapped)</span>
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteVrmaClip(clip.id)}
-                                  className="p-1.5 rounded-full hover:bg-white/10 text-zinc-400 hover:text-rose-400 cursor-pointer"
-                                  aria-label={`Delete ${clip.name}`}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
 
                   {isKeshin2d && (
                     <div className="space-y-3 pt-3 border-t border-white/[0.08]">

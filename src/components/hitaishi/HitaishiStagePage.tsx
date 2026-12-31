@@ -12,9 +12,7 @@ import {
 } from './hitaishiCatalog';
 import { HitaishiAvatarCanvas, type HitaishiSpeechClipRequest } from './HitaishiAvatarCanvas';
 import {
-  COMPANION_MOTION_CLIPS,
   VALID_COMPANION_CLIP_IDS,
-  type CompanionClipGroup,
   type CompanionClipId,
 } from './motionLibrary';
 import { HitaishiWardrobeModal, type WardrobeTabId } from './HitaishiWardrobeModal';
@@ -73,10 +71,6 @@ const VOICE_LANGUAGES: [string, string][] = [
   ['gujarati', 'Gujarati (ગુજરાતી)'], ['punjabi', 'Punjabi (ਪੰਜਾਬੀ)'], ['spanish', 'Spanish (Español)'],
   ['french', 'French (Français)'], ['german', 'German (Deutsch)'], ['arabic', 'Arabic (العربية)'], ['japanese', 'Japanese (日本語)'],
 ];
-const KEY_MAP: Record<string, Partial<HitaishiStageCharacter>> = {
-  '1': { activeExpression: 'smile' }, '2': { activeExpression: 'shy' }, '3': { activeExpression: 'angry' },
-  '4': { activeExpression: 'sad' }, '5': { activeExpression: 'playful' }, '0': { activeExpression: null },
-};
 function inferAutoEmotionFromText(text: string): string | null {
   const t = text.toLowerCase();
   if (/\b(haha|hehe|lol|lmao|teas|cheeky|wink|silly|joke|prank|gotcha|boop|playful|mischief|heheh)\b|[😜😝😛😉]/.test(t)) return 'playful';
@@ -86,7 +80,6 @@ function inferAutoEmotionFromText(text: string): string | null {
   if (/\b(awesome|great|yay|love|happy|glad|excited|amazing|wonderful|nice|congrats|hey!|hello|hi!|welcome|fun|brilliant)\b|[😀😄😁✨]/.test(t)) return 'smile';
   return null;
 }
-const ACT_KEY_MAP: Record<string, 'nod' | 'shake' | 'tilt' | 'hop'> = { q: 'nod', w: 'shake', e: 'tilt', r: 'hop' };
 
 function downsampleFloat32To16kInt16(input: Float32Array, sr: number): Int16Array {
   if (sr === 16000) {
@@ -196,9 +189,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
   const [backgroundId, setBackgroundId] = useState<string>(() => (character.catalogId === 'x402' ? 'obsidian' : 'cozy-twilight'));
   const [captionsEnabled, setCaptionsEnabled] = useState(true);
   const [audioMuted, setAudioMuted] = useState(false);
-  const [activeAjianClipId, setActiveAjianClipId] = useState<CompanionClipId | null>(null);
-  const [ajianDockOpen, setAjianDockOpen] = useState(false);
-  const [clipGroupFilter, setClipGroupFilter] = useState<'All' | CompanionClipGroup>('All');
   const [chatInput, setChatInput] = useState('');
   const [isGeneratingTurn, setIsGeneratingTurn] = useState(false);
   const [liveDuplexActive, setLiveDuplexActive] = useState(false);
@@ -435,12 +425,17 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
           : sttModeRef.current === 'browser-moonshine-tiny'
           ? 'moonshine-tiny'
           : undefined;
+      const activeEngine =
+        character.format === 'livliv' || character.format === 'keshin2d' || character.format === 'png'
+          ? '2d-livliv'
+          : '3d-ajian';
       const res = await fetch('/api/hitaishi/companion', {
         method: 'POST',
         headers: { ...(await getAuthHeaders()), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userMessage: userPromptText || '', audioBase64: audioPayload?.base64, audioMimeType: audioPayload?.mimeType,
           sttModelId,
+          engine: activeEngine,
           characterName: character.name, persona: character.persona, speakingStyle: character.speakingStyle,
           voiceLanguage: character.voiceLanguage || 'english', workspaceContext: liveWorkspaceContext,
           history: chatHistory.slice(-12).map((m) => ({ role: m.role, text: m.text, content: m.text })),
@@ -453,7 +448,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
         const apiExpr = data.expression === 'neutral' || data.expression === null ? null : ['smile', 'shy', 'playful', 'angry', 'sad'].includes(data.expression) ? data.expression : null;
         const expr = apiExpr ?? inferAutoEmotionFromText(replyText) ?? 'smile';
         const act = (['nod', 'shake', 'tilt', 'hop', 'shy', 'wave', 'cheer', 'think', 'groove'].includes(data.action) ? data.action : null) as HitaishiActionId | null;
-        const ajianClip = typeof data.ajianClip === 'string' && VALID_COMPANION_CLIP_IDS.has(data.ajianClip)
+        const ajianClip = activeEngine === '3d-ajian' && typeof data.ajianClip === 'string' && VALID_COMPANION_CLIP_IDS.has(data.ajianClip)
           ? (data.ajianClip as CompanionClipId)
           : null;
         const actualUserText = String(data.userTranscript || userPromptText || '').trim();
@@ -471,13 +466,14 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
             syncHitaishiTurnAcrossWorkspaces({ characterName: character.name, userText: actualUserText, replyText, syncToMainChat: false, syncToStudyChat: workspaceScope === 'all' || workspaceScope === 'study' });
           }
         }
-        if (replyText) { await speakLine(replyText, expr, act, ajianClip); return; }
+        if (replyText) { await speakLine(replyText, expr, activeEngine === '2d-livliv' ? act : null, ajianClip); return; }
       }
-      await speakLine(HITAISHI_CATALOG.find((c) => c.id === character.catalogId)?.greetingLines[0] || `I'm listening—what's on your mind?`, 'smile', 'nod');
+      await speakLine(HITAISHI_CATALOG.find((c) => c.id === character.catalogId)?.greetingLines[0] || `I'm listening—what's on your mind?`, 'smile', activeEngine === '2d-livliv' ? 'nod' : null, activeEngine === '3d-ajian' ? 'gentle-nod' : null);
     } catch {
-      await speakLine(HITAISHI_CATALOG.find((c) => c.id === character.catalogId)?.greetingLines[0] || `Hey! Ask me anything anytime.`, 'smile', 'tilt');
+      const is2d = character.format === 'livliv' || character.format === 'keshin2d' || character.format === 'png';
+      await speakLine(HITAISHI_CATALOG.find((c) => c.id === character.catalogId)?.greetingLines[0] || `Hey! Ask me anything anytime.`, 'smile', is2d ? 'tilt' : null, is2d ? null : 'cute-tilt');
     } finally { setIsGeneratingTurn(false); isGeneratingTurnRef.current = false; }
-  }, [character.catalogId, character.name, character.persona, character.speakingStyle, character.voiceLanguage, chatHistory, speakLine, stopCurrentSpeech, syncToWorkspaces, workspaceScope]);
+  }, [character.catalogId, character.format, character.name, character.persona, character.speakingStyle, character.voiceLanguage, chatHistory, speakLine, stopCurrentSpeech, syncToWorkspaces, workspaceScope]);
 
   useEffect(() => {
     try {
@@ -757,7 +753,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
       if (pref.keshinConfig) nextChar.keshinConfig = pref.keshinConfig;
     }
     setCharacter(nextChar);
-    setActiveAjianClipId(null);
     if (cat.id === 'x402' || cat.proceduralPreset === 'x402') setBackgroundId('obsidian');
     setCharDropdownOpen(false);
     try { localStorage.setItem('hitaishi_active_char_id', cat.id); window.dispatchEvent(new Event('hitaishi-char-changed')); } catch {}
@@ -789,28 +784,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
     setVrmaClips((prev) => prev.filter((v) => v.id !== id));
   }, []);
 
-  const handleTriggerGesture = useCallback((actionId: HitaishiActionId) => {
-    updateCharacter({
-      activeExpression: actionId === 'shy' ? 'shy' : actionId === 'cheer' || actionId === 'wave' ? 'smile' : character.activeExpression,
-      activeAction: { id: actionId, seq: Date.now() },
-    });
-  }, [character.activeExpression, updateCharacter]);
-
   useEffect(() => () => { stopCurrentSpeech(); stopDuplexListening(); }, [stopCurrentSpeech, stopDuplexListening]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      const k = e.key.toLowerCase();
-      if (KEY_MAP[k]) updateCharacter(KEY_MAP[k]);
-      else if (ACT_KEY_MAP[k]) updateCharacter({ activeAction: { id: ACT_KEY_MAP[k], seq: Date.now() } });
-      else if (k === 't') updateCharacter({ activeExpression: 'shy', activeAction: { id: 'shy', seq: Date.now() } });
-      else if (k === 'b') setCharacter((p) => ({ ...p, isAway: !p.isAway }));
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [updateCharacter]);
 
   const handleCustomAvatarFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -906,7 +880,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
               type="button"
               onClick={() => openWardrobe('wardrobe')}
               className={`w-10 h-10 rounded-full backdrop-blur-2xl border flex items-center justify-center transition-all shadow-sm cursor-pointer ${wardrobeOpen ? 'bg-white text-zinc-950 border-white' : 'bg-white/10 hover:bg-white/18 border-white/15 text-white/90'}`}
-              title="Wardrobe, Motions & Character Studio"
+              title="Wardrobe & Character Studio"
               aria-label="Open Wardrobe Studio"
             >
               <Shirt className="w-4 h-4" />
@@ -973,7 +947,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
           <HitaishiAvatarCanvas
             character={character}
             speechClip={speechClip}
-            onAjianClipChange={setActiveAjianClipId}
           />
         </div>
 
@@ -989,7 +962,7 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
           )}
 
           <AnimatePresence mode="wait">
-            {captionsEnabled && (interimTranscript || isGeneratingTurn || character.currentSubtitle || liveDuplexActive) && (
+            {captionsEnabled && !charDropdownOpen && (interimTranscript || isGeneratingTurn || character.currentSubtitle || liveDuplexActive) && (
               <motion.div key={interimTranscript ? 'interim' : isGeneratingTurn ? 'thinking' : character.currentSubtitle} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.22, ease: 'easeOut' }} className="px-2 text-center pointer-events-none">
                 {interimTranscript ? (
                   <p className="text-sm sm:text-[15px] font-medium text-emerald-300 italic leading-snug drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">“{interimTranscript}...”</p>
@@ -1015,100 +988,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
               </motion.div>
             )}
           </AnimatePresence>
-
-          {(character.format === '3d-ajian' || character.format === '3d-neuro-fbx') && (
-            <div className="flex flex-col items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setAjianDockOpen((o) => !o)}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0f1118]/90 hover:bg-[#171a24] border border-white/15 text-[11px] font-medium text-white/85 cursor-pointer transition-colors"
-              >
-                <Layers className="w-3 h-3 text-white/70" />
-                <span>
-                  {activeAjianClipId
-                    ? COMPANION_MOTION_CLIPS.find((c) => c.id === activeAjianClipId)?.label || 'Playing'
-                    : `3D Motions (${COMPANION_MOTION_CLIPS.length})`}
-                </span>
-                <ChevronDown className={`w-3 h-3 text-white/55 transition-transform ${ajianDockOpen ? 'rotate-180' : ''}`} />
-              </button>
-              <AnimatePresence>
-                {ajianDockOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6, height: 0 }}
-                    animate={{ opacity: 1, y: 0, height: 'auto' }}
-                    exit={{ opacity: 0, y: 4, height: 0 }}
-                    transition={{ duration: 0.18, ease: 'easeOut' }}
-                    className="w-full overflow-hidden flex flex-col gap-1.5"
-                  >
-                    <div className="flex items-center justify-center gap-1 px-0.5">
-                      {(['All', 'Companion', 'Gesture', 'Locomotion', 'Step'] as const).map((g) => (
-                        <button
-                          key={g}
-                          type="button"
-                          onClick={() => setClipGroupFilter(g)}
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                            clipGroupFilter === g
-                              ? 'bg-white/20 text-white border border-white/25'
-                              : 'bg-[#0f1118]/75 text-white/55 hover:text-white/85 border border-transparent'
-                          }`}
-                        >
-                          {g === 'Locomotion' ? 'Move' : g}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveAjianClipId(null);
-                          updateCharacter({
-                            activeExpression: null,
-                            activeAjianClip: { id: 'idle', seq: Date.now(), loop: false },
-                          });
-                        }}
-                        className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
-                          activeAjianClipId === null
-                            ? 'bg-white text-zinc-950 border-white font-semibold'
-                            : 'bg-[#0f1118]/90 border-white/12 text-white/75 hover:text-white hover:bg-[#1a1d28]'
-                        }`}
-                      >
-                        Idle
-                      </button>
-                      {COMPANION_MOTION_CLIPS.filter(
-                        (clip) => clipGroupFilter === 'All' || clip.group === clipGroupFilter
-                      ).map((clip) => {
-                        const isActive = activeAjianClipId === clip.id;
-                        return (
-                          <button
-                            key={clip.id}
-                            type="button"
-                            onClick={() => {
-                              setActiveAjianClipId(clip.id);
-                              updateCharacter({
-                                activeExpression: clip.expression !== undefined ? clip.expression : character.activeExpression,
-                                activeAjianClip: {
-                                  id: clip.id,
-                                  seq: Date.now(),
-                                  loop: clip.loop,
-                                },
-                              });
-                            }}
-                            className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
-                              isActive
-                                ? 'bg-white text-zinc-950 border-white font-semibold'
-                                : 'bg-[#0f1118]/90 border-white/12 text-white/75 hover:text-white hover:bg-[#1a1d28]'
-                            }`}
-                          >
-                            {clip.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          )}
 
           <form onSubmit={handleSendMessage} className="flex items-center gap-2.5 w-full">
             <div className="flex-1 h-13 rounded-full bg-white/10 backdrop-blur-3xl border border-white/20 focus-within:border-white/45 focus-within:bg-white/15 pl-5 pr-2 flex items-center gap-2 shadow-[0_10px_40px_rgba(0,0,0,0.5)] transition-all">
@@ -1365,21 +1244,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
                         <SwitchRow title="Mirror horizontally" checked={character.flipHorizontal} onToggle={() => updateCharacter({ flipHorizontal: !character.flipHorizontal })} />
                       </div>
 
-                      <div className="space-y-3 pt-4 border-t border-white/[0.08]">
-                        <div className="text-[11px] font-medium text-zinc-400">Expressions</div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {([[null, 'Calm'], ['smile', 'Happy'], ['shy', 'Shy'], ['playful', 'Playful'], ['angry', 'Fiery'], ['sad', 'Sad']] as const).map(([id, label]) => (
-                            <button key={id || 'neutral'} type="button" onClick={() => updateCharacter({ activeExpression: id })} className={`min-h-[36px] rounded-xl text-xs font-medium transition-colors cursor-pointer border ${character.activeExpression === id ? 'bg-white text-zinc-950 border-white font-semibold' : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-zinc-300'}`}>{label}</button>
-                          ))}
-                        </div>
-                        <div className="text-[11px] font-medium text-zinc-400 pt-1">Gestures</div>
-                        <div className="grid grid-cols-5 gap-1.5">
-                          {(['nod', 'shake', 'tilt', 'hop', 'shy'] as const).map((act) => (
-                            <button key={act} type="button" onClick={() => updateCharacter({ activeExpression: act === 'shy' ? 'shy' : character.activeExpression, activeAction: { id: act, seq: Date.now() } })} className="min-h-[36px] rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] font-medium text-zinc-200 capitalize cursor-pointer transition-colors">{act}</button>
-                          ))}
-                        </div>
-                        <SwitchRow title="Away / Dozing (B)" checked={character.isAway} onToggle={() => updateCharacter({ isAway: !character.isAway })} />
-                      </div>
 
                       <div className="space-y-3 pt-4 border-t border-white/[0.08]">
                         <div className="flex items-center justify-between">
@@ -1463,7 +1327,6 @@ export const HitaishiStagePage: React.FC<HitaishiStagePageProps> = ({ onBack, on
           onUpdateCharacter={updateCharacter}
           onSaveVrmaClip={handleSaveVrmaClip}
           onDeleteVrmaClip={handleDeleteVrmaClip}
-          onTriggerGesture={handleTriggerGesture}
         />
       </div>
     </div>

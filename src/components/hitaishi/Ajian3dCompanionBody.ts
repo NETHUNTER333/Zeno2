@@ -6,6 +6,7 @@ import type { HitaishiActionId, HitaishiLoopMotionId } from './hitaishiCatalog';
 import {
   COMPANION_CLIP_MAP,
   loadVrmaClipData,
+  pickNextCuteIdleClip,
   sampleVrmaWorldDeltas,
   type CompanionClipId,
   type LoadedVrmaClip,
@@ -253,6 +254,8 @@ export class Ajian3dCompanionBody implements Body {
   private idleFramePose: number[] | null = null;
   private loopMotion: HitaishiLoopMotionId = 'idle';
   private gestureQueueClip: AjianClipId | null = null;
+  private isDefaultIdleClip = true;
+  private nextIdleCycleAt = 8.5;
   private elapsed = 0;
 
   // Turntable user orbit (smoothly damped)
@@ -323,14 +326,11 @@ export class Ajian3dCompanionBody implements Body {
     else if (id === 'tilt') void this.playAjianClip('align', false);
   }
 
-  async playAjianClip(clipId: AjianClipId | null, forceLoop?: boolean): Promise<boolean> {
+  async playAjianClip(clipId: AjianClipId | null, forceLoop?: boolean, asDefaultIdle = false): Promise<boolean> {
     if (!clipId) {
-      this.activeClip = null;
-      this.activeVrmaClip = null;
-      this.activeClipId = null;
-      this.activeClipMeta = null;
-      this.onClipChange?.(null);
-      return true;
+      const nextIdle = pickNextCuteIdleClip(this.activeClipId);
+      this.nextIdleCycleAt = this.elapsed + 8.5 + Math.random() * 5;
+      return this.playAjianClip(nextIdle, true, true);
     }
     const libMeta = COMPANION_CLIP_MAP.get(clipId);
     if (!libMeta) return false;
@@ -342,6 +342,7 @@ export class Ajian3dCompanionBody implements Body {
       this.activeClip = null;
       this.activeClipId = clipId;
       this.activeClipTime = 0;
+      this.isDefaultIdleClip = asDefaultIdle;
       this.activeClipMeta = {
         id: clipId,
         label: libMeta.label,
@@ -349,12 +350,9 @@ export class Ajian3dCompanionBody implements Body {
         inPlace: true,
         loop: forceLoop ?? libMeta.loop,
       };
-      this.onClipChange?.(clipId);
+      this.onClipChange?.(asDefaultIdle ? null : clipId);
       return true;
     }
-
-    const meta = AJIAN_MOTION_CLIPS.find((m) => m.id === clipId);
-    if (!meta) return false;
 
     const clip = await this.fetchClip(clipId);
     if (!clip) return false;
@@ -363,8 +361,15 @@ export class Ajian3dCompanionBody implements Body {
     this.activeClipId = clipId;
     this.activeClip = clip;
     this.activeClipTime = 0;
-    this.activeClipMeta = { ...meta, loop: forceLoop ?? meta.loop };
-    this.onClipChange?.(clipId);
+    this.isDefaultIdleClip = asDefaultIdle;
+    this.activeClipMeta = {
+      id: clipId,
+      label: libMeta.label,
+      group: libMeta.group === 'Idle' ? 'Companion' : libMeta.group,
+      inPlace: libMeta.inPlace ?? true,
+      loop: forceLoop ?? libMeta.loop,
+    };
+    this.onClipChange?.(asDefaultIdle ? null : clipId);
     return true;
   }
 
@@ -1146,11 +1151,17 @@ export class Ajian3dCompanionBody implements Body {
     const sadW = Number(expr.sad || 0);
     const mouthOpen = Math.max(0, Math.min(1, Number(P.mouthOpen || 0)));
 
-    // 1. Update 51-joint Ajian Motion + VRMA skeleton playback
+    // 1. Update 51-joint Ajian Motion + VRMA skeleton playback with smooth cute-idle auto-cycling
     if (this.bones.length === 51) {
+      if ((!this.activeClip && !this.activeVrmaClip) || (this.isDefaultIdleClip && this.elapsed >= this.nextIdleCycleAt)) {
+        this.nextIdleCycleAt = this.elapsed + 8.5 + Math.random() * 5;
+        const nextIdle = pickNextCuteIdleClip(this.activeClipId);
+        void this.playAjianClip(nextIdle, true, true);
+      }
+
       const hasClip = Boolean((this.activeClip || this.activeVrmaClip) && this.activeClipMeta);
       const targetBlend = hasClip ? 1 : 0;
-      this.blendAlpha = THREE.MathUtils.damp(this.blendAlpha, targetBlend, 7, safeDt);
+      this.blendAlpha = THREE.MathUtils.damp(this.blendAlpha, targetBlend, 6.2, safeDt);
 
       if (hasClip && this.activeClipMeta) {
         const dur = this.activeVrmaClip ? this.activeVrmaClip.duration : this.activeClip!.duration;
@@ -1160,11 +1171,8 @@ export class Ajian3dCompanionBody implements Body {
             this.activeClipTime %= Math.max(0.001, dur);
           } else {
             this.activeClipTime = dur;
-            this.activeClip = null;
-            this.activeVrmaClip = null;
-            this.activeClipId = null;
-            this.activeClipMeta = null;
-            this.onClipChange?.(null);
+            this.nextIdleCycleAt = this.elapsed + 8.5 + Math.random() * 5;
+            void this.playAjianClip(pickNextCuteIdleClip(this.activeClipId), true, true);
           }
         }
       }

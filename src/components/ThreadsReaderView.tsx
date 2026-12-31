@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 import type { ThreadVideoInfo } from '@/lib/videoEmbeds';
 import EditorialReader, { type Article } from './EditorialReader';
 import { MathMarkdown } from './MathMarkdown';
+import { ThreadAgentAvatar } from './ThreadAgentAvatar';
 import { ThreadVideoPlayer } from './ThreadVideoPlayer';
 import { Spinner, Thinking } from './ui/loader';
 
@@ -444,9 +445,9 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
       {/* Clean Single-Row Reader Header */}
       <header
         className={cn(
-          'shrink-0 h-11 px-2.5 sm:px-5 border-b flex items-center justify-between gap-2 backdrop-blur-xl z-20',
+          'shrink-0 h-11 px-2.5 sm:px-5 border-b flex items-center justify-between gap-2 z-20',
           borderCol,
-          isDark ? 'bg-[#0f0f11]/95' : 'bg-[#fdfcfa]/95'
+          isDark ? 'bg-[#0f0f11]' : 'bg-[#fdfcfa]'
         )}
       >
         <div className="flex items-center gap-2 min-w-0">
@@ -927,6 +928,9 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
                 {activeTarget.entry.replies.map((r) => (
                   <div key={r.id} className={cn('rounded-[18px] border p-4 space-y-1.5', surfaceCard)}>
                     <div className="flex items-center gap-2 text-[11.5px]">
+                      {r.role === 'agent' && (
+                        <ThreadAgentAvatar name={r.agentName || 'Agent'} size={20} />
+                      )}
                       <span className="font-semibold">
                         {r.role === 'user' ? 'You' : r.agentName || 'Agent'}
                       </span>

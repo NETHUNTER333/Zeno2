@@ -1,7 +1,11 @@
 import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import { callAgentLlm } from './agentFramework';
-import { DEFAULT_COMPOSIO_MCP_URL, listComposioMcpTools } from './agentSkillsAndMcp';
+import {
+  callComposioMcpTool,
+  DEFAULT_COMPOSIO_MCP_URL,
+  listComposioMcpTools,
+} from './agentSkillsAndMcp';
 import {
   createV3ConnectLink,
   executeV3Tool,
@@ -408,6 +412,97 @@ async function listConnectedAccountsFromComposio(entityId: string): Promise<{
   return { reachable: false, connectedBySlug };
 }
 
+const mcpConnectionCache = new Map<string, Map<string, { accountId: string; status: string }>>();
+
+function parseMcpToolPayload(result: unknown): any {
+  if (!result) return null;
+  if (typeof result === 'string') {
+    try {
+      return JSON.parse(result);
+    } catch {
+      return { text: result };
+    }
+  }
+  if (typeof result === 'object') {
+    const r = result as any;
+    if (Array.isArray(r.content)) {
+      for (const part of r.content) {
+        if (typeof part?.text === 'string') {
+          try {
+            return JSON.parse(part.text);
+          } catch {
+            // keep looking
+          }
+        }
+      }
+      const joined = r.content.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('\n').trim();
+      if (joined) return { text: joined };
+    }
+    return r;
+  }
+  return result;
+}
+
+function findFirstHttpsRedirect(obj: unknown, depth = 0): string | undefined {
+  if (!obj || depth > 6) return undefined;
+  if (typeof obj === 'string') {
+    const m = obj.match(/https:\/\/[^\s"'<>)\]]+/);
+    if (m && isSafeHttpsUrl(m[0])) return m[0];
+    return undefined;
+  }
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      const hit = findFirstHttpsRedirect(item, depth + 1);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  if (typeof obj === 'object') {
+    const rec = obj as Record<string, unknown>;
+    for (const key of ['redirect_url', 'redirectUrl', 'auth_url', 'authUrl', 'connect_url', 'url', 'link']) {
+      const val = rec[key];
+      if (typeof val === 'string' && isSafeHttpsUrl(val)) return val;
+    }
+    for (const val of Object.values(rec)) {
+      const hit = findFirstHttpsRedirect(val, depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+function extractMcpStatuses(payload: any, fallbackToolkit?: string): Map<string, { accountId: string; status: string }> {
+  const map = new Map<string, { accountId: string; status: string }>();
+  const scan = (node: any, depth = 0) => {
+    if (!node || depth > 6) return;
+    if (Array.isArray(node)) {
+      node.forEach((n) => scan(n, depth + 1));
+      return;
+    }
+    if (typeof node === 'object') {
+      const tk = String(node.toolkit || node.toolkit_slug || node.app || node.slug || fallbackToolkit || '').toLowerCase().trim();
+      const rawStatus = String(node.status || node.connection_status || '').toUpperCase();
+      if (tk && (rawStatus === 'ACTIVE' || rawStatus === 'CONNECTED' || rawStatus === 'SUCCESS')) {
+        map.set(tk, { accountId: String(node.connected_account_id || node.id || 'mcp'), status: 'connected' });
+      } else if (tk && (rawStatus === 'INITIATED' || rawStatus === 'PENDING')) {
+        if (!map.has(tk)) {
+          map.set(tk, { accountId: String(node.connected_account_id || node.id || ''), status: 'pending' });
+        }
+      }
+      if (node.results && typeof node.results === 'object') {
+        for (const [k, v] of Object.entries(node.results)) {
+          scan({ ...(typeof v === 'object' && v ? v : {}), toolkit: k }, depth + 1);
+        }
+      }
+      for (const v of Object.values(node)) {
+        if (v && typeof v === 'object') scan(v, depth + 1);
+      }
+    }
+  };
+  scan(payload);
+  return map;
+}
+
 export function registerAutomationsRoutes(app: Express): void {
   // 1. Curated Connectors, Add-ons & Live Composio Connection Status (keys stay strictly server-side)
   app.get('/api/automations/apps', async (req: Request, res: Response) => {
@@ -425,6 +520,10 @@ export function registerAutomationsRoutes(app: Express): void {
         apiKey,
       });
       reachable = mcpProbe.connected;
+      const cached = mcpConnectionCache.get(entityId);
+      if (cached) {
+        connectedBySlug = new Map(cached);
+      }
     } else if (configured) {
       const live = await listConnectedAccountsFromComposio(entityId);
       reachable = live.reachable;
@@ -472,17 +571,71 @@ export function registerAutomationsRoutes(app: Express): void {
       });
     }
 
-    if (isComposioConsumerKey(apiKey)) {
-      return res.status(409).json({
-        ok: false,
-        composioMode: 'mcp_consumer',
-        error:
-          'Your ck_ consumer key authenticates Composio Connect MCP (connect.composio.dev/mcp). Manage app connections in your Composio dashboard, or set a project ak_ key in COMPOSIO_API_KEY for in-app OAuth links.',
-      });
-    }
-
     const appMeta = CONNECTOR_CATALOG.find((c) => c.slug === slug)!;
     const entityId = getSafeEntityId(req, parsed.data.entityId);
+
+    if (isComposioConsumerKey(apiKey)) {
+      const mcpUrl = process.env.COMPOSIO_MCP_URL?.trim() || DEFAULT_COMPOSIO_MCP_URL;
+      const mcpRes = await callComposioMcpTool(
+        'COMPOSIO_MANAGE_CONNECTIONS',
+        { toolkits: [appMeta.composioToolkit] },
+        { mcpUrl, apiKey }
+      );
+      const parsedPayload = parseMcpToolPayload(mcpRes.result);
+      const redirectUrl = findFirstHttpsRedirect(parsedPayload) || findFirstHttpsRedirect(mcpRes.result);
+      const statuses = extractMcpStatuses(parsedPayload, appMeta.composioToolkit);
+      const hit = statuses.get(appMeta.composioToolkit);
+
+      if (hit) {
+        const entityCache = mcpConnectionCache.get(entityId) || new Map();
+        entityCache.set(appMeta.composioToolkit, hit);
+        mcpConnectionCache.set(entityId, entityCache);
+      }
+
+      if (redirectUrl) {
+        const entityCache = mcpConnectionCache.get(entityId) || new Map();
+        entityCache.set(appMeta.composioToolkit, { accountId: hit?.accountId || '', status: 'pending' });
+        mcpConnectionCache.set(entityId, entityCache);
+        return res.json({
+          ok: true,
+          slug,
+          redirectUrl,
+          connectionId: hit?.accountId || undefined,
+          status: 'pending',
+          via: 'mcp_consumer',
+        });
+      }
+
+      if (hit?.status === 'connected') {
+        return res.json({
+          ok: true,
+          slug,
+          connectionId: hit.accountId || undefined,
+          status: 'connected',
+          via: 'mcp_consumer',
+          message: `${appMeta.name} is already connected in Composio.`,
+        });
+      }
+
+      if (mcpRes.ok) {
+        return res.status(502).json({
+          ok: false,
+          composioMode: 'mcp_consumer',
+          error:
+            (typeof parsedPayload?.error === 'string' && parsedPayload.error) ||
+            (typeof parsedPayload?.message === 'string' && parsedPayload.message) ||
+            (typeof parsedPayload?.text === 'string' && parsedPayload.text.slice(0, 260)) ||
+            `Composio MCP did not return an OAuth link for ${appMeta.name}. Enable ${appMeta.name} in your Composio dashboard.`,
+          raw: parsedPayload,
+        });
+      }
+
+      return res.status(502).json({
+        ok: false,
+        composioMode: 'mcp_consumer',
+        error: mcpRes.error || `Could not reach Composio MCP to connect ${appMeta.name}.`,
+      });
+    }
     const safeCallback =
       parsed.data.callbackUrl && isSafeHttpsUrl(parsed.data.callbackUrl)
         ? parsed.data.callbackUrl
@@ -612,10 +765,54 @@ export function registerAutomationsRoutes(app: Express): void {
       });
     }
     if (mode === 'mcp_consumer') {
-      const mcp = await listComposioMcpTools({
-        mcpUrl: process.env.COMPOSIO_MCP_URL?.trim() || DEFAULT_COMPOSIO_MCP_URL,
-        apiKey: getComposioApiKey(),
-      });
+      const mcpUrl = process.env.COMPOSIO_MCP_URL?.trim() || DEFAULT_COMPOSIO_MCP_URL;
+      const apiKey = getComposioApiKey();
+      const useCase = [toolkit && toolkit !== 'all' ? toolkit : '', search].filter(Boolean).join(' ').trim();
+
+      if (useCase) {
+        const searchRes = await callComposioMcpTool(
+          'COMPOSIO_SEARCH_TOOLS',
+          { queries: [{ use_case: useCase }] },
+          { mcpUrl, apiKey }
+        );
+        const payload = parseMcpToolPayload(searchRes.result);
+        const discovered: Array<{ slug: string; name: string; toolkit: string; description: string; requiresApproval: boolean }> = [];
+        const seen = new Set<string>();
+        const walkTools = (node: any, depth = 0) => {
+          if (!node || depth > 7 || discovered.length >= limit) return;
+          if (Array.isArray(node)) {
+            node.forEach((item) => walkTools(item, depth + 1));
+            return;
+          }
+          if (typeof node === 'object') {
+            const slug = String(node.tool_slug || node.slug || node.name || '').toUpperCase();
+            if (isValidComposioToolSlug(slug) && slug.includes('_') && !seen.has(slug)) {
+              seen.add(slug);
+              discovered.push({
+                slug,
+                name: String(node.name || slug),
+                toolkit: String(node.toolkit || toolkit || 'mcp').toLowerCase(),
+                description: String(node.description || '').slice(0, 260),
+                requiresApproval: isWriteToolSlug(slug),
+              });
+            }
+            for (const v of Object.values(node)) {
+              if (v && typeof v === 'object') walkTools(v, depth + 1);
+            }
+          }
+        };
+        walkTools(payload);
+        if (discovered.length > 0) {
+          return res.json({
+            ok: true,
+            configured: true,
+            composioMode: mode,
+            tools: discovered.slice(0, limit),
+          });
+        }
+      }
+
+      const mcp = await listComposioMcpTools({ mcpUrl, apiKey });
       return res.json({
         ok: true,
         configured: true,
@@ -647,7 +844,7 @@ export function registerAutomationsRoutes(app: Express): void {
     if (!parsed.success || !isValidComposioToolSlug(parsed.data.toolSlug)) {
       return res.status(400).json({
         ok: false,
-        error: 'Provide a valid Composio tool slug (e.g. HACKERNEWS_GET_FRONTPAGE).',
+        error: 'Provide a valid Composio tool slug (e.g. HACKERNEWS_GET_UPDATES).',
       });
     }
 
@@ -671,10 +868,35 @@ export function registerAutomationsRoutes(app: Express): void {
       });
     }
     if (mode === 'mcp_consumer') {
-      return res.status(409).json({
-        ok: false,
-        composioMode: mode,
-        error: 'Direct v3 tool execution requires a project ak_ key in COMPOSIO_API_KEY (your ck_ key runs via Skills & Connectors → MCP).',
+      const mcpUrl = process.env.COMPOSIO_MCP_URL?.trim() || DEFAULT_COMPOSIO_MCP_URL;
+      const apiKey = getComposioApiKey();
+      const mcpExec = toolSlug.startsWith('COMPOSIO_')
+        ? await callComposioMcpTool(toolSlug, parsed.data.arguments || {}, { mcpUrl, apiKey })
+        : await callComposioMcpTool(
+            'COMPOSIO_MULTI_EXECUTE_TOOL',
+            {
+              tools: [
+                {
+                  tool_slug: toolSlug,
+                  arguments: parsed.data.arguments || {},
+                },
+              ],
+            },
+            { mcpUrl, apiKey }
+          );
+      const parsedPayload = parseMcpToolPayload(mcpExec.result) as any;
+      const innerFirstErr =
+        parsedPayload?.data?.results?.[0]?.error ||
+        parsedPayload?.error ||
+        mcpExec.error;
+      const toolOk = mcpExec.ok && parsedPayload?.successful !== false;
+      return res.status(toolOk ? 200 : 400).json({
+        ok: toolOk,
+        toolSlug,
+        latencyMs: mcpExec.latencyMs,
+        data: parsedPayload,
+        error: toolOk ? undefined : String(innerFirstErr || `Tool ${toolSlug} failed.`),
+        via: 'mcp_consumer',
       });
     }
 

@@ -76,6 +76,14 @@ const BUILTIN_DEFAULT_RSS: Array<{ label: string; url: string; category: string 
   { label: 'ScienceDaily', url: 'https://www.sciencedaily.com/rss/all.xml', category: 'Science' },
   { label: 'Nature', url: 'https://www.nature.com/nature.rss', category: 'Science' },
   { label: 'NASA Breaking News', url: 'https://www.nasa.gov/rss/dyn/breaking_news.rss', category: 'Space' },
+  { label: 'GitHub Trending (All)', url: 'https://mshibanami.github.io/GitHubTrendingRSS/daily/all.xml', category: 'GitHub' },
+  { label: 'GitHub Trending (Python)', url: 'https://mshibanami.github.io/GitHubTrendingRSS/daily/python.xml', category: 'GitHub' },
+  { label: 'GitHub Trending (TS)', url: 'https://mshibanami.github.io/GitHubTrendingRSS/daily/typescript.xml', category: 'GitHub' },
+  { label: 'GitHub Trending (Rust)', url: 'https://mshibanami.github.io/GitHubTrendingRSS/daily/rust.xml', category: 'GitHub' },
+  { label: 'Hacker News (100+ pts)', url: 'https://hnrss.org/frontpage?points=100', category: 'HN' },
+  { label: 'Product Hunt', url: 'https://www.producthunt.com/feed', category: 'Launch' },
+  { label: 'Lobsters', url: 'https://lobste.rs/rss', category: 'Dev' },
+  { label: 'TLDR Tech', url: 'https://tldr.tech/api/rss/tech', category: 'Tech' },
 ];
 
 function XGlyph({ className }: { className?: string }) {

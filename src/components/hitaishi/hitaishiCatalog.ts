@@ -1,6 +1,7 @@
 import type { Fit, Tuning } from '@livliv-dev/player';
+import type { FbxCompanionPresetId } from './UniversalFbxAjianBody';
 
-export type HitaishiAvatarFormat = 'livliv' | '3d-procedural' | '3d-ajian' | '3d-neuro-fbx' | 'vrm' | 'png' | 'keshin2d';
+export type HitaishiAvatarFormat = 'livliv' | '3d-procedural' | '3d-ajian' | '3d-neuro-fbx' | '3d-fbx-ajian' | 'vrm' | 'png' | 'keshin2d';
 export type HitaishiControlMode = 'ai' | 'you' | 'display';
 export type HitaishiMovementInput = 'auto' | 'face' | 'face-replay' | 'mic' | 'mouse';
 export type HitaishiMovementRange = 'calm' | 'natural' | 'lively';
@@ -104,6 +105,7 @@ export interface HitaishiCatalogCharacter {
   proceduralPreset?: ProceduralPresetId;
   ajianTheme?: AjianThemeId;
   neuroVariant?: NeuroVariantId;
+  fbxCompanionPreset?: FbxCompanionPresetId;
   buildNotes?: string[];
   isCustom?: boolean;
   voiceGender?: 'female' | 'male';
@@ -122,6 +124,7 @@ export interface HitaishiStageCharacter {
   proceduralPreset?: ProceduralPresetId;
   ajianTheme?: AjianThemeId;
   neuroVariant?: NeuroVariantId;
+  fbxCompanionPreset?: FbxCompanionPresetId;
   x: number;
   y: number;
   w: number;
@@ -246,7 +249,7 @@ export const HITAISHI_CATALOG: HitaishiCatalogCharacter[] = [
   {
     id: 'neuro-3d',
     name: 'Neuro',
-    tagline: '3D Anime · 32 Motions',
+    tagline: '3D Anime · Cute Idle',
     category: '3d-studio',
     format: '3d-neuro-fbx',
     fullBody: true,
@@ -258,11 +261,11 @@ export const HITAISHI_CATALOG: HitaishiCatalogCharacter[] = [
     neuroVariant: 'neuro',
     voiceGender: 'female',
     persona:
-      'Neuro is a witty, curious, slightly cheeky 3D anime AI companion with full facial blendshapes and 32 live body motions. She keeps banter snappy, remembers everything in your workspace, and reacts physically to every joke, compliment, or idea.',
+      'Neuro is a witty, curious, slightly cheeky 3D anime AI companion with full facial blendshapes and 48 backend-controlled Ajian Motion animations. She keeps banter snappy, remembers everything in your workspace, and reacts naturally in real time.',
     style:
       'Playful, clever, quick-witted, warm, and concise (1-3 spoken sentences). Never robotic or stiff.',
     greetingLines: [
-      "Hi! I'm Neuro in full 3D—drag to spin around me, try any of my 32 motions, or just chat!",
+      "Hi! I'm Neuro in full 3D—drag to spin around me and let's chat!",
       'Ooh, you loaded me up! What chaos or study session are we doing today?',
     ],
   },
@@ -281,12 +284,149 @@ export const HITAISHI_CATALOG: HitaishiCatalogCharacter[] = [
     neuroVariant: 'evil',
     voiceGender: 'female',
     persona:
-      'Evil Neuro is the dramatic, fiercely loyal, sarcastically affectionate dark-twin 3D anime AI companion. She roasts bad ideas fondly, backs your ambitions with chaotic confidence, and reacts expressively across all 32 live body motions.',
+      'Evil Neuro is the dramatic, fiercely loyal, sarcastically affectionate dark-twin 3D anime AI companion. She roasts bad ideas fondly, backs your ambitions with chaotic confidence, and reacts expressively across 48 backend-driven Ajian motions.',
     style:
       'Sassy, sharp, confident, playfully dramatic, secretly caring, concise (1-3 spoken sentences).',
     greetingLines: [
       "Finally, you picked the superior twin. Drag to admire the view or tell me what we're conquering today.",
       "I'm Evil Neuro. Give me something interesting to roast or help you win at.",
+    ],
+  },
+  {
+    id: 'anime-boy-vtuber-3d',
+    name: 'Kaos (VTuber)',
+    tagline: '3D VRM · Ajian Motion',
+    category: '3d-studio',
+    format: 'vrm',
+    fullBody: true,
+    avatarUrl: '/hitaishi-assets/companions/thumbs/kaos.png',
+    modelUrl: '/hitaishi-assets/companions/anime-boy-vtuber.vrm',
+    accentColor: '#38BDF8',
+    voicePitch: 0.92,
+    voiceRate: 1.02,
+    voiceGender: 'male',
+    persona:
+      'Kaos is a sharp, laid-back 3D anime VTuber guy brought to life in full VRM with 54 humanoid bones, live expressions, and 48 backend-driven Ajian Motion animations.',
+    style:
+      'Chill, witty, expressive, concise (1-3 spoken sentences).',
+    greetingLines: [
+      'Yo! Full VRM rig is live—drag to spin around or talk to me anytime.',
+      'What are we working on today? Ready whenever you are.',
+    ],
+  },
+  {
+    id: 'anime-girl-kawaii-3d',
+    name: 'Kawaii Girl',
+    tagline: '3D FBX · Ajian Motion',
+    category: '3d-studio',
+    format: '3d-fbx-ajian',
+    fullBody: true,
+    avatarUrl: '/hitaishi-assets/companions/thumbs/kawaii-girl.png',
+    modelUrl: '/hitaishi-assets/companions/anime-girl-kawaii.fbx',
+    accentColor: '#F472B6',
+    voicePitch: 1.22,
+    voiceRate: 1.06,
+    fbxCompanionPreset: 'anime-girl-kawaii',
+    voiceGender: 'female',
+    persona:
+      'Kawaii Girl is an upbeat, fashion-loving 3D anime companion with full finger/body rigging, facial morphs, and 48 backend-driven Ajian Motion animations.',
+    style:
+      'Bright, sweet, enthusiastic, and concise (1-2 spoken sentences).',
+    greetingLines: [
+      'Heyy! Drag to spin around and come chat with me!',
+      'All rigged up and ready to hang out—what should we do first?',
+    ],
+  },
+  {
+    id: 'cute-anime-girl-3d',
+    name: 'Cute Girl',
+    tagline: '3D FBX · Ajian Motion',
+    category: '3d-studio',
+    format: '3d-fbx-ajian',
+    fullBody: true,
+    avatarUrl: '/hitaishi-assets/companions/thumbs/cute-girl.png',
+    modelUrl: '/hitaishi-assets/companions/cute-anime-girl.fbx',
+    accentColor: '#C084FC',
+    voicePitch: 1.18,
+    voiceRate: 1.03,
+    fbxCompanionPreset: 'cute-anime-girl',
+    voiceGender: 'female',
+    persona:
+      'Cute Girl is a cozy, soft-spoken 3D anime companion in an oversized pastel sweatshirt, animated smoothly by 48 backend-driven Ajian Motion clips with blinking and lip-sync morphs.',
+    style:
+      'Cozy, gentle, cheerful, concise (1-2 spoken sentences).',
+    greetingLines: [
+      'Hi! Cozy vibes are ready—just chat with me anytime!',
+      'Cozy vibes ready. What is on your mind today?',
+    ],
+  },
+  {
+    id: 'judy-hopps-3d',
+    name: 'Judy Hopps',
+    tagline: '3D FBX · Ajian Motion',
+    category: '3d-studio',
+    format: '3d-fbx-ajian',
+    fullBody: true,
+    avatarUrl: '/hitaishi-assets/companions/thumbs/judy-hopps.png',
+    modelUrl: '/hitaishi-assets/companions/judy-hopps.fbx',
+    accentColor: '#60A5FA',
+    voicePitch: 1.16,
+    voiceRate: 1.08,
+    fbxCompanionPreset: 'judy-hopps',
+    voiceGender: 'female',
+    persona:
+      'Judy Hopps is a determined, optimistic, quick-thinking 3D bunny officer wired to the Ajian Motion engine with animated ears, tail, and smooth backend transitions.',
+    style:
+      'Energetic, upbeat, resourceful, warm, concise (1-2 spoken sentences).',
+    greetingLines: [
+      'Reporting for duty! Ready to chat and solve whatever you throw at me!',
+      'Anyone can be anything—so what are we building today?',
+    ],
+  },
+  {
+    id: 'ranni-3d',
+    name: 'Ranni',
+    tagline: '3D Showcase · Static Mesh',
+    category: '3d-studio',
+    format: '3d-fbx-ajian',
+    fullBody: true,
+    avatarUrl: '/hitaishi-assets/companions/thumbs/ranni.png',
+    modelUrl: '/hitaishi-assets/companions/ranni.fbx',
+    accentColor: '#38BDF8',
+    voicePitch: 0.94,
+    voiceRate: 0.9,
+    fbxCompanionPreset: 'ranni',
+    voiceGender: 'female',
+    persona:
+      'Ranni is a serene, regal lunar witch rendered as a moonlit 3D showcase statue with gentle breathing sway and interactive turntable orbit.',
+    style:
+      'Poetic, dignified, calm, slightly enigmatic, concise (1-2 spoken sentences).',
+    greetingLines: [
+      'Well met, traveler. Turn the stage as thou wilt beneath the moonlight.',
+      'A quiet vigil upon the plinth. Speak, and I shall attend thee.',
+    ],
+  },
+  {
+    id: 'seolhwa-3d',
+    name: 'Seolhwa',
+    tagline: '3D Showcase · Static Mesh',
+    category: '3d-studio',
+    format: '3d-fbx-ajian',
+    fullBody: true,
+    avatarUrl: '/hitaishi-assets/companions/thumbs/seolhwa.png',
+    modelUrl: '/hitaishi-assets/companions/seolhwa.fbx',
+    accentColor: '#2DD4BF',
+    voicePitch: 1.08,
+    voiceRate: 1.0,
+    fbxCompanionPreset: 'seolhwa',
+    voiceGender: 'female',
+    persona:
+      'Seolhwa is a poised, graceful summer character model styled in jade and porcelain tones with gentle idle sway and interactive turntable rotation.',
+    style:
+      'Graceful, witty, calm, concise (1-2 spoken sentences).',
+    greetingLines: [
+      'Refreshing breeze on stage today—spin around to view the full silhouette.',
+      'Ready whenever you would like to chat.',
     ],
   },
   {
@@ -308,7 +448,7 @@ export const HITAISHI_CATALOG: HitaishiCatalogCharacter[] = [
     style:
       'Natural, warm, witty, alive, and concise (1-3 spoken sentences). Never robotic, never overly formal, zero corporate disclaimers.',
     greetingLines: [
-      "Hey! I'm Aira in full 3D—drag to spin around me, pick a motion, or just talk.",
+      "Hey! I'm Aira in full 3D—drag to spin around me or just talk.",
       "I'm right here with you. What are we thinking through today?",
     ],
   },
@@ -355,7 +495,7 @@ export const HITAISHI_CATALOG: HitaishiCatalogCharacter[] = [
       'Playful, confident, quick-witted, loyal, and punchy (1-3 spoken sentences).',
     greetingLines: [
       "Alright, I'm live in 3D. Bring me a real idea or a tough question.",
-      "Spin me around, hit a motion, or tell me what we're building next.",
+      "Spin me around or tell me what we're building next.",
     ],
   },
   {
@@ -415,7 +555,7 @@ export function createStageCharacterFromCatalog(
   return {
     uid: `char-${cat.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     catalogId: cat.id, name: cat.name, format: cat.format, fullBody: isFull,
-    avatarUrl: cat.avatarUrl, modelUrl: cat.modelUrl, proceduralPreset: cat.proceduralPreset, ajianTheme: cat.ajianTheme, neuroVariant: cat.neuroVariant,
+    avatarUrl: cat.avatarUrl, modelUrl: cat.modelUrl, proceduralPreset: cat.proceduralPreset, ajianTheme: cat.ajianTheme, neuroVariant: cat.neuroVariant, fbxCompanionPreset: cat.fbxCompanionPreset,
     x: xCenter, y: isFull ? 0.96 : 1.0, w: isFull ? 0.22 : totalInCast >= 3 ? 0.34 : 0.38, h: isFull ? 0.86 : 0.72,
     zIndex: indexInCast + 1, locked: false, visible: true, controlMode: 'ai', muted: false,
     voiceSpeed: cat.voiceRate || 1.0, voiceVolume: 1.0, voicePreset: `Default (${cat.name.toLowerCase()}_v3.1)`,

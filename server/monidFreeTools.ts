@@ -1,4 +1,4 @@
-import { getMonidApiKey } from './config';
+import { getMonidApiKey, getMonidBaseUrl as getConfigMonidBaseUrl } from './config';
 
 export type MonidToolCategory = 'youtube' | 'reddit' | 'tiktok' | 'linkedin';
 
@@ -344,7 +344,11 @@ export function isMonidConfigured(): boolean {
 }
 
 function getMonidBaseUrl(override?: string): string {
-  return (override ?? process.env.MONID_API_BASE_URL ?? DEFAULT_MONID_BASE_URL).replace(/\/$/, '');
+  const raw = (override ?? getConfigMonidBaseUrl() ?? DEFAULT_MONID_BASE_URL).replace(/\/+$/, '');
+  if (/^https?:\/\/(?:www\.)?freeapi\.so$/i.test(raw)) {
+    return DEFAULT_MONID_BASE_URL;
+  }
+  return raw;
 }
 
 function sanitizeInputPayload(

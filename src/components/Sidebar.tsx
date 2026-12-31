@@ -12,7 +12,6 @@ import {
   X,
   ChevronRight,
   Pin,
-  Compass,
   Trophy,
   Calendar as CalendarIcon,
   Shield,
@@ -21,11 +20,9 @@ import {
   MessageSquare,
   Upload,
   Film,
-  Workflow,
   Archive,
   ArchiveRestore,
 } from 'lucide-react';
-import { GrokLogo } from './GrokLogo';
 import { ChatMessage, SavedBookmark, KnowledgeVaultItem } from '../types';
 import { BounceSidebar, BounceSidebarItem } from './ui/bounce-sidebar';
 import {
@@ -35,6 +32,13 @@ import {
   EvaluatedBadge,
 } from '../lib/userAccountStore';
 import { KnowledgeVaultStore } from '../lib/growthStore';
+import {
+  DistillThreadsStore,
+  onDistillThreadsUpdated,
+  type DistillAgent,
+} from '../lib/distillThreadsStore';
+import { ThreadAgentAvatar } from './ThreadAgentAvatar';
+import { ChatAgentsModal } from './ChatAgentsModal';
 import { auth } from '../lib/firebase';
 import { ModalSkeleton } from './Skeleton';
 
@@ -70,6 +74,8 @@ interface SidebarProps {
   onOpenPricing?: (highlightPlan?: 'free' | 'spark' | 'fire') => void;
   onOpenHitaishi?: () => void;
   onOpenAutomations?: () => void;
+  activeChatAgentId?: string | null;
+  onSelectChatAgent?: (agent: DistillAgent | null) => void;
   onSelectPinnedMessage?: (threadId: string, messageId: string, snippet: string) => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
@@ -146,7 +152,7 @@ const ThreadTrailingMenu: React.FC<{
     <div className="relative flex items-center">
       {isEditingTitle && (
         <div
-          className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs`}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent"
           onClick={(e) => {
             e.stopPropagation();
             setIsEditingTitle(false);
@@ -225,12 +231,12 @@ const ThreadTrailingMenu: React.FC<{
             }}
           />
           <div
-            className={`absolute right-0 z-50 w-44 rounded-2xl shadow-2xl border py-1.5 backdrop-blur-md ${
+            className={`absolute right-0 z-50 w-44 rounded-2xl shadow-xl border py-1.5 ${
               openUpward ? 'bottom-full mb-1.5 origin-bottom-right' : 'top-7 origin-top-right'
             } ${
               isDark
-                ? 'bg-[#1e1e1e]/95 border-[#2e2e2e] text-white shadow-[0_-8px_30px_rgba(0,0,0,0.6)]'
-                : 'bg-white/95 border-[#e0e0e0] text-[#0d0d0d] shadow-[0_-8px_30px_rgba(0,0,0,0.15)]'
+                ? 'bg-[#18181b] border-white/[0.1] text-white'
+                : 'bg-white border-zinc-200 text-zinc-900'
             }`}
           >
             <button
@@ -343,6 +349,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenPricing,
   onOpenHitaishi,
   onOpenAutomations,
+  activeChatAgentId,
+  onSelectChatAgent,
   onSelectPinnedMessage,
   theme,
   onToggleTheme,
@@ -356,6 +364,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return false;
     }
   });
+  const [isAgentsCollapsed, setIsAgentsCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('kinich_sidebar_agents_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [showAllChatAgents, setShowAllChatAgents] = useState(false);
+  const [chatAgents, setChatAgents] = useState<DistillAgent[]>(() =>
+    DistillThreadsStore.getState().agents
+  );
+  const [agentModalOpen, setAgentModalOpen] = useState(false);
+  const [editingChatAgent, setEditingChatAgent] = useState<DistillAgent | null>(null);
   const [isArchivesExpanded, setIsArchivesExpanded] = useState<boolean>(() => {
     try {
       return localStorage.getItem('kinich_sidebar_archives_expanded') === 'true';
@@ -420,6 +441,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return next;
     });
   };
+
+  const toggleAgentsCollapsed = () => {
+    setIsAgentsCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('kinich_sidebar_agents_collapsed', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    return onDistillThreadsUpdated(() => {
+      setChatAgents(DistillThreadsStore.getState().agents);
+    });
+  }, []);
 
   const toggleArchivesExpanded = () => {
     setIsArchivesExpanded((prev) => {
@@ -618,7 +655,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items.push({
         id: 'action-new-chat',
         label: 'New Conversation',
-        icon: <Plus className="w-3.5 h-3.5" />,
+        icon: (
+          <span
+            className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+              isDark
+                ? 'bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/25'
+                : 'bg-indigo-100 text-indigo-600 ring-1 ring-indigo-200'
+            }`}
+          >
+            <Plus className="w-3.5 h-3.5" strokeWidth={2.4} />
+          </span>
+        ),
         onClick: () => {
           onNewChat();
           if (window.innerWidth < 768) onClose();
@@ -628,7 +675,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         id: 'action-video-studio',
         label: 'Video Studio',
         sublabel: 'Chaptered study videos',
-        icon: <Film className="w-3.5 h-3.5" />,
+        icon: (
+          <span
+            className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+              isDark
+                ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-400/25'
+                : 'bg-rose-100 text-rose-600 ring-1 ring-rose-200'
+            }`}
+          >
+            <Film className="w-3.5 h-3.5" />
+          </span>
+        ),
         onClick: () => {
           window.dispatchEvent(new CustomEvent('kinich-open-video-gen'));
           if (window.innerWidth < 768) onClose();
@@ -643,7 +700,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <img
               src="/hitaishi-assets/characters/n01/avatar.webp"
               alt="Hitaishi"
-              className="w-4 h-4 rounded-full object-cover shrink-0 grayscale contrast-110"
+              className="w-6 h-6 rounded-lg object-cover shrink-0 ring-1 ring-amber-400/60"
             />
           ),
           onClick: () => {
@@ -652,39 +709,113 @@ export const Sidebar: React.FC<SidebarProps> = ({
           },
         });
       }
-      if (onOpenAutomations) {
-        items.push({
-          id: 'action-automations',
-          label: 'Automations',
-          sublabel: 'Connectors & app add-ons',
-          icon: <Workflow className="w-3.5 h-3.5" strokeWidth={1.7} />,
-          onClick: () => {
-            onOpenAutomations();
-            if (window.innerWidth < 768) onClose();
-          },
-        });
-      }
-
       if (onOpenGrowthHub) {
-        items.push({
-          id: 'action-discover',
-          label: 'Kinich Discover',
-          sublabel: 'Live papers & GitHub repos',
-          icon: <Compass className="w-3.5 h-3.5" />,
-          onClick: () => {
-            onOpenGrowthHub('discover');
-            if (window.innerWidth < 768) onClose();
-          },
-        });
         items.push({
           id: 'action-passes',
           label: 'Referrals',
           sublabel: 'Invite friends for rewards',
-          icon: <Trophy className="w-3.5 h-3.5" />,
+          icon: (
+            <span
+              className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                isDark
+                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/25'
+                  : 'bg-emerald-100 text-emerald-600 ring-1 ring-emerald-200'
+              }`}
+            >
+              <Trophy className="w-3.5 h-3.5" />
+            </span>
+          ),
           onClick: () => {
             onOpenGrowthHub('passes');
             if (window.innerWidth < 768) onClose();
           },
+        });
+      }
+    }
+
+    // Agents section inside Chat sidebar
+    items.push({
+      id: 'heading-chat-agents',
+      label: 'Agents',
+      heading: true,
+      onClick: toggleAgentsCollapsed,
+      trailing: (
+        <span className="inline-flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingChatAgent(null);
+              setAgentModalOpen(true);
+            }}
+            className={`p-1 rounded-md transition-colors cursor-pointer ${
+              isDark
+                ? 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                : 'text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.06]'
+            }`}
+            title="Create agent"
+            aria-label="Create agent"
+          >
+            <Plus className="w-3.5 h-3.5" strokeWidth={2.4} />
+          </button>
+          <span className="inline-flex items-center gap-0.5 text-[10px] font-medium tracking-normal normal-case opacity-80">
+            <span className="text-[10px]">{isAgentsCollapsed ? 'Show' : 'Hide'}</span>
+            <ChevronRight
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                isAgentsCollapsed ? '' : 'rotate-90'
+              }`}
+            />
+          </span>
+        </span>
+      ),
+    });
+
+    if (!isAgentsCollapsed) {
+      const visibleAgents = showAllChatAgents ? chatAgents : chatAgents.slice(0, 6);
+      visibleAgents.forEach((ag) => {
+        const idx = items.length;
+        const isSelected = activeChatAgentId === ag.id;
+        if (isSelected) {
+          currentActiveIdx = idx;
+        }
+        items.push({
+          id: `chat-agent-${ag.id}`,
+          label: ag.name,
+          sublabel: ag.archetype,
+          icon: <ThreadAgentAvatar name={ag.name} size={24} />,
+          onClick: () => {
+            if (onSelectChatAgent) {
+              onSelectChatAgent(isSelected ? null : ag);
+            }
+            if (window.innerWidth < 768) onClose();
+          },
+          trailing: (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditingChatAgent(ag);
+                setAgentModalOpen(true);
+              }}
+              className={`p-1 rounded-lg transition-colors cursor-pointer ${
+                isDark
+                  ? 'text-zinc-500 hover:text-white hover:bg-white/[0.08]'
+                  : 'text-zinc-400 hover:text-zinc-900 hover:bg-black/[0.06]'
+              }`}
+              title={`Edit ${ag.name}`}
+              aria-label={`Edit ${ag.name}`}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          ),
+        });
+      });
+
+      if (chatAgents.length > 6) {
+        items.push({
+          id: 'action-toggle-all-agents',
+          label: showAllChatAgents ? 'Show fewer agents' : `Show all agents (${chatAgents.length})`,
+          onClick: () => setShowAllChatAgents((v) => !v),
         });
       }
     }
@@ -701,7 +832,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: `pin-${bm.id}`,
           label: bm.snippet,
           sublabel: bm.threadTitle,
-          icon: <Pin className="w-3 h-3 fill-current" />,
+          icon: <Pin className="w-3 h-3 fill-current text-amber-500" />,
           onClick: () => {
             if (onSelectPinnedMessage) {
               onSelectPinnedMessage(bm.threadId, bm.messageId, bm.snippet);
@@ -825,7 +956,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             id: `thread-archived-${thread.id}`,
             label: thread.title,
             sublabel: normalizedQuery ? getMatchingSnippet(thread, normalizedQuery) : undefined,
-            icon: <Archive className="w-3 h-3 opacity-60" />,
+            icon: <Archive className="w-3.5 h-3.5 text-sky-500" />,
             onClick: () => {
               onSelectThread(thread.id);
               if (window.innerWidth < 768) onClose();
@@ -855,6 +986,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     normalizedQuery,
     isDark,
     isWorkspaceCollapsed,
+    isAgentsCollapsed,
+    showAllChatAgents,
+    chatAgents,
+    activeChatAgentId,
+    onSelectChatAgent,
     isArchivesExpanded,
     onNewChat,
     onClose,
@@ -879,35 +1015,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {isOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] md:hidden"
+          className="fixed inset-0 z-40 bg-transparent md:hidden"
           onClick={onClose}
           aria-hidden="true"
         />
       )}
       <aside
         data-testid="compact-half-sidebar"
-        className={`fixed md:static inset-y-0 left-0 z-50 w-[244px] max-w-[76vw] md:w-[244px] lg:w-[256px] xl:w-[264px] shrink-0 h-[100dvh] md:h-auto rounded-r-3xl md:rounded-none overflow-hidden border-r backdrop-blur-2xl flex flex-col transition-transform md:transition-all duration-200 ease-in-out select-none shadow-2xl md:shadow-none ${
+        className={`fixed md:static inset-y-0 left-0 z-50 w-[280px] max-w-[82vw] md:w-[280px] lg:w-[292px] xl:w-[300px] shrink-0 h-[100dvh] md:h-auto rounded-r-3xl md:rounded-none overflow-hidden border-r flex flex-col transition-transform md:transition-all duration-200 ease-in-out select-none shadow-2xl md:shadow-none ${
           isDark
-            ? 'bg-[#09090b] border-white/[0.08] text-white'
-            : 'bg-white border-black/[0.08] text-[#000000]'
-        } ${isOpen ? 'translate-x-0' : '-translate-x-full md:-ml-[244px] lg:-ml-[256px] xl:-ml-[264px]'}`}
+            ? 'bg-[#111113] border-white/[0.08] text-zinc-100'
+            : 'bg-[#fafafa] border-zinc-200/80 text-zinc-900'
+        } ${isOpen ? 'translate-x-0' : '-translate-x-full md:-ml-[280px] lg:-ml-[292px] xl:-ml-[300px]'}`}
       >
-        <div
-          className={`px-3 py-2.5 border-b flex items-center justify-between gap-2 ${
-            isDark ? 'border-white/[0.07]' : 'border-black/[0.07]'
-          }`}
-        >
-          <button
-            onClick={() => {
-              onNewChat();
-              if (window.innerWidth < 768) onClose();
-            }}
-            className="flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity shrink-0"
-          >
-            <GrokLogo size="sm" isDark={isDark} monochrome />
-          </button>
-
-          <div className="flex items-center gap-1 shrink-0">
+        <div className="px-3.5 pt-3 pb-1 flex items-center justify-end gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={() => {
                 onNewChat();
@@ -915,8 +1037,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                 isDark
-                  ? 'text-white/55 hover:text-white hover:bg-white/[0.06]'
-                  : 'text-black/55 hover:text-black hover:bg-black/[0.05]'
+                  ? 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                  : 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]'
               }`}
               title="New conversation"
               aria-label="New conversation"
@@ -938,8 +1060,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={onClose}
               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                 isDark
-                  ? 'text-white/55 hover:text-white hover:bg-white/[0.06]'
-                  : 'text-black/55 hover:text-black hover:bg-black/[0.05]'
+                  ? 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                  : 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]'
               }`}
               title="Close sidebar"
               aria-label="Close sidebar"
@@ -1269,7 +1391,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="relative">
             <Search
               className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
-                isDark ? 'text-white/35' : 'text-black/40'
+                isDark ? 'text-zinc-500' : 'text-zinc-400'
               }`}
             />
             <input
@@ -1279,10 +1401,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onBlur={() => setIsSearchFocused(false)}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search messages & chats..."
-              className={`w-full border rounded-xl pl-8 pr-7 py-2 text-xs focus:outline-none transition-colors ${
+              className={`w-full border rounded-xl pl-8 pr-7 py-2 text-[13px] focus:outline-none transition-colors ${
                 isDark
-                  ? 'bg-white/[0.03] border-white/[0.08] text-white placeholder-white/35 focus:border-white/25'
-                  : 'bg-black/[0.03] border-black/[0.08] text-black placeholder-black/40 focus:border-black/25'
+                  ? 'bg-white/[0.04] border-white/[0.09] text-zinc-100 placeholder-zinc-500 focus:border-white/25 focus:bg-white/[0.06]'
+                  : 'bg-white border-zinc-200 text-zinc-900 placeholder-zinc-400 focus:border-zinc-400 focus:bg-white'
               }`}
             />
             {searchTerm && (
@@ -1291,8 +1413,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => setSearchTerm('')}
                 className={`absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded-full transition-colors cursor-pointer ${
                   isDark
-                    ? 'text-white/50 hover:text-white hover:bg-white/[0.08]'
-                    : 'text-black/50 hover:text-black hover:bg-black/[0.06]'
+                    ? 'text-zinc-400 hover:text-white hover:bg-white/[0.1]'
+                    : 'text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.06]'
                 }`}
                 title="Clear search"
                 aria-label="Clear search"
@@ -1308,7 +1430,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <BounceSidebar
             items={bounceItems}
             value={activeBounceIndex}
-            dotColor={isDark ? '#ffffff' : '#0a0a0a'}
+            dotColor={isDark ? '#e4e4e7' : '#18181b'}
           />
 
           {onToggleArchiveThread && isArchivesExpanded && archivedThreads.length === 0 && (
@@ -1334,11 +1456,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Lightweight Single-Row Plan & Quota Strip */}
+        {/* Premium Padded Plan & Quota Chip */}
         <div
-          className={`px-3 py-2 border-t shrink-0 ${
-            isDark ? 'border-white/[0.07]' : 'border-black/[0.07]'
-          } ${
+          className={`px-3.5 pt-2.5 pb-1.5 shrink-0 ${
             isSearchFocused ? 'hidden md:block' : 'block'
           } [@media(max-height:520px)]:hidden md:[@media(max-height:520px)]:block`}
         >
@@ -1350,6 +1470,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : planCheck === 'spark'
                 ? 'Spark'
                 : 'Upgrade plan';
+            const planSub =
+              planCheck === 'fire'
+                ? 'Unlimited access'
+                : planCheck === 'spark'
+                ? 'Active plan'
+                : 'Unlock more';
             return (
               <button
                 type="button"
@@ -1365,25 +1491,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }
                   if (window.innerWidth < 768) onClose();
                 }}
-                className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                className={`w-full px-4 py-3 rounded-2xl border flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
                   isDark
-                    ? 'hover:bg-white/[0.05] text-white/85'
-                    : 'hover:bg-black/[0.04] text-black/85'
+                    ? 'bg-[#1a1a1f] border-white/[0.1] hover:bg-[#222228] hover:border-white/[0.16] text-zinc-100 shadow-[0_6px_20px_-8px_rgba(0,0,0,0.65)]'
+                    : 'bg-white border-zinc-200/90 hover:bg-zinc-50 hover:border-zinc-300 text-zinc-900 shadow-[0_6px_20px_-10px_rgba(15,23,42,0.16)]'
                 }`}
               >
-                <span className="text-[11.5px] font-medium tracking-tight truncate">
-                  {planLabel}
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1.5 text-[10.5px] font-mono tabular-nums shrink-0 ${
-                    isDark ? 'text-white/45' : 'text-black/45'
-                  }`}
-                >
-                  <span>
-                    {usageQuota.messagesUsed}/{usageQuota.messageLimit} msgs
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        planCheck === 'fire'
+                          ? 'bg-emerald-500'
+                          : planCheck === 'spark'
+                          ? 'bg-zinc-900 dark:bg-white'
+                          : 'bg-zinc-400'
+                      }`}
+                    />
+                    <span className="text-[13px] font-semibold tracking-[-0.01em] truncate">
+                      {planLabel}
+                    </span>
+                  </div>
+                  <div
+                    className={`mt-0.5 pl-3.5 text-[11px] truncate ${
+                      isDark ? 'text-zinc-400' : 'text-zinc-500'
+                    }`}
+                  >
+                    {planSub}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono tabular-nums ${
+                      isDark
+                        ? 'bg-white/[0.08] text-zinc-300'
+                        : 'bg-zinc-100 text-zinc-600'
+                    }`}
+                  >
+                    {usageQuota.messagesUsed}/{usageQuota.messageLimit}
                   </span>
-                  <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-                </span>
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 ${isDark ? 'text-zinc-500' : 'text-zinc-400'}`}
+                  />
+                </div>
               </button>
             );
           })()}
@@ -1391,8 +1541,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* User Account & Theme Row */}
         <div
-          className={`p-2 border-t flex items-center justify-between gap-1.5 text-xs ${
-            isDark ? 'border-white/[0.07] text-white/55' : 'border-black/[0.07] text-black/55'
+          className={`px-2.5 pt-1 pb-2.5 flex items-center justify-between gap-1.5 text-xs ${
+            isDark ? 'text-zinc-400' : 'text-zinc-600'
           }`}
         >
           <button
@@ -1413,8 +1563,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }
               if (window.innerWidth < 768) onClose();
             }}
-            className={`flex items-center gap-2.5 min-w-0 flex-1 px-2 py-1.5 rounded-lg transition-colors cursor-pointer text-left ${
-              isDark ? 'hover:text-white hover:bg-white/[0.05]' : 'hover:text-black hover:bg-black/[0.04]'
+            className={`flex items-center gap-2.5 min-w-0 flex-1 px-2 py-1.5 rounded-xl transition-colors cursor-pointer text-left ${
+              isDark ? 'hover:text-white hover:bg-white/[0.06]' : 'hover:text-zinc-950 hover:bg-black/[0.04]'
             }`}
             title={
               UserAccountStore.isGuest()
@@ -1422,27 +1572,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : 'Open Profile, AI Model Backend & Settings'
             }
           >
-            <div
-              className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold shrink-0 border ${
-                isDark
-                  ? 'bg-white/[0.06] border-white/15 text-white'
-                  : 'bg-black/[0.04] border-black/15 text-black'
-              }`}
-            >
+            <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[11.5px] font-medium shrink-0 ${
+              isDark ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-900 text-white'
+            }`}>
               {(userProfile.displayName || 'U').slice(0, 1).toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
               <div
-                className={`truncate font-medium text-xs ${
-                  isDark ? 'text-white/90' : 'text-black/90'
+                className={`truncate font-medium text-[12.5px] ${
+                  isDark ? 'text-zinc-100' : 'text-zinc-900'
                 }`}
               >
                 {userProfile.displayName || 'User'}
               </div>
               {UserAccountStore.isGuest() ? (
                 <div
-                  className={`text-[10.5px] font-medium truncate hover:underline ${
-                    isDark ? 'text-white/60 hover:text-white' : 'text-black/60 hover:text-black'
+                  className={`text-[10.5px] font-normal truncate hover:underline ${
+                    isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-zinc-500 hover:text-zinc-900'
                   }`}
                   title="Sign in to save your history & keep your research"
                 >
@@ -1455,7 +1601,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     openStreakCenter('badges');
                   }}
                   className={`text-[10.5px] font-mono tabular-nums truncate transition-colors ${
-                    isDark ? 'text-white/45 hover:text-white/80' : 'text-black/45 hover:text-black/80'
+                    isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-zinc-500 hover:text-zinc-900'
                   }`}
                   title="Open Streak Calendar, Achievement Badges & Reminder Settings"
                 >
@@ -1469,7 +1615,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               onClick={onToggleTheme}
               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                isDark ? 'hover:text-white hover:bg-white/[0.06]' : 'hover:text-black hover:bg-black/[0.05]'
+                isDark
+                  ? 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                  : 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]'
               }`}
               title={`Switch to ${isDark ? 'Light' : 'Dark'} mode`}
               aria-label="Toggle theme"
@@ -1491,6 +1639,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
           />
         </Suspense>
       )}
+
+      <ChatAgentsModal
+        isOpen={agentModalOpen}
+        editingAgent={editingChatAgent}
+        isDark={isDark}
+        onClose={() => {
+          setAgentModalOpen(false);
+          setEditingChatAgent(null);
+        }}
+        onSaved={(saved) => {
+          if (activeChatAgentId === saved.id) {
+            onSelectChatAgent?.(saved);
+          }
+        }}
+        onDeleted={(deletedId) => {
+          if (activeChatAgentId === deletedId) {
+            onSelectChatAgent?.(null);
+          }
+        }}
+      />
     </>
   );
 };

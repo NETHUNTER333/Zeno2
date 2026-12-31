@@ -347,11 +347,60 @@ export async function pullSocialContextForChat(
     }
   }
 
-  // 5. Reddit natural-language search or subreddit feed (+ top comments for top post when requested)
+  // 5. Reddit natural-language search or subreddit feed — Monid (freeapi.so / sft) primary, direct JSON fallback
   if (intent.wantsReddit && !intent.urls.some((u) => parseRedditUrl(u))) {
     tasks.push(
       (async () => {
         const started = Date.now();
+        if (isMonidConfigured()) {
+          try {
+            const toolId = intent.subreddit ? 'reddit_subreddit_posts' : 'reddit_search';
+            const input = intent.subreddit
+              ? { subreddit: intent.subreddit, sort: 'hot', limit: 5 }
+              : { query: topic, limit: 5 };
+            const m = await runMonidFreeTool(toolId, input, {
+              timeoutMs: 9000,
+              maxPollAttempts: 5,
+              pollIntervalMs: 750,
+            });
+            const payload: any = m.data;
+            const arr = Array.isArray(payload?.posts)
+              ? payload.posts
+              : Array.isArray(payload?.data)
+              ? payload.data
+              : Array.isArray(payload)
+              ? payload
+              : [];
+            for (const p of arr.slice(0, 5)) {
+              const pUrl = String(p?.url || p?.permalink || '');
+              if (!pUrl) continue;
+              const fullUrl = pUrl.startsWith('/') ? `https://www.reddit.com${pUrl}` : pUrl;
+              if (!validateSafePublicHttpUrl(fullUrl)) continue;
+              result.redditPosts.push({
+                platform: 'reddit',
+                id: String(p.id || fullUrl),
+                url: fullUrl,
+                subreddit: String(p.subreddit || intent.subreddit || 'reddit'),
+                author: String(p.author || 'redditor'),
+                title: String(p.title || 'Reddit post'),
+                text: String(p.selftext || p.text || '').slice(0, 400),
+                upvotes: Number(p.ups ?? p.score ?? 0) || undefined,
+                comments: Number(p.num_comments ?? p.comments ?? 0) || undefined,
+              });
+            }
+            if (result.redditPosts.length > 0) {
+              result.toolsUsed.push({
+                tool: `social.reddit.${intent.subreddit ? 'subreddit' : 'search'}`,
+                query: intent.subreddit ? `r/${intent.subreddit}` : topic,
+                durationMs: Date.now() - started,
+                resultsCount: result.redditPosts.length,
+                endpoint: `monid/${toolId}`,
+              });
+              return;
+            }
+          } catch {}
+        }
+
         const url = intent.subreddit
           ? `https://www.reddit.com/r/${encodeURIComponent(intent.subreddit)}/hot.json?limit=5`
           : `https://www.reddit.com/search.json?q=${encodeURIComponent(topic)}&sort=relevance&t=month&limit=5`;
@@ -364,7 +413,6 @@ export async function pullSocialContextForChat(
             const json = await resp.json().catch(() => null);
             const posts: ChatRedditPost[] = normalizeRedditListing(json, 5);
             if (posts.length > 0) {
-              // Fetch top comments on the first matching thread when user asked for comments/discussion
               if ((intent.wantsComments || options.includeComments) && posts[0]?.url?.includes('reddit.com/r/')) {
                 try {
                   const u = new URL(posts[0].url);
@@ -390,32 +438,6 @@ export async function pullSocialContextForChat(
             }
           }
         } catch {}
-
-        // Fallback via Monid if Reddit JSON failed
-        if (result.redditPosts.length === 0 && isMonidConfigured()) {
-          try {
-            const m = await runMonidFreeTool('reddit_search', { query: topic, limit: 5 });
-            const payload: any = m.data;
-            const arr = Array.isArray(payload?.posts) ? payload.posts : Array.isArray(payload) ? payload : [];
-            for (const p of arr.slice(0, 5)) {
-              const pUrl = String(p?.url || p?.permalink || '');
-              if (!pUrl) continue;
-              const fullUrl = pUrl.startsWith('/') ? `https://www.reddit.com${pUrl}` : pUrl;
-              if (!validateSafePublicHttpUrl(fullUrl)) continue;
-              result.redditPosts.push({
-                platform: 'reddit',
-                id: String(p.id || fullUrl),
-                url: fullUrl,
-                subreddit: String(p.subreddit || intent.subreddit || 'reddit'),
-                author: String(p.author || 'redditor'),
-                title: String(p.title || 'Reddit post'),
-                text: String(p.selftext || p.text || '').slice(0, 400),
-                upvotes: Number(p.ups ?? p.score ?? 0) || undefined,
-                comments: Number(p.num_comments ?? p.comments ?? 0) || undefined,
-              });
-            }
-          } catch {}
-        }
       })()
     );
   }

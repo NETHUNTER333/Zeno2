@@ -142,7 +142,7 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
   const [toolToolkit, setToolToolkit] = useState('hackernews');
   const [loadingTools, setLoadingTools] = useState(false);
   const [composioTools, setComposioTools] = useState<ComposioToolItem[]>([]);
-  const [selectedToolSlug, setSelectedToolSlug] = useState('HACKERNEWS_GET_FRONTPAGE');
+  const [selectedToolSlug, setSelectedToolSlug] = useState('HACKERNEWS_GET_UPDATES');
   const [toolArgsJson, setToolArgsJson] = useState('{}');
   const [runningTool, setRunningTool] = useState(false);
   const [toolOutput, setToolOutput] = useState<{
@@ -346,7 +346,12 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
       const safeUrl = safeHttpsHref(parsed.data.redirectUrl);
       if (safeUrl) {
         setPendingOAuth({ name: item.name, url: safeUrl });
-        showNotice(`Authorization link ready for ${item.name}. Open it below to finish connecting.`);
+        showNotice(`Authorization link ready for ${item.name}. Tap "Open login" below to finish connecting.`);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (parsed.data?.status === 'connected') {
+        showNotice(parsed.data?.message || `${item.name} is already connected.`);
+      } else if (parsed.data?.message) {
+        showNotice(parsed.data.message);
       }
       void loadApps();
     } catch {
@@ -381,8 +386,12 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
   const handleConnectGoogleWorkspace = async () => {
     setBusySlug('google-workspace');
     try {
-      await connectGoogleWorkspace();
-      showNotice('Google Workspace connected for Calendar, Gmail, Tasks & Drive.');
+      const result = await connectGoogleWorkspace({ forceConsent: true });
+      if (result.connected && result.accessToken) {
+        showNotice('Google Workspace connected for Calendar, Gmail, Tasks & Drive.');
+      } else {
+        showNotice(result.error || 'Google Workspace sign-in did not complete.');
+      }
     } catch (err: any) {
       showNotice(err?.message || 'Could not connect Google Workspace.');
     } finally {
@@ -492,11 +501,11 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
     <div className={`min-h-dvh w-full flex flex-col ${bgPage}`}>
       {/* Sticky Minimal Header */}
       <header
-        className={`sticky top-0 z-20 border-b backdrop-blur-md ${
+        className={`sticky top-0 z-20 border-b ${
           isDark ? 'bg-[#09090b]/90 border-white/[0.07]' : 'bg-[#fafafa]/90 border-black/[0.07]'
         }`}
       >
-        <div className="max-w-4xl mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-3">
+        <div className="max-w-4xl mx-auto px-4 sm:px-8 py-2.5 sm:py-0 sm:h-14 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -508,14 +517,14 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
             >
               <ArrowLeft className="w-4 h-4" strokeWidth={1.7} />
             </button>
-            <h1 className="text-sm sm:text-[15px] font-semibold tracking-tight truncate">
+            <h1 className="text-[15px] font-semibold tracking-tight whitespace-nowrap">
               Automations
             </h1>
           </div>
 
           <nav
             aria-label="Automations views"
-            className={`inline-flex items-center p-1 rounded-full overflow-x-auto max-w-full ${surfaceSubtle}`}
+            className={`inline-flex items-center p-1 rounded-full overflow-x-auto w-full sm:w-auto max-w-full ${surfaceSubtle}`}
           >
             {(
               [
@@ -529,7 +538,7 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex-1 sm:flex-none px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   tab === item.id
                     ? isDark
                       ? 'bg-white text-zinc-950 shadow-sm'
@@ -923,15 +932,15 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
                 <div>
                   <h3 className="text-sm font-semibold">Run a tool call</h3>
                   <p className={`text-xs ${muted}`}>
-                    Start with <span className="font-mono">HACKERNEWS_GET_FRONTPAGE</span> (no OAuth login needed) or pick any tool below.
+                    Start with <span className="font-mono">HACKERNEWS_GET_UPDATES</span> (no OAuth login needed) or pick any tool below.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedToolSlug('HACKERNEWS_GET_FRONTPAGE');
+                    setSelectedToolSlug('HACKERNEWS_GET_UPDATES');
                     setToolArgsJson('{}');
-                    void executeComposioTool('HACKERNEWS_GET_FRONTPAGE', {});
+                    void executeComposioTool('HACKERNEWS_GET_UPDATES', {});
                   }}
                   disabled={runningTool}
                   className={`h-8 px-3.5 rounded-full text-xs font-medium self-start sm:self-auto shrink-0 cursor-pointer disabled:opacity-40 ${secondaryBtn}`}
@@ -947,7 +956,7 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
                     type="text"
                     value={selectedToolSlug}
                     onChange={(e) => setSelectedToolSlug(e.target.value.toUpperCase())}
-                    placeholder="HACKERNEWS_GET_FRONTPAGE"
+                    placeholder="HACKERNEWS_GET_UPDATES"
                     className={`w-full rounded-2xl border px-3.5 h-10 text-xs font-mono outline-none ${inputCls}`}
                   />
                 </label>
@@ -1135,7 +1144,7 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
       {/* Write-Action Approval Popup */}
       {approvalPrompt && (
         <div
-          className="fixed inset-0 z-[140] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-6"
+          className="fixed inset-0 z-[140] bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-6"
           onClick={() => setApprovalPrompt(null)}
         >
           <div
@@ -1170,7 +1179,7 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
       {/* Write-Tool Execution Approval Popup */}
       {pendingToolApproval && (
         <div
-          className="fixed inset-0 z-[140] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-6"
+          className="fixed inset-0 z-[140] bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-6"
           onClick={() => setPendingToolApproval(null)}
         >
           <div
@@ -1210,7 +1219,7 @@ export const AutomationsPage: React.FC<AutomationsPageProps> = ({
       {/* Custom Automation Composer Popup */}
       {showCreateModal && (
         <div
-          className="fixed inset-0 z-[140] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-6"
+          className="fixed inset-0 z-[140] bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-6"
           onClick={() => setShowCreateModal(false)}
         >
           <form

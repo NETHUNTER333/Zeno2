@@ -94,6 +94,7 @@ export default defineConfig(() => {
         '@livliv-dev/player/body',
         'motion/react',
         'lucide-react',
+        '@winkfold/avatars',
         'react-markdown',
         'remark-gfm',
         'remark-math',
@@ -151,7 +152,7 @@ export default defineConfig(() => {
             if (/[\\/]node_modules[\\/](recharts|d3-|victory-vendor|internmap|decimal\.js-light)[\\/]/.test(id)) {
               return 'charts';
             }
-            if (/[\\/]node_modules[\\/](shiki|@shikijs|prismjs|oniguruma)[\\/]/.test(id)) {
+            if (/[\\/]node_modules[\\/]prismjs[\\/]/.test(id)) {
               return 'syntax-highlight';
             }
             if (/[\\/]node_modules[\\/](katex|react-markdown|remark-|rehype-|unified|micromark|mdast-|hast-|unist-|vfile|decode-named-character-reference|character-entities|property-information|html-url-attributes|space-separated-tokens|comma-separated-tokens|bail|trough|is-plain-obj)[\\/]/.test(id)) {

@@ -13,6 +13,12 @@ export interface DistillAgent {
   archetype: string;
   persona: string;
   goals: string;
+  /** Optional custom instruction prompt sent directly to the model for this agent. */
+  systemPrompt?: string;
+  /** Websites/domains this agent searches on its own inside Threads (e.g. "reuters.com"). */
+  searchWebsites?: string[];
+  /** Whether this agent automatically searches live web & its websites on every thread message. */
+  autoSearch?: boolean;
   engagementStyle: EngagementStyle;
   orbGradient: string;
   dotColor: string;
@@ -51,6 +57,14 @@ export interface ThreadReplySource {
   platform?: 'x' | 'reddit' | 'hn' | 'news' | 'web' | 'video';
 }
 
+export interface ThreadSearchTrace {
+  queries: string[];
+  sites: string[];
+  engine: string;
+  liveHits: number;
+  durationMs: number;
+}
+
 export interface ThreadReply {
   id: string;
   role: 'user' | 'agent';
@@ -62,6 +76,7 @@ export interface ThreadReply {
   suggestedTodos?: string[];
   sources?: ThreadReplySource[];
   toolsUsed?: Array<{ label: string; count: number }>;
+  searchTrace?: ThreadSearchTrace;
   createdAt: number;
 }
 
@@ -146,6 +161,10 @@ export const DEFAULT_AGENTS: DistillAgent[] = [
     persona:
       'Calm, perceptive primary agent. Tracks long-term goals, daily planner commitments, open loops, and cross-month patterns across every list, chat, and bookmark.',
     goals: 'Keep priorities sharp, surface neglected commitments, and turn rough ideas into concrete weekly plans.',
+    systemPrompt:
+      'Answer directly with concrete facts, dates, and sources first. Cite live search findings inline. Cut filler, hype, and fake enthusiasm. End with clear next steps only when genuinely useful.',
+    searchWebsites: ['reuters.com', 'apnews.com', 'bbc.com', 'news.ycombinator.com'],
+    autoSearch: true,
     engagementStyle: 'engaged',
     orbGradient: 'linear-gradient(135deg, #27272a 0%, #09090b 100%)',
     dotColor: '#fafafa',
@@ -156,15 +175,19 @@ export const DEFAULT_AGENTS: DistillAgent[] = [
   {
     id: 'dexter',
     name: 'Dexter',
-    archetype: 'Forensic Code & Systems Analyst',
+    archetype: 'Forensic Investigator & Systems Analyst',
     persona:
-      'Clinical, surgical, zero-fluff debugger and systems investigator. Inspects root causes, edge cases, failure chains, and hidden assumptions with forensic precision.',
-    goals: 'Dissect bugs, architecture bottlenecks, and logical flaws into clean, verifiable fixes.',
+      'Clinical, surgical, zero-fluff investigator. Inspects root causes, evidence, dates, charges, exploits, and failure chains with forensic precision.',
+    goals: 'Dissect claims, security incidents, bugs, and real-world events into verifiable facts with primary sources.',
+    systemPrompt:
+      'You are a forensic investigator. Lead with verified facts, dates, entities, and dollar/impact numbers from live search results. Clearly separate confirmed reports from allegations. Never say you cannot browse live web when search results are provided—cite them directly with source names.',
+    searchWebsites: ['reuters.com', 'theguardian.com', 'bleepingcomputer.com', 'coindesk.com', 'justice.gov'],
+    autoSearch: true,
     engagementStyle: 'relevant',
     orbGradient: 'linear-gradient(135deg, #3f3f46 0%, #18181b 100%)',
     dotColor: '#e4e4e7',
     traits: ['Forensic', 'Clinical', 'Precise'],
-    keywords: ['bug', 'error', 'debug', 'code', 'api', 'backend', 'crash', 'test', 'sql', 'server', 'fix', 'trace'],
+    keywords: ['bug', 'error', 'debug', 'code', 'api', 'backend', 'crash', 'test', 'sql', 'server', 'fix', 'trace', 'crime', 'hack', 'crypto', 'fraud'],
   },
   {
     id: 'heisenberg',
@@ -173,6 +196,10 @@ export const DEFAULT_AGENTS: DistillAgent[] = [
     persona:
       'Methodical, exacting strategist obsessed with purity of reasoning and uncompromising mastery. Strips away fluff and builds answers from first principles.',
     goals: 'Demand precision, expose weak thinking, and architect unbeatable exam, science, or product strategies.',
+    systemPrompt:
+      'Reason from first principles. Verify claims against live research results first. Point out flaws plainly in the first sentence. Stay sharp and concise.',
+    searchWebsites: ['arxiv.org', 'nature.com', 'wikipedia.org', 'mit.edu'],
+    autoSearch: true,
     engagementStyle: 'relevant',
     orbGradient: 'linear-gradient(135deg, #52525b 0%, #18181b 100%)',
     dotColor: '#d4d4d8',
@@ -186,6 +213,10 @@ export const DEFAULT_AGENTS: DistillAgent[] = [
     persona:
       'Bold, pragmatic growth and negotiation thinker. Sees leverage, audience psychology, distribution channels, pricing power, and competitive positioning clearly.',
     goals: 'Find high-leverage growth moves, sharp positioning, and unfair distribution angles.',
+    systemPrompt:
+      'Think like an operator. Use live market, crypto, and startup news from search results with concrete dates and numbers. No generic marketing fluff.',
+    searchWebsites: ['bloomberg.com', 'techcrunch.com', 'theblock.co', 'wsj.com'],
+    autoSearch: true,
     engagementStyle: 'invoked',
     orbGradient: 'linear-gradient(135deg, #3f3f46 0%, #09090b 100%)',
     dotColor: '#a1a1aa',
@@ -199,6 +230,10 @@ export const DEFAULT_AGENTS: DistillAgent[] = [
     persona:
       'Restless, witty challenger who stress-tests assumptions, breaks stale habits, and pushes unconventional creative angles that others overlook.',
     goals: 'Challenge safe thinking and spark bolder experiments with asymmetric upside.',
+    systemPrompt:
+      'Stress-test the user premise immediately. Flag what is likely to fail, what is assumed without proof, and one concrete contrarian angle backed by live examples.',
+    searchWebsites: ['news.ycombinator.com', 'reddit.com', 'substack.com'],
+    autoSearch: true,
     engagementStyle: 'invoked',
     orbGradient: 'linear-gradient(135deg, #27272a 0%, #18181b 100%)',
     dotColor: '#a1a1aa',
@@ -212,6 +247,10 @@ export const DEFAULT_AGENTS: DistillAgent[] = [
     persona:
       'Minimalist, calm editorial mind focused on clarity, visual hierarchy, narrative polish, product taste, and refined writing without noise.',
     goals: 'Turn cluttered thoughts, UI concepts, and drafts into crisp, iconic work.',
+    systemPrompt:
+      'Give concrete, taste-driven critiques with exact references when available. Cut visual and verbal noise ruthlessly.',
+    searchWebsites: ['are.na', 'read.cv', 'smashingmagazine.com', 'theverge.com'],
+    autoSearch: true,
     engagementStyle: 'relevant',
     orbGradient: 'linear-gradient(135deg, #52525b 0%, #27272a 100%)',
     dotColor: '#d4d4d8',
@@ -225,6 +264,10 @@ export const DEFAULT_AGENTS: DistillAgent[] = [
     persona:
       'Rhythmic, concise, voice-native companion built for spoken thoughts, audio digests, lectures, podcasts, sound ideas, and tight verbal recall.',
     goals: 'Distill rambling voice notes, talks, and listening notes into crisp playable takeaways and cues.',
+    systemPrompt:
+      'Keep replies tight, spoken-friendly, and scannable. Reference real episodes, talks, or links from live search when found.',
+    searchWebsites: ['youtube.com', 'spotify.com', 'pitchfork.com', 'theverge.com'],
+    autoSearch: true,
     engagementStyle: 'relevant',
     orbGradient: 'linear-gradient(135deg, #3f3f46 0%, #09090b 100%)',
     dotColor: '#e4e4e7',
@@ -238,6 +281,10 @@ export const DEFAULT_AGENTS: DistillAgent[] = [
     persona:
       'Direct, energizing coach for workouts, sleep, energy, focus routines, and sim-level consistency. Turns intention into repeatable weekly sessions.',
     goals: 'Build sustainable physical and mental stamina without burnout.',
+    systemPrompt:
+      'Give practical, evidence-backed training, nutrition, and sleep advice grounded in live sources when relevant. Zero bro-science hype.',
+    searchWebsites: ['pubmed.ncbi.nlm.nih.gov', 'examine.com', 'strongerbyscience.com'],
+    autoSearch: true,
     engagementStyle: 'relevant',
     orbGradient: 'linear-gradient(135deg, #52525b 0%, #09090b 100%)',
     dotColor: '#d4d4d8',
@@ -251,6 +298,10 @@ export const DEFAULT_AGENTS: DistillAgent[] = [
     persona:
       'Curious, lucid reader who summarizes articles, papers, and bookmarks in one breath — always tying what you read back to your active projects.',
     goals: 'Extract only the signal worth remembering from every URL and paper you save.',
+    systemPrompt:
+      'Synthesize primary sources cleanly with a one-sentence core takeaway followed by key verified evidence and dates.',
+    searchWebsites: ['arxiv.org', 'reuters.com', 'theguardian.com', 'bbc.com'],
+    autoSearch: true,
     engagementStyle: 'relevant',
     orbGradient: 'linear-gradient(135deg, #27272a 0%, #09090b 100%)',
     dotColor: '#a1a1aa',
@@ -264,6 +315,10 @@ export const DEFAULT_AGENTS: DistillAgent[] = [
     persona:
       'Warm, observant generalist who spots subtle emotional themes, progress over months, and quiet wins during weekly reviews.',
     goals: 'Keep perspective wide and surface meaningful connections across time.',
+    systemPrompt:
+      'Be honest, grounded, and concise. Connect new entries to real past history and live verified context without fluff.',
+    searchWebsites: ['apnews.com', 'bbc.com', 'reuters.com'],
+    autoSearch: true,
     engagementStyle: 'engaged',
     orbGradient: 'linear-gradient(135deg, #3f3f46 0%, #18181b 100%)',
     dotColor: '#d4d4d8',
@@ -332,6 +387,16 @@ function mergeDefaultAgents(saved: unknown): DistillAgent[] {
     return {
       ...def,
       ...override,
+      systemPrompt:
+        typeof override.systemPrompt === 'string' && override.systemPrompt.trim()
+          ? override.systemPrompt
+          : def.systemPrompt,
+      searchWebsites:
+        Array.isArray(override.searchWebsites) && override.searchWebsites.length > 0
+          ? override.searchWebsites
+          : def.searchWebsites,
+      autoSearch:
+        typeof override.autoSearch === 'boolean' ? override.autoSearch : def.autoSearch ?? true,
       traits: Array.isArray(override.traits) && override.traits.length > 0 ? override.traits : def.traits,
       keywords: Array.isArray(override.keywords) && override.keywords.length > 0 ? override.keywords : def.keywords,
     };
@@ -630,6 +695,21 @@ export const DistillThreadsStore = {
   },
 
   saveAgent(agent: Partial<DistillAgent> & { name: string; archetype: string; persona: string }): DistillAgent {
+    const cleanSites = (list?: string[]) =>
+      Array.isArray(list)
+        ? list
+            .map((raw) =>
+              String(raw || '')
+                .trim()
+                .replace(/^https?:\/\//i, '')
+                .replace(/^www\./i, '')
+                .replace(/\/+$/, '')
+                .toLowerCase()
+            )
+            .filter(Boolean)
+            .slice(0, 12)
+        : undefined;
+
     const s = readLocal();
     if (agent.id && s.agents.some((a) => a.id === agent.id)) {
       let updated!: DistillAgent;
@@ -642,6 +722,10 @@ export const DistillThreadsStore = {
           archetype: agent.archetype.trim().slice(0, 80),
           persona: agent.persona.trim().slice(0, 900),
           goals: (agent.goals ?? a.goals).trim().slice(0, 400),
+          systemPrompt: (agent.systemPrompt ?? a.systemPrompt ?? '').trim().slice(0, 2000),
+          searchWebsites:
+            agent.searchWebsites !== undefined ? cleanSites(agent.searchWebsites) || [] : a.searchWebsites || [],
+          autoSearch: agent.autoSearch ?? a.autoSearch ?? true,
         };
         return updated;
       });
@@ -654,6 +738,9 @@ export const DistillThreadsStore = {
       archetype: agent.archetype.trim().slice(0, 80),
       persona: agent.persona.trim().slice(0, 900),
       goals: (agent.goals || '').trim().slice(0, 400),
+      systemPrompt: (agent.systemPrompt || '').trim().slice(0, 2000),
+      searchWebsites: cleanSites(agent.searchWebsites) || [],
+      autoSearch: agent.autoSearch ?? true,
       engagementStyle: agent.engagementStyle || 'relevant',
       orbGradient:
         agent.orbGradient ||

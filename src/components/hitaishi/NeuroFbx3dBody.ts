@@ -5,9 +5,11 @@ import type { Body, BodyExpression, Pose } from '@livliv-dev/player/body';
 import type { HitaishiActionId, HitaishiLoopMotionId } from './hitaishiCatalog';
 import {
   COMPANION_CLIP_MAP,
+  easeInOutCubic,
   loadAjianClipData,
   loadAjianRig,
   loadVrmaClipData,
+  pickNextCuteIdleClip,
   sampleVrmaWorldDeltas,
   type AjianClipJson,
   type AjianRigJson,
@@ -300,6 +302,8 @@ export class NeuroFbx3dBody implements Body {
   private _returningToIdle = false;
   private readonly _prevQuats = new Map<string, THREE.Quaternion>();
   private clipBlendAlpha = 1;
+  private clipBlendDuration = 0.52;
+  private nextIdleCycleAt = 9.0;
   private readonly _blendTargetQ = new THREE.Quaternion();
 
   constructor(variant: NeuroVariantId = 'neuro', onClipChange?: (clipId: CompanionClipId | null) => void) {
@@ -354,8 +358,9 @@ export class NeuroFbx3dBody implements Body {
     else if (id === 'tilt') void this.playClip('lookaround', false);
   }
 
-  async playDefaultIdle(): Promise<void> {
-    const id: CompanionClipId = this.variant === 'evil' ? 'relax' : 'idle-maid';
+  async playDefaultIdle(nextIdleId?: CompanionClipId): Promise<void> {
+    const id: CompanionClipId = nextIdleId || (this.variant === 'evil' ? 'cute-sway' : 'cute-idle');
+    this.nextIdleCycleAt = this.elapsed + 8.5 + Math.random() * 5.5;
     await this.playClip(id, true, true);
   }
 
@@ -394,6 +399,7 @@ export class NeuroFbx3dBody implements Body {
     this.activeClipLoop = forceLoop ?? Boolean(meta.loop);
     this.isDefaultIdleClip = asDefaultIdle;
     this._returningToIdle = false;
+    this.clipBlendDuration = meta.blendDuration ?? 0.5;
     this.clipBlendAlpha = 0;
     this.onClipChange?.(asDefaultIdle ? null : clipId);
     return true;
@@ -880,7 +886,11 @@ export class NeuroFbx3dBody implements Body {
     const sadW = Number(expr.sad || 0);
     const mouthOpen = Math.max(0, Math.min(1, Number(P.mouthOpen || 0)));
 
-    // 1. Advance active clip & sample world-space deltas
+    // 1. Auto-cycle cute idles smoothly via Ajian Motion engine
+    if (this.isDefaultIdleClip && this.elapsed >= this.nextIdleCycleAt) {
+      void this.playDefaultIdle(pickNextCuteIdleClip(this.activeClipMeta?.id || 'cute-idle'));
+    }
+
     const usingVrma = Boolean(this.activeVrma);
     if (this.activeClipMeta && (this.activeVrma || this.activeAjian)) {
       const dur = this.activeVrma ? this.activeVrma.duration : this.activeAjian!.duration;
@@ -891,7 +901,7 @@ export class NeuroFbx3dBody implements Body {
         } else if (!this._returningToIdle) {
           this._returningToIdle = true;
           this.activeClipTime = dur;
-          void this.playDefaultIdle();
+          void this.playDefaultIdle(pickNextCuteIdleClip(this.activeClipMeta.id));
         }
       }
 
@@ -901,7 +911,8 @@ export class NeuroFbx3dBody implements Body {
         this.sampleAjianDeltasInto(this.activeAjian, this.activeClipTime);
       }
 
-      this.clipBlendAlpha = Math.min(1, this.clipBlendAlpha + safeDt * 4.5);
+      this.clipBlendAlpha = Math.min(1, this.clipBlendAlpha + safeDt / Math.max(0.18, this.clipBlendDuration));
+      const easedAlpha = easeInOutCubic(this.clipBlendAlpha);
 
       // Apply top-down world-space delta retargeting onto all 51 bones (arms, forearms, hands, 30 finger joints, legs)
       for (let i = 0; i < this.boundBones.length; i++) {
@@ -945,10 +956,10 @@ export class NeuroFbx3dBody implements Body {
           this._blendTargetQ.copy(_qDesiredWorld);
         }
 
-        if (this.clipBlendAlpha < 0.999) {
+        if (easedAlpha < 0.999) {
           const prev = this._prevQuats.get(b.stdName);
           if (prev) {
-            b.bone.quaternion.copy(prev).slerp(this._blendTargetQ, this.clipBlendAlpha);
+            b.bone.quaternion.copy(prev).slerp(this._blendTargetQ, easedAlpha);
           } else {
             b.bone.quaternion.copy(this._blendTargetQ);
           }
