@@ -215,7 +215,11 @@ import { registerSocialMediaProxyRoutes } from './server/socialMediaProxyRoutes'
 import { registerInstacloudAndShareRoutes } from './server/instacloudAndShareRoutes';
 import { registerStudyTopicRoutes } from './server/studyTopicRoutes';
 import { registerYoutubeAndPdfStudyRoutes } from './server/youtubeAndPdfStudyRoutes';
-import { registerSearchAndTregRoutes } from './server/searchAndTregRoutes';
+import {
+  registerSearchAndTregRoutes,
+  fetchServerOpenMeteoWeatherSources,
+  resolveRequestLocation,
+} from './server/searchAndTregRoutes';
 import { registerLiveSearchAndSummarizeRoutes } from './server/liveSearchAndSummarizeRoutes';
 import {
   isValidCoordinate,
@@ -6350,6 +6354,7 @@ registerLiveSearchAndSummarizeRoutes(app, {
   searchRealXPostsViaFlovia,
   searchWebViaFloviaExa,
   fetchRealXHandlePostsViaTreg,
+  resolveCoreTopic,
   resolveRequestLocation,
   fetchServerOpenMeteoWeatherSources,
 });

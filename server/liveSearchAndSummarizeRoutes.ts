@@ -29,9 +29,14 @@ export interface LiveSearchAndSummarizeRoutesDeps {
   detectXHandleFromText: (text: string) => string | null;
   searchRealXPostsViaFlovia: (query: string) => Promise<any[]>;
   searchWebViaFloviaExa: (query: string) => Promise<any[]>;
-  fetchRealXHandlePostsViaTreg: (handle: string) => Promise<any[]>;
-  resolveRequestLocation: (...args: any[]) => Promise<any>;
-  fetchServerOpenMeteoWeatherSources: (...args: any[]) => Promise<any>;
+  fetchRealXHandlePostsViaTreg: (handle: string, maxPosts?: number) => Promise<any>;
+  resolveCoreTopic: (
+    userQuery: string,
+    messages: Array<{ role: string; content: string; attachments?: any[] }>,
+    attachmentExtractedTopic?: string
+  ) => string;
+  resolveRequestLocation: (...args: any[]) => any;
+  fetchServerOpenMeteoWeatherSources: (...args: any[]) => Promise<any[]>;
 }
 
 export function registerLiveSearchAndSummarizeRoutes(
@@ -54,6 +59,7 @@ export function registerLiveSearchAndSummarizeRoutes(
     searchRealXPostsViaFlovia,
     searchWebViaFloviaExa,
     fetchRealXHandlePostsViaTreg,
+    resolveCoreTopic,
     resolveRequestLocation,
     fetchServerOpenMeteoWeatherSources,
   } = deps;

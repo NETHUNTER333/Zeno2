@@ -28,9 +28,61 @@ import {
 import { isAdultQueryOrText } from "./legalAndSafetyEngine";
 import { isValidCoordinate, type LocationContext } from "./locationService";
 import { resolveRequestLocationContext } from "./geolocationService";
+import { registerLocationWeatherRoutes } from "./locationWeatherRoutes";
+import { analyzeLocationIntent } from "./locationContextService";
+import {
+  formatWeatherReportAsSearchSources,
+  getLiveWeatherReport,
+} from "./weatherService";
 
 export interface SearchAndTregRoutesDeps {
   searchImagesViaTreg: (query: string, limit?: any) => Promise<any[]>;
+}
+
+export interface ServerLocationInfo extends LocationContext {
+  source: 'gps' | 'manual' | 'ip' | 'disabled' | 'none';
+}
+
+export function resolveRequestLocation(req: express.Request, payloadLocation?: any): ServerLocationInfo {
+  const ctx = resolveRequestLocationContext(req, payloadLocation);
+  return {
+    ...ctx,
+    source: (ctx.detectionMethod || 'none') as ServerLocationInfo['source'],
+  };
+}
+
+export async function fetchServerOpenMeteoWeatherSources(
+  userQuery: string,
+  locationInfo?: ServerLocationInfo
+): Promise<any[]> {
+  const intent = analyzeLocationIntent(userQuery);
+  if (intent.intentType !== 'weather') {
+    return [];
+  }
+  try {
+    if (intent.explicitPlace) {
+      const report = await getLiveWeatherReport({ city: intent.explicitPlace });
+      return report ? formatWeatherReportAsSearchSources(report) : [];
+    }
+    if (!locationInfo || locationInfo.detectionMethod === 'disabled' || locationInfo.locationEnabled === false) {
+      return [];
+    }
+    if (!locationInfo.city && !isValidCoordinate(locationInfo.latitude, locationInfo.longitude)) {
+      return [];
+    }
+    const report = await getLiveWeatherReport({
+      latitude: locationInfo.latitude,
+      longitude: locationInfo.longitude,
+      city: locationInfo.city,
+      region: locationInfo.region,
+      country: locationInfo.country,
+      countryCode: locationInfo.countryCode,
+      timezone: locationInfo.timezone,
+    });
+    return report ? formatWeatherReportAsSearchSources(report) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function registerSearchAndTregRoutes(
@@ -93,52 +145,6 @@ export function registerSearchAndTregRoutes(
       });
     }
   });
-  
-  export interface ServerLocationInfo extends LocationContext {
-    source: 'gps' | 'manual' | 'ip' | 'disabled' | 'none';
-  }
-  
-  export function resolveRequestLocation(req: express.Request, payloadLocation?: any): ServerLocationInfo {
-    const ctx = resolveRequestLocationContext(req, payloadLocation);
-    return {
-      ...ctx,
-      source: (ctx.detectionMethod || 'none') as ServerLocationInfo['source'],
-    };
-  }
-  
-  export async function fetchServerOpenMeteoWeatherSources(
-    userQuery: string,
-    locationInfo?: ServerLocationInfo
-  ): Promise<any[]> {
-    const intent = analyzeLocationIntent(userQuery);
-    if (intent.intentType !== 'weather') {
-      return [];
-    }
-    try {
-      if (intent.explicitPlace) {
-        const report = await getLiveWeatherReport({ city: intent.explicitPlace });
-        return report ? formatWeatherReportAsSearchSources(report) : [];
-      }
-      if (!locationInfo || locationInfo.detectionMethod === 'disabled' || locationInfo.locationEnabled === false) {
-        return [];
-      }
-      if (!locationInfo.city && !isValidCoordinate(locationInfo.latitude, locationInfo.longitude)) {
-        return [];
-      }
-      const report = await getLiveWeatherReport({
-        latitude: locationInfo.latitude,
-        longitude: locationInfo.longitude,
-        city: locationInfo.city,
-        region: locationInfo.region,
-        country: locationInfo.country,
-        countryCode: locationInfo.countryCode,
-        timezone: locationInfo.timezone,
-      });
-      return report ? formatWeatherReportAsSearchSources(report) : [];
-    } catch {
-      return [];
-    }
-  }
   
   // Location search, IP fallback, reverse-geocoding, and live weather routes (./server/locationWeatherRoutes.ts)
   registerLocationWeatherRoutes(app);
