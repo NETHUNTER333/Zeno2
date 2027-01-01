@@ -713,6 +713,9 @@ export default function App() {
       if (p === '/threads' || p.startsWith('/threads/')) {
         return 'threads';
       }
+      if (p === '/automations') {
+        return 'automations';
+      }
       if (p === '/hitaishi' || p.startsWith('/hitaishi/') || p === '/stage' || p.startsWith('/stage/')) {
         return 'hitaishi';
       }
@@ -893,6 +896,24 @@ export default function App() {
     }
     return UserAccountStore.isUserSignedIn();
   });
+
+  // Show the voice-language onboarding once per browser after sign-in (including guest mode).
+  // Public marketing routes force `isSignedIn` true without a session, so require a real
+  // stored sign-in here to avoid covering `/pricing` or `/study` for signed-out visitors.
+  useEffect(() => {
+    if (!isSignedIn || !UserAccountStore.isUserSignedIn()) {
+      setIsOnboardingOpen(false);
+      return;
+    }
+    if (UserAccountStore.isOnboardingDone()) return;
+    const timer = window.setTimeout(() => {
+      if (!UserAccountStore.isOnboardingDone()) {
+        setIsOnboardingOpen(true);
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [isSignedIn]);
+
   const [legalOr404Route, setLegalOr404Route] = useState<LegalPageRoute | null>(() =>
     typeof window !== 'undefined' ? resolveLegalOr404Route(window.location.pathname) : null
   );

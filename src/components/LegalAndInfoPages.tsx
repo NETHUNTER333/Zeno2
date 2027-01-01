@@ -20,7 +20,7 @@ const LEGAL_ALIAS_MAP: Array<[LegalDocumentId, string[]]> = [
   ['cookies', ['/cookies', '/cookie-policy', '/cookie-notice']],
 ];
 
-const SPA_EXACT_ROUTES = new Set(['/', '/index.html', '/login', '/signup', '/chat', '/threads', '/hitaishi', '/stage', '/study', '/snap-solve', '/research', '/pricing', '/billing/return', '/discover', '/vault', '/account', '/settings', '/r', '/invite', '/s', '/battle']);
+const SPA_EXACT_ROUTES = new Set(['/', '/index.html', '/login', '/signup', '/chat', '/threads', '/hitaishi', '/stage', '/study', '/snap-solve', '/research', '/pricing', '/billing/return', '/discover', '/vault', '/account', '/settings', '/automations', '/r', '/invite', '/s', '/battle']);
 const SPA_PREFIX_ROUTES = ['/chat/', '/threads/', '/hitaishi/', '/stage/', '/study/', '/snap-solve', '/research/', '/pricing/', '/billing/', '/discover/', '/vault/', '/account/', '/settings/', '/r/', '/invite/', '/s/', '/battle/', '/share/', '/p/', '/u/'];
 
 export function resolveLegalOr404Route(pathname: string): LegalPageRoute | null {

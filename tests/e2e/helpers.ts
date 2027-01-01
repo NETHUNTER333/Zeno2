@@ -15,4 +15,22 @@ export async function enterGuestMode(page: Page) {
       }
     }
   } catch {}
+
+  // Dismiss the voice-language onboarding sheet if it auto-opened after sign-in.
+  try {
+    const onboarding = page.locator('[data-testid="voice-onboarding"]');
+    await onboarding.waitFor({ state: 'visible', timeout: 1500 }).catch(() => {});
+    if (await onboarding.isVisible().catch(() => false)) {
+      const skip = page.locator('[data-testid="voice-onboarding-skip"]');
+      if (await skip.isVisible().catch(() => false)) {
+        await skip.click({ force: true });
+      } else {
+        const close = page.locator('[data-testid="voice-onboarding-close"]');
+        if (await close.isVisible().catch(() => false)) {
+          await close.click({ force: true });
+        }
+      }
+      await onboarding.waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {});
+    }
+  } catch {}
 }

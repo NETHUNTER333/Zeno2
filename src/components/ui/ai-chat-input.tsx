@@ -7,6 +7,7 @@ import {
   BookOpen,
   Camera,
   ChevronRight,
+  CircleAlert,
   FileText,
   FileUp,
   Globe,
@@ -26,6 +27,17 @@ import {
   subscribeConnectorState,
   wasWorkspaceAuthorizedBefore,
 } from "@/lib/workspaceToken";
+import { useTinyAsrDictation } from "@/hooks/useTinyAsrDictation";
+import {
+  VoiceLanguageChip,
+  VoiceLanguagePanel,
+} from "@/components/voice/VoiceLanguageMenu";
+import {
+  dismissVoicePackError,
+  retryVoicePack,
+  useVoiceLanguage,
+} from "@/lib/voice/voiceModelStore";
+import { appendVoiceTranscript } from "@/lib/voice/tinyasrTranscript";
 
 // ----------------------------------------------------------------------
 // Transition Physics
@@ -606,8 +618,14 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
     const [activeAttachment, setActiveAttachment] = useState<{ attachment: Attachment; rect: DOMRect } | null>(null);
 
     // Audio/Voice recording states
-    const [isRecording, setIsRecording] = useState(false);
+    const [isBrowserRecording, setIsBrowserRecording] = useState(false);
     const [audioData, setAudioData] = useState<number[]>(new Array(5).fill(0));
+    const [isVoiceMenuOpen, setIsVoiceMenuOpen] = useState(false);
+    const [dismissedVoiceNoticeKey, setDismissedVoiceNoticeKey] = useState<string | null>(null);
+    const [voiceError, setVoiceError] = useState<{
+      message: string;
+      action?: "choose-language";
+    } | null>(null);
     const valueRef = useRef(controlledValue !== undefined ? controlledValue : localValue);
 
     // Refs for Web Audio & Speech Recognition cleanup
@@ -615,8 +633,21 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
     const audioContextRef = useRef<AudioContext | null>(null);
     const rafRef = useRef<number | null>(null);
     const recognitionRef = useRef<any>(null);
-    const demoIntervalRef = useRef<number | null>(null);
-    const demoTextIntervalRef = useRef<number | null>(null);
+
+    const handleValueChange = useCallback((val: string) => {
+      setIsSmoothResize(true);
+      if (controlledValue === undefined) setLocalValue(val);
+      onChange?.(val);
+    }, [controlledValue, onChange]);
+
+    const { selectedLanguage, selectedPack, selectedPackState } = useVoiceLanguage();
+    const dictation = useTinyAsrDictation({
+      getValue: () => valueRef.current,
+      onChange: (next) => handleValueChange(next),
+      onLevels: (levels) => setAudioData(levels),
+    });
+    const isDictating = dictation.isActive;
+    const isRecording = isBrowserRecording || isDictating;
 
     const [hoverStyle, setHoverStyle] = useState({ opacity: 0, transform: "translateY(0px) scale(0.95)", transition: "none" });
     const [agentHoverStyle, setAgentHoverStyle] = useState({ opacity: 0, transform: "translateY(0px) scale(0.95)", transition: "none" });
@@ -671,22 +702,22 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
       }
     };
 
-    const handleValueChange = useCallback((val: string) => {
-      setIsSmoothResize(true);
-      if (!isControlled) setLocalValue(val);
-      onChange?.(val);
-    }, [isControlled, onChange]);
-
     const expand = () => {
       setIsSmoothResize(false);
       setExpanded(true);
     };
 
-    // --- Voice Recording Logic ---
-    const stopRecording = useCallback(() => {
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-        recognitionRef.current = null;
+    // --- Browser voice fallback (used when no on-device Indic language is selected) ---
+    const stopBrowserRecording = useCallback(() => {
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      if (recognition) {
+        try {
+          recognition.onresult = null;
+          recognition.onerror = null;
+          recognition.onend = null;
+          recognition.stop();
+        } catch {}
       }
       if (rafRef.current) {
         cancelAnimationFrame(rafRef.current);
@@ -697,130 +728,149 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
         streamRef.current = null;
       }
       if (audioContextRef.current) {
-        audioContextRef.current.close();
+        void audioContextRef.current.close().catch(() => {});
         audioContextRef.current = null;
       }
-      if (demoIntervalRef.current) {
-        window.clearInterval(demoIntervalRef.current);
-        demoIntervalRef.current = null;
-      }
-      if (demoTextIntervalRef.current) {
-        window.clearInterval(demoTextIntervalRef.current);
-        demoTextIntervalRef.current = null;
-      }
-      setIsRecording(false);
+      setIsBrowserRecording(false);
       setAudioData(new Array(5).fill(0));
     }, []);
 
-    const startRecording = useCallback(async () => {
+    const startBrowserRecording = useCallback(async () => {
+      const SpeechRecognitionCtor =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (!SpeechRecognitionCtor) {
+        setVoiceError({
+          message:
+            "Voice input isn’t available in this browser. Pick an Indic language for private on-device voice.",
+          action: "choose-language",
+        });
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setVoiceError({ message: "Microphone access isn’t available in this browser." });
+        return;
+      }
+
+      setVoiceError(null);
       setIsSmoothResize(false);
       setExpanded(true);
+      const baseline = valueRef.current;
+      let finalText = "";
 
-      let stream: MediaStream | null = null;
+      let stream: MediaStream;
       try {
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (error) {
+        const name = (error as { name?: string } | null)?.name || "";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+          setVoiceError({
+            message:
+              "Microphone access is blocked. Allow microphone access in your browser settings and try again.",
+          });
+        } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+          setVoiceError({ message: "No microphone was found on this device." });
+        } else {
+          setVoiceError({ message: "The microphone could not be started. Please try again." });
+        }
+        return;
+      }
+      streamRef.current = stream;
+
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (AudioCtx) {
+          const audioCtx = new AudioCtx();
+          audioContextRef.current = audioCtx;
+          if (audioCtx.state === "suspended") {
+            void audioCtx.resume().catch(() => {});
+          }
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 64;
+          const source = audioCtx.createMediaStreamSource(stream);
+          source.connect(analyser);
+          const dataArray = new Uint8Array(analyser.frequencyBinCount);
+          const updateVisualizer = () => {
+            analyser.getByteFrequencyData(dataArray);
+            const bands = new Array(5).fill(0);
+            const step = Math.max(1, Math.floor(dataArray.length / 5));
+            for (let i = 0; i < 5; i++) {
+              let sum = 0;
+              for (let j = 0; j < step; j++) {
+                sum += dataArray[i * step + j] || 0;
+              }
+              bands[i] = sum / step / 255;
+            }
+            setAudioData(bands);
+            rafRef.current = requestAnimationFrame(updateVisualizer);
+          };
+          updateVisualizer();
         }
       } catch {
-        console.warn("Microphone access denied or unavailable. Falling back to simulated voice mode.");
+        // The visualizer is optional; browser speech recognition can still run.
       }
 
-      setIsRecording(true);
-
-      function simulateText() {
-        const fakeText = "Can you explain this topic step by step with examples?";
-        const words = fakeText.split(" ");
-        let i = 0;
-        let currentBase = valueRef.current;
-        demoTextIntervalRef.current = window.setInterval(() => {
-          if (i < words.length) {
-            currentBase = (currentBase ? currentBase + " " : "") + words[i];
-            handleValueChange(currentBase);
-            i++;
-          } else {
-            stopRecording();
-          }
-        }, 300);
-      }
-
-      if (stream) {
-        streamRef.current = stream;
-
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        const audioCtx = new AudioCtx();
-        audioContextRef.current = audioCtx;
-
-        const analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 64;
-        const source = audioCtx.createMediaStreamSource(stream);
-        source.connect(analyser);
-
-        const dataArray = new Uint8Array(analyser.frequencyBinCount);
-
-        const updateVisualizer = () => {
-          analyser.getByteFrequencyData(dataArray);
-          const bands = new Array(5).fill(0);
-          const step = Math.floor(dataArray.length / 5);
-          for (let i = 0; i < 5; i++) {
-            let sum = 0;
-            for (let j = 0; j < step; j++) {
-              sum += dataArray[i * step + j];
+      try {
+        const recognition = new SpeechRecognitionCtor();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = navigator.language || "en-US";
+        recognition.onresult = (event: any) => {
+          let interim = "";
+          let finals = "";
+          for (let i = event.resultIndex; i < event.results.length; i += 1) {
+            const result = event.results[i];
+            const transcript = result?.[0]?.transcript || "";
+            if (result?.isFinal) {
+              finals += transcript;
+            } else {
+              interim += transcript;
             }
-            bands[i] = sum / step / 255;
           }
-          setAudioData(bands);
-          rafRef.current = requestAnimationFrame(updateVisualizer);
+          if (finals) {
+            finalText = appendVoiceTranscript(finalText, finals.trim());
+          }
+          handleValueChange(
+            appendVoiceTranscript(baseline, appendVoiceTranscript(finalText, interim.trim()))
+          );
         };
-        updateVisualizer();
-
-        const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-        if (SpeechRecognition) {
-          const recognition = new SpeechRecognition();
-          recognition.continuous = true;
-          recognition.interimResults = true;
-
-          let baseline = valueRef.current;
-
-          recognition.onresult = (event: any) => {
-            let interimTranscript = "";
-            let finalTranscript = "";
-
-            for (let i = event.resultIndex; i < event.results.length; ++i) {
-              if (event.results[i].isFinal) {
-                finalTranscript += event.results[i][0].transcript;
-              } else {
-                interimTranscript += event.results[i][0].transcript;
-              }
-            }
-
-            if (finalTranscript) {
-              baseline += (baseline ? " " : "") + finalTranscript;
-            }
-
-            handleValueChange((baseline + (interimTranscript ? " " + interimTranscript : "")).trim());
-          };
-
-          recognition.onerror = (e: any) => {
-            console.error("Speech recognition error", e);
-            stopRecording();
-          };
-
-          recognition.onend = () => {
-            stopRecording();
-          };
-
-          recognitionRef.current = recognition;
-          recognition.start();
-        } else {
-          simulateText();
-        }
-      } else {
-        demoIntervalRef.current = window.setInterval(() => {
-          setAudioData(Array.from({ length: 5 }, () => Math.random() * 0.8 + 0.1));
-        }, 100);
-        simulateText();
+        recognition.onerror = (event: any) => {
+          const code = event?.error || "";
+          if (code === "aborted") return;
+          if (code === "not-allowed" || code === "service-not-allowed") {
+            setVoiceError({
+              message:
+                "Microphone access is blocked. Allow microphone access in your browser settings and try again.",
+            });
+          } else if (code === "no-speech") {
+            setVoiceError({ message: "No speech was detected. Please try again." });
+          } else if (code === "network") {
+            setVoiceError({
+              message:
+                "Browser speech needs a network connection. Pick an Indic language for private on-device voice.",
+              action: "choose-language",
+            });
+          } else if (code === "language-not-supported") {
+            setVoiceError({
+              message:
+                "Browser speech doesn’t support your device language. Pick an Indic language for on-device voice.",
+              action: "choose-language",
+            });
+          } else {
+            setVoiceError({ message: "Voice input stopped unexpectedly. Please try again." });
+          }
+          stopBrowserRecording();
+        };
+        recognition.onend = () => {
+          stopBrowserRecording();
+        };
+        recognitionRef.current = recognition;
+        setIsBrowserRecording(true);
+        recognition.start();
+      } catch {
+        setVoiceError({ message: "Voice input could not be started. Please try again." });
+        stopBrowserRecording();
       }
-    }, [handleValueChange, stopRecording]);
+    }, [handleValueChange, stopBrowserRecording]);
 
     useEffect(() => {
       if (isRecording && textareaRef.current) {
@@ -830,10 +880,18 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
 
     useEffect(() => {
       return () => {
-        stopRecording();
+        stopBrowserRecording();
         attachments.forEach((a) => URL.revokeObjectURL(a.url));
       };
-    }, [stopRecording, attachments]);
+    }, [stopBrowserRecording, attachments]);
+
+    // Clear stale voice errors whenever the selected voice language changes.
+    const selectedLanguageCode = selectedLanguage?.code ?? null;
+    useEffect(() => {
+      dictation.clearError();
+      setVoiceError(null);
+      setDismissedVoiceNoticeKey(null);
+    }, [selectedLanguageCode, dictation.clearError]);
 
     useEffect(() => {
       if ((value.trim() !== "" || hasAttachments) && !expanded) {
@@ -884,12 +942,13 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
     }, [textareaHeight]);
 
     useEffect(() => {
-      if (!isModelSelectOpen && !isAgentSelectOpen && !isPlusMenuOpen) return;
+      if (!isModelSelectOpen && !isAgentSelectOpen && !isPlusMenuOpen && !isVoiceMenuOpen) return;
       const handleOutsideClick = (e: MouseEvent) => {
         if (internalContainerRef.current && !internalContainerRef.current.contains(e.target as Node)) {
           setIsModelSelectOpen(false);
           setIsAgentSelectOpen(false);
           setIsPlusMenuOpen(false);
+          setIsVoiceMenuOpen(false);
         }
       };
       const handleEsc = (e: KeyboardEvent) => {
@@ -897,6 +956,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
           setIsModelSelectOpen(false);
           setIsAgentSelectOpen(false);
           setIsPlusMenuOpen(false);
+          setIsVoiceMenuOpen(false);
         }
       };
       document.addEventListener("mousedown", handleOutsideClick);
@@ -905,11 +965,11 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
         document.removeEventListener("mousedown", handleOutsideClick);
         document.removeEventListener("keydown", handleEsc);
       };
-    }, [isModelSelectOpen, isAgentSelectOpen, isPlusMenuOpen]);
+    }, [isModelSelectOpen, isAgentSelectOpen, isPlusMenuOpen, isVoiceMenuOpen]);
 
     const handleBlur = (e: React.FocusEvent<HTMLDivElement>) => {
       if (internalContainerRef.current && internalContainerRef.current.contains(e.relatedTarget as Node)) return;
-      if (value.trim() === "" && !hasAttachments && !isRecording && !isPlusMenuOpen) {
+      if (value.trim() === "" && !hasAttachments && !isRecording && !isPlusMenuOpen && !isVoiceMenuOpen) {
         setIsSmoothResize(false);
         setExpanded(false);
         setIsModelSelectOpen(false);
@@ -935,6 +995,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
       setIsModelSelectOpen(false);
       setIsAgentSelectOpen(false);
       setIsPlusMenuOpen(false);
+      setIsVoiceMenuOpen(false);
     };
 
     const handlePickModel = (modelId: string) => {
@@ -1100,6 +1161,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
       e.stopPropagation();
       setIsModelSelectOpen(false);
       setIsAgentSelectOpen(false);
+      setIsVoiceMenuOpen(false);
       setPlusMenuView("menu");
       setDriveConnected(hasWorkspaceAccessToken());
       setIsPlusMenuOpen((prev) => !prev);
@@ -1162,6 +1224,27 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
       thumbRefs.current.delete(id);
     };
 
+    const toggleVoiceMenu = () => {
+      setIsModelSelectOpen(false);
+      setIsAgentSelectOpen(false);
+      setIsPlusMenuOpen(false);
+      setIsVoiceMenuOpen((prev) => !prev);
+    };
+
+    const startVoiceInput = () => {
+      setIsVoiceMenuOpen(false);
+      setIsSmoothResize(false);
+      setExpanded(true);
+      setDismissedVoiceNoticeKey(null);
+      setVoiceError(null);
+      dictation.clearError();
+      if (selectedLanguage) {
+        void dictation.start();
+      } else {
+        void startBrowserRecording();
+      }
+    };
+
     const showArrow = hasValue && !isRecording;
     const showStop = isRecording;
     const showMic = !hasValue && !isRecording;
@@ -1169,11 +1252,76 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
     const onActionButtonClick = (e: React.MouseEvent) => {
       e.preventDefault();
       if (isRecording) {
-        stopRecording();
+        if (isBrowserRecording) {
+          stopBrowserRecording();
+        } else {
+          void dictation.stop();
+        }
       } else if (hasValue) {
         handleSubmit();
       } else {
-        startRecording();
+        startVoiceInput();
+      }
+    };
+
+    const packError =
+      selectedPack && selectedPackState?.status === "error"
+        ? selectedPackState.error || "Could not download the voice model."
+        : null;
+    const voiceNotice: {
+      key: string;
+      message: string;
+      action?: "retry-pack" | "choose-language";
+    } | null = voiceError
+      ? {
+          key: `browser:${voiceError.message}`,
+          message: voiceError.message,
+          action: voiceError.action,
+        }
+      : packError && selectedPack
+        ? {
+            key: `pack:${selectedPack.id}:${packError}`,
+            message: packError,
+            action: "retry-pack",
+          }
+        : dictation.error
+          ? {
+              key: `dictation:${dictation.error}`,
+              message: dictation.error,
+            }
+          : null;
+    const visibleVoiceNotice =
+      voiceNotice &&
+      !isVoiceMenuOpen &&
+      !isRecording &&
+      dismissedVoiceNoticeKey !== voiceNotice.key
+        ? voiceNotice
+        : null;
+
+    const handleVoiceNoticeAction = () => {
+      if (!visibleVoiceNotice) return;
+      if (visibleVoiceNotice.action === "retry-pack") {
+        dictation.clearError();
+        setVoiceError(null);
+        setDismissedVoiceNoticeKey(null);
+        if (selectedPack) retryVoicePack(selectedPack.id);
+      } else if (visibleVoiceNotice.action === "choose-language") {
+        setVoiceError(null);
+        setDismissedVoiceNoticeKey(null);
+        setIsVoiceMenuOpen(true);
+      }
+    };
+
+    const dismissVoiceNotice = () => {
+      if (!visibleVoiceNotice) return;
+      setDismissedVoiceNoticeKey(visibleVoiceNotice.key);
+      if (visibleVoiceNotice.key.startsWith("browser:")) {
+        setVoiceError(null);
+      } else if (visibleVoiceNotice.key.startsWith("pack:")) {
+        if (selectedPack) dismissVoicePackError(selectedPack.id);
+        dictation.clearError();
+      } else {
+        dictation.clearError();
       }
     };
 
@@ -1269,6 +1417,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
           {/* Main Input Card */}
           <div
             onMouseDown={(e) => {
+              setIsVoiceMenuOpen(false);
               const isTextarea = e.target === textareaRef.current;
               if (expanded && !isTextarea && !isRecording) {
                 e.preventDefault();
@@ -1308,6 +1457,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                   setExpanded(false);
                   setIsModelSelectOpen(false);
                   setIsAgentSelectOpen(false);
+                  setIsVoiceMenuOpen(false);
                 }
               }}
               placeholder={effectivePlaceholder}
@@ -1336,18 +1486,24 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
               }}
             />
 
-            <button
-              type="button"
-              onClick={expand}
-              style={{ transition: isSmoothResize ? "none" : "all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275)" }}
-              className={cn(
-                "absolute inset-x-0 top-0 z-[1] cursor-text pl-4 pr-12 py-[15px] text-left text-sm font-medium leading-[17px] text-muted-foreground/80 outline-none focus-visible:outline-none",
-                !expanded ? "opacity-100 scale-100 translate-y-0" : "opacity-0 scale-105 translate-y-1 pointer-events-none"
-              )}
-              aria-label="Open prompt input"
-            >
-              {effectivePlaceholder}
-            </button>
+            {/* Collapsed prompt row: placeholder flexes around the voice-language chip so it never overlaps */}
+            {!expanded && !isRecording && (
+              <div className="absolute inset-0 z-[10] flex items-center gap-1 pl-4 pr-11">
+                <button
+                  type="button"
+                  onClick={expand}
+                  className="min-w-0 flex-1 cursor-text truncate py-[15px] text-left text-sm font-medium leading-[17px] text-muted-foreground/80 outline-none focus-visible:outline-none"
+                  aria-label="Open prompt input"
+                >
+                  {effectivePlaceholder}
+                </button>
+                <VoiceLanguageChip
+                  isOpen={isVoiceMenuOpen}
+                  onClick={toggleVoiceMenu}
+                  variant="floating"
+                />
+              </div>
+            )}
 
             {/* Bottom Actions Wrapper */}
             <div
@@ -1367,6 +1523,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                     onClick={(e) => {
                       e.stopPropagation();
                       setIsAgentSelectOpen(false);
+                      setIsVoiceMenuOpen(false);
                       setIsModelSelectOpen((prev) => !prev);
                     }}
                     className={cn(
@@ -1474,6 +1631,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                   onClick={(e) => {
                     e.stopPropagation();
                     setIsModelSelectOpen(false);
+                    setIsVoiceMenuOpen(false);
                     setIsAgentSelectOpen((prev) => !prev);
                   }}
                   className={cn(
@@ -1596,8 +1754,15 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                 </div>
               </div>
 
-              {/* Right Utility Icon: Interactive Add / Attach Popup (+ button) */}
-              <div className="relative ml-auto flex items-center shrink-0">
+              {/* Right Utility Icons: Voice language picker + Add / Attach popup (+ button) */}
+              <div className="relative ml-auto flex items-center gap-0.5 shrink-0">
+                {expanded && !isRecording && (
+                  <VoiceLanguageChip
+                    isOpen={isVoiceMenuOpen}
+                    onClick={toggleVoiceMenu}
+                    variant="toolbar"
+                  />
+                )}
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
@@ -1916,6 +2081,27 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
               </div>
             </div>
 
+            {/* Recording status indicator (bottom-left, replaces the hidden toolbar while listening) */}
+            {isRecording && (
+              <div className="pointer-events-none absolute bottom-2 left-3.5 z-[11] flex items-center gap-1.5 text-[11px] font-medium text-foreground/75">
+                <span className="relative flex size-1.5 shrink-0">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#FC4C01] opacity-60" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-[#FC4C01]" />
+                </span>
+                <span className="truncate pr-1">
+                  {isDictating
+                    ? dictation.phase === "preparing"
+                      ? selectedPackState?.status === "downloading"
+                        ? `Downloading ${selectedLanguage?.nativeName || "voice"} · ${Math.min(99, Math.floor((selectedPackState.progress || 0) * 100))}%`
+                        : `Preparing ${selectedLanguage?.nativeName || "voice"}…`
+                      : dictation.phase === "finishing"
+                        ? "Finishing…"
+                        : `Listening · ${selectedLanguage?.nativeName || "Voice"}`
+                    : "Listening · Device voice"}
+                </span>
+              </div>
+            )}
+
             {/* Audio Wave Visualizer Overlay positioned precisely to the left of the mic button */}
             <div
               className={cn(
@@ -1927,7 +2113,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                 <div
                   key={i}
                   className="w-1 rounded-full bg-primary transition-[height] duration-75 ease-out"
-                  style={{ height: `${Math.max(4, val * 24)}px` }}
+                  style={{ height: `${Math.max(4, Math.min(1, val) * 24)}px` }}
                 />
               ))}
             </div>
@@ -1939,7 +2125,15 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                 e.stopPropagation();
               }}
               onClick={onActionButtonClick}
-              aria-label={showArrow ? "Send prompt" : showStop ? "Stop recording" : "Use voice input"}
+              aria-label={
+                showArrow
+                  ? "Send prompt"
+                  : showStop
+                    ? isDictating && dictation.phase === "preparing"
+                      ? "Cancel voice input"
+                      : "Stop recording"
+                    : "Use voice input"
+              }
               style={{ borderRadius: 9999 }}
               className="absolute right-2 bottom-2 z-[10] flex h-8 w-8 items-center justify-center bg-primary text-primary-foreground transition-all duration-300 hover:opacity-90 outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
             >
@@ -1956,6 +2150,44 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
               </span>
             </button>
           </div>
+
+          {/* Voice language popover + error / retry notice (rendered outside the card so it is never clipped) */}
+          {isVoiceMenuOpen && (
+            <div className="absolute bottom-full left-1/2 z-[80] mb-3 -translate-x-1/2 animate-in fade-in slide-in-from-bottom-2 zoom-in-95 duration-200">
+              <VoiceLanguagePanel onClose={() => setIsVoiceMenuOpen(false)} />
+            </div>
+          )}
+
+          {visibleVoiceNotice && (
+            <div className="absolute bottom-full left-1/2 z-[70] mb-2.5 w-max max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 animate-in fade-in slide-in-from-bottom-1 duration-200">
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-2xl border border-border bg-card/95 px-3 py-2 text-left text-[11.5px] leading-snug text-foreground shadow-xl backdrop-blur-xl"
+              >
+                <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-red-500" />
+                <span className="min-w-0 flex-1">{visibleVoiceNotice.message}</span>
+                {visibleVoiceNotice.action && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleVoiceNoticeAction}
+                    className="shrink-0 rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-[#FC4C01] transition-colors hover:bg-[#FC4C01]/10 cursor-pointer"
+                  >
+                    {visibleVoiceNotice.action === "retry-pack" ? "Retry" : "Choose language"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={dismissVoiceNotice}
+                  aria-label="Dismiss message"
+                  className="flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+                >
+                  <CloseIcon />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {activeAttachment && (
