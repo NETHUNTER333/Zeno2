@@ -539,6 +539,20 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
     setDuration(null);
 
     const startTime = Date.now();
+    const ytId = extractYouTubeIdFromInput(normalizedUrl);
+    const isBoilerplateYouTubePayload = (payload: any): boolean => {
+      if (!ytId || !payload) return false;
+      const t = String(payload.title || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const md = String(payload.markdown || '').toLowerCase();
+      if (payload.sourceType !== 'youtube' && !payload.stats?.embedUrl) return true;
+      if (
+        (t === '- youtube' || t === 'youtube') &&
+        md.includes('enjoy the videos and music you love')
+      ) {
+        return true;
+      }
+      return false;
+    };
 
     try {
       const authHeaders = await getAuthHeaders();
@@ -548,8 +562,8 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
         body: JSON.stringify({ url: normalizedUrl }),
       });
 
-      const data = await res.json();
-      if (res.ok && data?.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success && !isBoilerplateYouTubePayload(data)) {
         const extractedMd = data.markdown || 'No readable text could be extracted from this URL.';
         const resolvedTitle = data.title || new URL(normalizedUrl).hostname;
         setContent(extractedMd);
@@ -578,41 +592,54 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
         return;
       }
 
-      // Client fallback for YouTube if server extraction failed
-      const ytId = extractYouTubeIdFromInput(normalizedUrl);
+      // YouTube recovery path: Monid-backed /api/youtube/transcript -> fast oEmbed -> guaranteed playable card
       if (ytId) {
+        const canonicalYt = `https://www.youtube.com/watch?v=${ytId}`;
+        const thumbYt = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+        const embedYt = `https://www.youtube.com/embed/${ytId}`;
+        let resolvedYtTitle = '';
+        let resolvedYtAuthor = '';
+
+        // 1. Try our Monid-backed YouTube transcript endpoint (bounded)
         try {
-          const transcriptRes = await fetch(
-            'https://prod-main-transcript-api-6588e7-006jmayjabt.compute.instacloud-edge.com/api/transcript',
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ videoId: ytId }),
-            }
-          );
-          const ytData = await transcriptRes.json();
+          const ytRes = await callKinichEndpoint('/api/youtube/transcript', {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ url: canonicalYt, videoId: ytId }),
+            signal: AbortSignal.timeout(9500),
+          });
+          const ytData = await ytRes.json().catch(() => null);
+          if (ytData?.title && !/^-?\s*youtube$/i.test(String(ytData.title).trim())) {
+            resolvedYtTitle = String(ytData.title).trim();
+          }
+          if (ytData?.author) resolvedYtAuthor = String(ytData.author).trim();
           if (
-            transcriptRes.ok &&
+            ytRes.ok &&
             ytData?.success &&
             Array.isArray(ytData.segments) &&
             ytData.segments.length > 0
           ) {
-            const ytTitle = ytData.title || `YouTube Video (${ytId})`;
-            const ytAuthor = ytData.author ? `Channel: ${ytData.author}\n\n` : '';
+            const ytTitle = resolvedYtTitle || `YouTube Video (${ytId})`;
+            const ytAuthorLine = resolvedYtAuthor ? `**Channel**: ${resolvedYtAuthor}\n\n` : '';
             const transcriptBody = ytData.segments
               .map((s: any) => s.text || '')
               .join(' ')
               .replace(/\s+/g, ' ')
               .trim();
-            const formattedMd = `# ${ytTitle}\n\n${ytAuthor}${transcriptBody}`;
+            const formattedMd = `# ${ytTitle}\n\n${ytAuthorLine}## Transcript\n\n${transcriptBody}`;
             setContent(formattedMd);
             setPlainText(transcriptBody);
             setTitle(ytTitle);
-            setCanonicalUrl(`https://www.youtube.com/watch?v=${ytId}`);
-            setAuthor(ytData.author || '');
+            setCanonicalUrl(canonicalYt);
+            setAuthor(resolvedYtAuthor);
             setSiteName('YouTube');
             setSourceType('youtube');
-            setStats({ videoId: ytId, embedUrl: `https://www.youtube.com/embed/${ytId}` });
+            setStats({
+              videoId: ytId,
+              embedUrl: embedYt,
+              thumbnailUrl: ytData.thumbnail || thumbYt,
+              durationSec: ytData.durationSec || undefined,
+            });
             setDuration(Date.now() - startTime);
             setRecentExtracts(
               saveRecentExtract({ url: normalizedUrl, title: ytTitle, sourceType: 'youtube' })
@@ -620,6 +647,49 @@ export const PageExtractModal: React.FC<PageExtractModalProps> = ({
             return;
           }
         } catch {}
+
+        // 2. Fetch clean title/author from YouTube oEmbed if still missing
+        if (!resolvedYtTitle) {
+          try {
+            const oRes = await fetch(
+              `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalYt)}&format=json`,
+              { signal: AbortSignal.timeout(3000) }
+            );
+            if (oRes.ok) {
+              const oData = await oRes.json();
+              if (typeof oData?.title === 'string' && oData.title.trim()) {
+                resolvedYtTitle = oData.title.trim();
+              }
+              if (typeof oData?.author_name === 'string' && oData.author_name.trim()) {
+                resolvedYtAuthor = oData.author_name.trim();
+              }
+            }
+          } catch {}
+        }
+
+        // 3. Guaranteed playable YouTube card (handles music/captionless videos cleanly)
+        const finalYtTitle = resolvedYtTitle || `YouTube Video (${ytId})`;
+        const channelLine = resolvedYtAuthor ? `**Channel**: ${resolvedYtAuthor}\n\n` : '';
+        const noteBody =
+          'The video is ready to play above. No spoken captions are available for this video.';
+        const fallbackMd = `# ${finalYtTitle}\n\n${channelLine}## Video Notes\n\n${noteBody}`;
+        setContent(fallbackMd);
+        setPlainText(noteBody);
+        setTitle(finalYtTitle);
+        setCanonicalUrl(canonicalYt);
+        setAuthor(resolvedYtAuthor);
+        setSiteName('YouTube');
+        setSourceType('youtube');
+        setStats({
+          videoId: ytId,
+          embedUrl: embedYt,
+          thumbnailUrl: thumbYt,
+        });
+        setDuration(Date.now() - startTime);
+        setRecentExtracts(
+          saveRecentExtract({ url: normalizedUrl, title: finalYtTitle, sourceType: 'youtube' })
+        );
+        return;
       }
 
       throw new Error(data?.error || data?.reason || 'Failed to extract content from URL');

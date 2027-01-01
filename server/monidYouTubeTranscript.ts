@@ -252,7 +252,9 @@ export async function fetchMonidYouTubeTranscript(
   const pollIntervalMs = Math.max(50, options.pollIntervalMs ?? 1200);
   const maxPollAttempts = Math.max(1, options.maxPollAttempts ?? 15);
   const fetchFn = options.fetchImpl ?? fetch;
+  const deadline = Date.now() + timeoutMs;
 
+  const getRemainingMs = () => deadline - Date.now();
   const youtubeUrl = `https://www.youtube.com/watch?v=${cleanVideoId}`;
 
   try {
@@ -270,7 +272,7 @@ export async function fetchMonidYouTubeTranscript(
           video: youtubeUrl,
         },
       }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(Math.max(500, getRemainingMs())),
     });
 
     if (!startRes.ok) {
@@ -329,7 +331,16 @@ export async function fetchMonidYouTubeTranscript(
     // Async path: 202 Accepted or pending run status — poll GET /v1/runs/{runId}
     if (runId && (startRes.status === 202 || isPendingStatus(status))) {
       for (let attempt = 0; attempt < maxPollAttempts; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        const sleepBudget = getRemainingMs();
+        if (sleepBudget <= 150) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, sleepBudget - 100)));
+
+        const pollBudget = getRemainingMs();
+        if (pollBudget <= 200) {
+          break;
+        }
 
         const pollRes = await fetchFn(`${baseUrl}/v1/runs/${encodeURIComponent(runId)}`, {
           method: 'GET',
@@ -337,7 +348,7 @@ export async function fetchMonidYouTubeTranscript(
             Authorization: `Bearer ${apiKey}`,
             Accept: 'application/json',
           },
-          signal: AbortSignal.timeout(Math.min(timeoutMs, 10000)),
+          signal: AbortSignal.timeout(Math.min(pollBudget, 5000)),
         });
 
         if (!pollRes.ok) {

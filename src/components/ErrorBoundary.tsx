@@ -43,13 +43,44 @@ export class ErrorBoundary extends Component<Props, State> {
     });
   }
 
+  private formatSafeError(error: Error | null): string {
+    if (!error) return '';
+    const raw = `${error.name || 'Error'}: ${String(error.message || '').trim()}`;
+    return raw
+      .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[redacted]')
+      .replace(/\b(?:Bearer|Token)\s+\S+/gi, '[redacted]')
+      .replace(/https?:\/\/\S+/g, '[url]')
+      .slice(0, 160);
+  }
+
   private handleReset = () => {
+    this.setState({ hasError: false, error: null });
+    window.location.reload();
+  };
+
+  private handleClearAndReload = async () => {
+    try {
+      sessionStorage.clear();
+    } catch {}
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch {}
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+    } catch {}
     this.setState({ hasError: false, error: null });
     window.location.reload();
   };
 
   public render() {
     if (this.state.hasError) {
+      const safeDetail = this.formatSafeError(this.state.error);
       return (
         <div className="min-h-screen w-full bg-[#0a0a0a] text-neutral-100 flex items-center justify-center p-6 select-none relative overflow-hidden">
           {/* Subtle warm amber ambient glow backdrop */}
@@ -75,18 +106,29 @@ export class ErrorBoundary extends Component<Props, State> {
                 Something went wrong
               </h2>
               <p className="text-sm text-neutral-400 leading-relaxed">
-                An unexpected error occurred in the Kinich interface. Our diagnostics system has captured this report.
+                An unexpected error occurred in the Kinich interface. Try reloading or clearing the browser cache.
               </p>
+              {safeDetail && (
+                <p className="mt-2 rounded-lg bg-black/40 border border-white/5 px-3 py-2 text-[11.5px] font-mono text-neutral-400 break-words select-text">
+                  {safeDetail}
+                </p>
+              )}
             </div>
 
-            <div className="pt-2">
+            <div className="pt-1 flex flex-col sm:flex-row items-center justify-center gap-2.5">
               <button
                 onClick={this.handleReset}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-medium text-sm text-white transition-all shadow-md active:scale-95"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-medium text-sm text-white transition-all shadow-md active:scale-95 cursor-pointer"
                 style={{ backgroundColor: '#FC4C01' }}
               >
                 <RefreshCw className="w-4 h-4" />
                 Reload Page
+              </button>
+              <button
+                onClick={() => void this.handleClearAndReload()}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-medium text-sm text-neutral-200 bg-white/5 hover:bg-white/10 border border-white/10 transition-all active:scale-95 cursor-pointer"
+              >
+                Clear cache &amp; reload
               </button>
             </div>
           </div>

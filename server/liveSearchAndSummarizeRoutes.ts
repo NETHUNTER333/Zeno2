@@ -21,22 +21,18 @@ export interface LiveSearchAndSummarizeRoutesDeps {
   normalizeCodingPromptText: (q: string) => string;
   generateGeminiContentWithFallback: (contents: any, isResearchMode?: boolean, sdkOnly?: boolean) => Promise<{ resp: any; modelName: string }>;
   generateChatCompletion: (messages: any[], model: string, isResearch?: boolean, lang?: string | null, tuning?: any) => Promise<any>;
-  searchWebViaTreg: (query: string, mode?: "news" | "organic", nsfw?: boolean) => Promise<any[]>;
+  searchWebViaTreg: (query: string, mode?: "news" | "organic", nsfw?: boolean, locationInfo?: any) => Promise<any[]>;
   scrapeAcademicOrGitHubPage: (url: string) => Promise<any>;
   extractYouTubeId: (input: string) => string | undefined;
-  searchImagesViaTreg: (query: string, limit?: any) => Promise<any[]>;
+  searchImagesViaTreg: (query: string, _nsfwMode?: boolean, maxCount?: number, offset?: number) => Promise<any[]>;
   searchYouTubeViaTreg: (query: string, nsfw?: boolean) => Promise<any[]>;
   detectXHandleFromText: (text: string) => string | null;
-  searchRealXPostsViaFlovia: (query: string) => Promise<any[]>;
-  searchWebViaFloviaExa: (query: string) => Promise<any[]>;
-  fetchRealXHandlePostsViaTreg: (handle: string, maxPosts?: number) => Promise<any>;
-  resolveCoreTopic: (
-    userQuery: string,
-    messages: Array<{ role: string; content: string; attachments?: any[] }>,
-    attachmentExtractedTopic?: string
-  ) => string;
+  searchRealXPostsViaFlovia: (query: string, maxPosts?: number) => Promise<any[]>;
+  searchWebViaFloviaExa: (query: string, numResults?: number) => Promise<any[]>;
+  fetchRealXHandlePostsViaTreg: (handle: string, maxPosts?: number) => Promise<{ posts: any[]; profile: any | null }>;
+  resolveCoreTopic: (userQuery: string, messages: any[]) => string;
   resolveRequestLocation: (...args: any[]) => any;
-  fetchServerOpenMeteoWeatherSources: (...args: any[]) => Promise<any[]>;
+  fetchServerOpenMeteoWeatherSources: (...args: any[]) => Promise<any>;
 }
 
 export function registerLiveSearchAndSummarizeRoutes(

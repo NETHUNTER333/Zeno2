@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowUpRight,
-  BookmarkPlus,
+  Bookmark,
   ChevronDown,
   ChevronUp,
+  Heart,
   MessageCircle,
   MessageSquare,
   RefreshCw,
+  Send,
   Sparkles,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiBase';
@@ -71,13 +73,13 @@ const LANG_OPTIONS: Array<{ id: GithubLang; label: string }> = [
 ];
 
 function SourceMark({ kind, isDark }: { kind: Top3Kind; isDark: boolean }) {
-  const box = cn(
-    'size-7 rounded-lg inline-flex items-center justify-center shrink-0',
-    isDark ? 'bg-white text-zinc-950' : 'bg-zinc-950 text-white'
-  );
+  const base = 'size-8 rounded-full inline-flex items-center justify-center shrink-0 font-toon';
   if (kind === 'github') {
     return (
-      <span className={box} aria-hidden="true">
+      <span
+        className={cn(base, isDark ? 'bg-violet-400 text-zinc-950' : 'bg-violet-600 text-white')}
+        aria-hidden="true"
+      >
         <svg viewBox="0 0 24 24" className="size-4 fill-current">
           <path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.56v-2c-3.2.7-3.88-1.36-3.88-1.36-.52-1.34-1.28-1.7-1.28-1.7-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.75 2.68 1.25 3.34.95.1-.74.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.35.78 1.05.78 2.13v3.15c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z" />
         </svg>
@@ -86,24 +88,54 @@ function SourceMark({ kind, isDark }: { kind: Top3Kind; isDark: boolean }) {
   }
   if (kind === 'hn') {
     return (
-      <span className={cn('size-7 rounded-lg inline-flex items-center justify-center shrink-0 font-bold text-[12px] tracking-tight', isDark ? 'bg-orange-500 text-white' : 'bg-[#ff6600] text-white')} aria-hidden="true">
+      <span
+        className={cn(base, 'font-bold text-[12.5px] tracking-tight text-white bg-[#ff6b35]')}
+        aria-hidden="true"
+      >
         Y
       </span>
     );
   }
   if (kind === 'producthunt') {
     return (
-      <span className={cn('size-7 rounded-lg inline-flex items-center justify-center shrink-0 font-bold text-[12px]', isDark ? 'bg-rose-500 text-white' : 'bg-[#da552f] text-white')} aria-hidden="true">
+      <span
+        className={cn(base, 'font-bold text-[12.5px] text-white bg-[#f43f5e]')}
+        aria-hidden="true"
+      >
         P
       </span>
     );
   }
   const short = kind === 'lobsters' ? 'L' : kind === 'tldr' ? 'T' : 'AI';
   return (
-    <span className={cn('size-7 rounded-lg inline-flex items-center justify-center shrink-0 font-mono text-[11px] font-bold', isDark ? 'bg-white/[0.12] text-zinc-100' : 'bg-zinc-200 text-zinc-900')} aria-hidden="true">
+    <span
+      className={cn(
+        base,
+        'text-[10.5px] font-bold',
+        isDark ? 'bg-emerald-400/20 text-emerald-300' : 'bg-emerald-100 text-emerald-700'
+      )}
+      aria-hidden="true"
+    >
       {short}
     </span>
   );
+}
+
+function sourceLabelAccent(kind: Top3Kind, isDark: boolean): string {
+  switch (kind) {
+    case 'github':
+      return isDark ? 'text-violet-300' : 'text-violet-700';
+    case 'hn':
+      return isDark ? 'text-orange-300' : 'text-orange-600';
+    case 'producthunt':
+      return isDark ? 'text-rose-300' : 'text-rose-600';
+    case 'lobsters':
+      return isDark ? 'text-amber-300' : 'text-amber-700';
+    case 'tldr':
+      return isDark ? 'text-sky-300' : 'text-sky-700';
+    default:
+      return isDark ? 'text-emerald-300' : 'text-emerald-700';
+  }
 }
 
 function renderRepoTitle(title: string, isDark: boolean) {
@@ -111,7 +143,7 @@ function renderRepoTitle(title: string, isDark: boolean) {
   if (parts.length === 2 && parts[0].trim() && parts[1].trim()) {
     return (
       <span>
-        <span className={cn('font-medium', isDark ? 'text-zinc-400' : 'text-zinc-500')}>
+        <span className={isDark ? 'text-zinc-400' : 'text-zinc-500'}>
           {parts[0].trim()} /{' '}
         </span>
         <span className="font-bold">{parts[1].trim()}</span>
@@ -136,6 +168,8 @@ export const DailyTop3ThreadCard: React.FC<DailyTop3ThreadCardProps> = ({
   const [showBonus, setShowBonus] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [formatError, setFormatError] = useState<string | null>(null);
+  const [likedIds, setLikedIds] = useState<Set<string>>(() => new Set());
+  const [savedIds, setSavedIds] = useState<Set<string>>(() => new Set());
 
   const fetchTop3 = useCallback(
     async (targetLang: GithubLang, targetCount: 1 | 3, refresh = false) => {
@@ -219,6 +253,11 @@ export const DailyTop3ThreadCard: React.FC<DailyTop3ThreadCardProps> = ({
     } else if (fmt?.kind === 'producthunt') {
       body = `What it does: ${fmt.plainEnglish}\nWho & Pricing: ${fmt.audienceAndPricing}\nVerdict: ${fmt.verdict}`;
     }
+    setSavedIds((prev) => {
+      const next = new Set(prev);
+      next.add(item.id);
+      return next;
+    });
     StudyFeedStore.saveNoteOrFlashcard({
       kind: 'note',
       title: item.title,
@@ -227,151 +266,150 @@ export const DailyTop3ThreadCard: React.FC<DailyTop3ThreadCardProps> = ({
       sourceUrl: item.url,
       sourceLabel: item.sourceLabel,
     });
-    onNotice?.(`Saved ${item.sourceLabel} to Notes`);
+    onNotice?.(`Saved ${item.sourceLabel}`);
   };
 
-  const outerSurface = isDark
-    ? 'bg-[#111114] border-white/[0.09]'
-    : 'bg-white border-black/[0.07] shadow-[0_1px_2px_rgba(0,0,0,0.03)]';
-  const itemSurface = isDark
-    ? 'bg-white/[0.03] border-white/[0.07] hover:border-white/[0.13]'
-    : 'bg-zinc-50/80 border-black/[0.05] hover:border-black/[0.1]';
-  const innerNoteSurface = isDark
-    ? 'bg-[#0b0b0e] border-white/[0.08]'
-    : 'bg-white border-black/[0.06]';
-  const muted = isDark ? 'text-zinc-400' : 'text-zinc-500';
-  const subtleBtn = isDark
-    ? 'text-zinc-300 hover:bg-white/[0.08] hover:text-white'
-    : 'text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-950';
+  const handleShare = async (item: RawItem) => {
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({ title: item.title, url: item.url });
+        return;
+      } catch {}
+    }
+    try {
+      await navigator.clipboard?.writeText(item.url);
+      onNotice?.('Link copied');
+    } catch {
+      window.open(item.url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const divider = isDark ? 'border-white/[0.1]' : 'border-black/[0.08]';
+  const muted = isDark ? 'text-[#8e8e93]' : 'text-[#737373]';
+  const iconBtn = isDark
+    ? 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.08]'
+    : 'text-[#52525b] hover:text-black hover:bg-black/[0.05]';
 
   const visibleTargets = showBonus ? [...primary, ...bonus] : primary;
   const hasUnformatted = visibleTargets.some((it) => !formatted[it.id]);
 
-  const renderCard = (item: RawItem, idx: number) => {
+  const renderPost = (item: RawItem, idx: number) => {
     const fmt = formatted[item.id];
-    const hasMeta =
-      typeof item.points === 'number' || typeof item.commentsCount === 'number';
+    const liked = likedIds.has(item.id);
+    const saved = savedIds.has(item.id);
+    const pts = (item.points || 0) + (liked ? 1 : 0);
 
     return (
       <article
         key={item.id}
         className={cn(
-          'rounded-2xl border p-4 space-y-2.5 transition-colors duration-150',
-          itemSurface
+          'flex gap-2.5 px-3.5 py-2.5 border-b transition-colors font-threads',
+          divider,
+          isDark ? 'hover:bg-white/[0.018]' : 'hover:bg-black/[0.012]'
         )}
       >
-        {/* Top Source Row */}
-        <div className="flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <SourceMark kind={item.kind} isDark={isDark} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[12px] leading-tight truncate">
-                <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                  {item.sourceLabel}
-                </span>
-                <span aria-hidden="true" className={muted}>·</span>
-                <span className={cn('truncate', muted)}>{item.domain}</span>
-              </div>
-              {hasMeta && (
-                <div className={cn('text-[11.5px] leading-tight mt-0.5 tabular-nums', muted)}>
-                  {typeof item.points === 'number' && <span>{item.points} pts</span>}
-                  {typeof item.points === 'number' && typeof item.commentsCount === 'number' && (
-                    <span aria-hidden="true"> · </span>
-                  )}
-                  {typeof item.commentsCount === 'number' && (
-                    <span>{item.commentsCount} comments</span>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-          <span className={cn('text-[11.5px] font-mono tabular-nums shrink-0', muted)}>
-            {String(idx + 1).padStart(2, '0')}
-          </span>
+        {/* Left Avatar + signature Threads connector spine */}
+        <div className="flex flex-col items-center shrink-0 pt-0.5">
+          <SourceMark kind={item.kind} isDark={isDark} />
+          {fmt && (
+            <>
+              <span
+                className={cn(
+                  'w-[2px] flex-1 my-1 rounded-full min-h-[16px]',
+                  isDark ? 'bg-white/[0.16]' : 'bg-black/[0.12]'
+                )}
+                aria-hidden="true"
+              />
+              <span
+                className={cn(
+                  'size-4.5 rounded-full inline-flex items-center justify-center shrink-0',
+                  isDark ? 'bg-violet-400/20 text-violet-300' : 'bg-violet-100 text-violet-700'
+                )}
+                aria-hidden="true"
+              >
+                <Sparkles className="size-2.5" />
+              </span>
+            </>
+          )}
         </div>
 
-        {/* Title */}
-        <a
-          href={item.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="block text-[15.5px] leading-[1.35] tracking-[-0.015em] hover:underline pt-0.5"
-        >
-          {item.kind === 'github' ? renderRepoTitle(item.title, isDark) : <span className="font-bold">{item.title}</span>}
-        </a>
-
-        {/* AI Micro-Thread Breakdown */}
-        {fmt?.kind === 'github' && (
-          <div className={cn('rounded-xl border p-3.5 space-y-2 text-[13px] leading-[1.5]', innerNoteSurface)}>
-            <p>{fmt.hook}</p>
-            <div className={cn('text-[12.5px] space-y-0.5', muted)}>
-              <div>
-                <span className="font-semibold text-zinc-800 dark:text-zinc-200">Stack: </span>
-                <span>{fmt.techStack.join(' · ') || 'See repo'}</span>
-                <span aria-hidden="true"> · </span>
-                <span>{fmt.difficulty} setup</span>
-              </div>
-              {fmt.bestUseCase && (
-                <div>
-                  <span className="font-semibold text-zinc-800 dark:text-zinc-200">Best for: </span>
-                  <span>{fmt.bestUseCase}</span>
-                </div>
-              )}
+        {/* Right Post Column */}
+        <div className="flex-1 min-w-0">
+          {/* Header Row */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 text-[11.5px] leading-tight">
+              <span
+                className={cn(
+                  'font-extrabold truncate tracking-[-0.01em]',
+                  sourceLabelAccent(item.kind, isDark)
+                )}
+              >
+                {item.sourceLabel}
+              </span>
+              <span className={cn('text-[10.5px] font-semibold tabular-nums shrink-0', muted)}>
+                #{idx + 1}
+              </span>
             </div>
-            <div className={cn('pt-2 border-t text-[12.5px]', isDark ? 'border-white/[0.07]' : 'border-black/[0.06]')}>
-              <span className="font-semibold">Try this: </span>
-              <span className={isDark ? 'text-zinc-300' : 'text-zinc-700'}>{fmt.weekendIdea}</span>
-            </div>
+            <a
+              href={item.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Open ${item.title}`}
+              className={cn('size-6 rounded-full flex items-center justify-center shrink-0 transition-colors', iconBtn)}
+            >
+              <ArrowUpRight className="size-3.5" strokeWidth={2} />
+            </a>
           </div>
-        )}
 
-        {(fmt?.kind === 'hn' || fmt?.kind === 'bonus') && (
-          <div className={cn('rounded-xl border p-3.5 space-y-2 text-[13px] leading-[1.5]', innerNoteSurface)}>
-            <p>{fmt.tldr}</p>
-            <div className={cn('pt-2 border-t text-[12.5px]', isDark ? 'border-white/[0.07]' : 'border-black/[0.06]')}>
-              <span className="font-semibold">Why it matters: </span>
-              <span className={isDark ? 'text-zinc-300' : 'text-zinc-700'}>{fmt.whyItMatters}</span>
-            </div>
-          </div>
-        )}
+          {/* Post Headline / Title */}
+          <a
+            href={item.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn(
+              'mt-0.5 block text-[13px] leading-[1.34] tracking-[-0.005em] hover:underline',
+              isDark ? 'text-[#f3f5f7]' : 'text-[#111827]'
+            )}
+          >
+            {item.kind === 'github' ? renderRepoTitle(item.title, isDark) : <span className="font-bold">{item.title}</span>}
+          </a>
 
-        {fmt?.kind === 'producthunt' && (
-          <div className={cn('rounded-xl border p-3.5 space-y-2 text-[13px] leading-[1.5]', innerNoteSurface)}>
-            <p>{fmt.plainEnglish}</p>
-            <p className={cn('text-[12.5px]', muted)}>{fmt.audienceAndPricing}</p>
-            <div className={cn('pt-2 border-t text-[12.5px]', isDark ? 'border-white/[0.07]' : 'border-black/[0.06]')}>
-              <span className="font-semibold">Verdict: </span>
-              <span className={isDark ? 'text-zinc-300' : 'text-zinc-700'}>{fmt.verdict}</span>
-            </div>
-          </div>
-        )}
-
-        {/* Clean fallback description (zero raw RSS garbage!) */}
-        {!fmt && item.description && (
-          <p className={cn('text-[13.5px] leading-[1.5] line-clamp-2', isDark ? 'text-zinc-300' : 'text-zinc-600')}>
-            {item.description}
-          </p>
-        )}
-
-        {/* Compact Single-Row Actions */}
-        <div
-          className={cn(
-            'pt-2 mt-1 border-t flex items-center justify-between gap-2',
-            isDark ? 'border-white/[0.06]' : 'border-black/[0.05]'
+          {!fmt && item.description && (
+            <p className={cn('mt-0.5 text-[11.5px] leading-[1.38] line-clamp-2', muted)}>
+              {item.description}
+            </p>
           )}
-        >
-          <div className="flex items-center gap-0.5 min-w-0">
+
+          {!fmt && (
+            <div className={cn('mt-1 text-[10.5px] font-medium truncate', muted)}>
+              {item.domain}
+              {typeof item.points === 'number' ? ` · ${item.points} pts` : ''}
+              {typeof item.commentsCount === 'number' ? ` · ${item.commentsCount} comments` : ''}
+            </div>
+          )}
+
+          {/* Action Row (Meta Threads style icons) */}
+          <div className="mt-1.5 -ml-1.5 flex items-center gap-0.5">
             <button
               type="button"
-              onClick={() => handleSave(item, fmt)}
+              onClick={() =>
+                setLikedIds((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(item.id)) next.delete(item.id);
+                  else next.add(item.id);
+                  return next;
+                })
+              }
+              aria-label={liked ? 'Unlike' : 'Like'}
               className={cn(
-                'h-8 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap',
-                subtleBtn
+                'h-7 px-1.5 rounded-full inline-flex items-center gap-1 text-[11px] font-bold tabular-nums cursor-pointer transition-colors',
+                liked ? 'text-[#ff3040]' : iconBtn
               )}
             >
-              <BookmarkPlus className="size-3.5" />
-              <span>Save</span>
+              <Heart className={cn('size-[15px]', liked && 'fill-[#ff3040]')} strokeWidth={1.9} />
+              {pts > 0 && <span>{pts}</span>}
             </button>
+
             {onDiscuss && (
               <button
                 type="button"
@@ -388,105 +426,166 @@ export const DailyTop3ThreadCard: React.FC<DailyTop3ThreadCardProps> = ({
                           : item.description || item.title
                   )
                 }
+                aria-label="Discuss"
                 className={cn(
-                  'h-8 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap',
-                  subtleBtn
+                  'h-7 px-1.5 rounded-full inline-flex items-center gap-1 text-[11px] font-bold tabular-nums cursor-pointer transition-colors',
+                  iconBtn
                 )}
               >
-                <MessageCircle className="size-3.5" />
-                <span>Discuss</span>
+                <MessageCircle className="size-[15px]" strokeWidth={1.9} />
+                {typeof item.commentsCount === 'number' && item.commentsCount > 0 && (
+                  <span>{item.commentsCount}</span>
+                )}
               </button>
             )}
+
             {item.commentsUrl && (
               <a
                 href={item.commentsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                aria-label="Open thread"
+                title="Open original thread"
                 className={cn(
-                  'h-8 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap',
-                  subtleBtn
+                  'h-7 px-1.5 rounded-full inline-flex items-center justify-center transition-colors',
+                  iconBtn
                 )}
               >
-                <MessageSquare className="size-3.5" />
-                <span>Thread</span>
+                <MessageSquare className="size-[14.5px]" strokeWidth={1.9} />
               </a>
             )}
+
+            <button
+              type="button"
+              onClick={() => handleSave(item, fmt)}
+              aria-label="Save"
+              title="Save"
+              className={cn(
+                'h-7 px-1.5 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors',
+                saved ? (isDark ? 'text-sky-300' : 'text-sky-600') : iconBtn
+              )}
+            >
+              <Bookmark className={cn('size-[15px]', saved && 'fill-current')} strokeWidth={1.9} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleShare(item)}
+              aria-label="Share"
+              title="Share"
+              className={cn(
+                'h-7 px-1.5 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors',
+                iconBtn
+              )}
+            >
+              <Send className="size-[14.5px]" strokeWidth={1.9} />
+            </button>
           </div>
 
-          <a
-            href={item.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Open ${item.title}`}
-            className={cn(
-              'h-8 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap',
-              subtleBtn
-            )}
-          >
-            <span>Open</span>
-            <ArrowUpRight className="size-3.5" />
-          </a>
+          {/* Connected AI Thread Breakdown Reply */}
+          {fmt?.kind === 'github' && (
+            <div className="mt-1.5 space-y-0.5 text-[12px] leading-[1.4]">
+              <p className={isDark ? 'text-zinc-200' : 'text-zinc-800'}>{fmt.hook}</p>
+              <p className={cn('text-[11px]', muted)}>
+                {fmt.techStack.join(' · ') || 'See repo'} · {fmt.difficulty} setup
+                {fmt.bestUseCase ? ` · ${fmt.bestUseCase}` : ''}
+              </p>
+              <p className={cn('text-[11px] font-semibold', isDark ? 'text-emerald-300/90' : 'text-emerald-700')}>
+                Try: {fmt.weekendIdea}
+              </p>
+            </div>
+          )}
+
+          {(fmt?.kind === 'hn' || fmt?.kind === 'bonus') && (
+            <div className="mt-1.5 space-y-0.5 text-[12px] leading-[1.4]">
+              <p className={isDark ? 'text-zinc-200' : 'text-zinc-800'}>{fmt.tldr}</p>
+              <p className={cn('text-[11px]', muted)}>Why it matters: {fmt.whyItMatters}</p>
+            </div>
+          )}
+
+          {fmt?.kind === 'producthunt' && (
+            <div className="mt-1.5 space-y-0.5 text-[12px] leading-[1.4]">
+              <p className={isDark ? 'text-zinc-200' : 'text-zinc-800'}>{fmt.plainEnglish}</p>
+              <p className={cn('text-[11px]', muted)}>
+                {fmt.audienceAndPricing} · {fmt.verdict}
+              </p>
+            </div>
+          )}
         </div>
       </article>
     );
   };
 
   return (
-    <section className={cn('rounded-[24px] border p-4 sm:p-5 space-y-3.5', outerSurface)}>
-      {/* Compact Header Row */}
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-[17px] font-bold tracking-[-0.025em] whitespace-nowrap">
-          {count === 1 ? 'Daily Top 3' : 'Daily Top 9'}
-        </h2>
+    <section className="font-threads">
+      {/* Compact two-part responsive header so nothing clips on narrow phones */}
+      <div className={cn('flex flex-col gap-1.5 px-3.5 py-2 border-b', divider)}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-toon text-[14px] font-semibold tracking-[-0.01em] whitespace-nowrap">
+            <span className={isDark ? 'text-orange-300' : 'text-orange-500'}>Daily</span>{' '}
+            <span>{count === 1 ? 'Top 3' : 'Top 9'}</span>
+          </h2>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div
-            className={cn(
-              'flex items-center gap-0.5 p-0.5 rounded-lg',
-              isDark ? 'bg-white/[0.06]' : 'bg-zinc-100'
-            )}
-            role="group"
-            aria-label="Items per source"
-          >
-            {([1, 3] as const).map((n) => {
-              const active = count === n;
-              return (
+          <div className="flex items-center gap-1 shrink-0">
+            <div
+              className={cn(
+                'flex items-center gap-0.5 p-0.5 rounded-full',
+                isDark ? 'bg-white/[0.08]' : 'bg-black/[0.06]'
+              )}
+              role="group"
+              aria-label="Items per source"
+            >
+              {([1, 3] as const).map((n) => (
                 <button
                   key={n}
                   type="button"
                   onClick={() => setCount(n)}
                   className={cn(
-                    'px-2.5 py-1 rounded-md text-[11.5px] font-semibold tabular-nums cursor-pointer transition-colors whitespace-nowrap',
-                    active
+                    'px-2 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums cursor-pointer transition-colors',
+                    count === n
                       ? isDark
-                        ? 'bg-zinc-950 text-white'
-                        : 'bg-white text-zinc-950 shadow-sm'
+                        ? 'bg-zinc-950 text-sky-300'
+                        : 'bg-white text-sky-600 shadow-xs'
                       : muted
                   )}
                 >
-                  Top {n}
+                  {n === 1 ? 'Top 1' : 'Top 3'}
                 </button>
-              );
-            })}
-          </div>
-          <button
-            type="button"
-            onClick={() => void fetchTop3(lang, count, true)}
-            disabled={loading}
-            aria-label="Refresh Daily Top 3"
-            className={cn(
-              'size-8 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors disabled:opacity-50 shrink-0',
-              isDark ? 'border-white/[0.12] hover:bg-white/[0.08]' : 'border-black/[0.09] hover:bg-zinc-100'
-            )}
-          >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-          </button>
-        </div>
-      </div>
+              ))}
+            </div>
 
-      {/* Subtle GitHub Language Tabs */}
-      <div className="flex items-center justify-between gap-2 pb-1 border-b border-black/[0.05] dark:border-white/[0.06]">
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar" role="group" aria-label="GitHub language filter">
+            <button
+              type="button"
+              onClick={() => void handleFormatItems(visibleTargets, false)}
+              disabled={formatting || !hasUnformatted || primary.length === 0}
+              className={cn(
+                'h-6.5 px-2.5 rounded-full text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-45 whitespace-nowrap',
+                isDark
+                  ? 'bg-violet-400 text-zinc-950 hover:bg-violet-300'
+                  : 'bg-violet-600 text-white hover:bg-violet-700'
+              )}
+            >
+              {formatting ? <Spinner size="sm" /> : <Sparkles className="size-2.5" />}
+              <span>{formatting ? '…' : hasUnformatted ? 'AI' : 'Done'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void fetchTop3(lang, count, true)}
+              disabled={loading}
+              aria-label="Refresh Daily Top 3"
+              className={cn('size-6.5 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors disabled:opacity-50', iconBtn)}
+            >
+              <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="flex items-center gap-1 overflow-x-auto no-scrollbar"
+          role="group"
+          aria-label="GitHub language filter"
+        >
           {LANG_OPTIONS.map((opt) => {
             const active = lang === opt.id;
             return (
@@ -495,12 +594,12 @@ export const DailyTop3ThreadCard: React.FC<DailyTop3ThreadCardProps> = ({
                 type="button"
                 onClick={() => setLang(opt.id)}
                 className={cn(
-                  'px-2.5 py-1 rounded-md text-[12px] cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                  'px-2 py-0.5 rounded-full text-[10.5px] cursor-pointer transition-colors whitespace-nowrap shrink-0',
                   active
                     ? isDark
-                      ? 'bg-white/[0.12] text-white font-semibold'
-                      : 'bg-zinc-900/[0.08] text-zinc-950 font-semibold'
-                    : cn(muted, 'font-medium hover:text-zinc-900 dark:hover:text-zinc-100')
+                      ? 'bg-sky-400/20 text-sky-300 font-bold'
+                      : 'bg-sky-100 text-sky-700 font-bold'
+                    : cn(muted, 'font-semibold hover:text-zinc-900 dark:hover:text-white')
                 )}
               >
                 {opt.label}
@@ -508,53 +607,41 @@ export const DailyTop3ThreadCard: React.FC<DailyTop3ThreadCardProps> = ({
             );
           })}
         </div>
-
-        <button
-          type="button"
-          onClick={() => void handleFormatItems(visibleTargets, false)}
-          disabled={formatting || !hasUnformatted || primary.length === 0}
-          className={cn(
-            'shrink-0 h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50 whitespace-nowrap',
-            isDark ? 'bg-white text-zinc-950 hover:bg-zinc-200' : 'bg-zinc-950 text-white hover:bg-zinc-800'
-          )}
-        >
-          {formatting ? <Spinner size="sm" /> : <Sparkles className="size-3" />}
-          <span>{formatting ? 'Summarizing' : hasUnformatted ? 'AI Thread' : 'Ready'}</span>
-        </button>
       </div>
 
-      {/* Content Cards */}
+      {/* Posts stream */}
       {error && primary.length === 0 ? (
-        <p className={cn('text-[13px] py-3 text-center', muted)}>{error}</p>
+        <div className={cn('flex items-center justify-center gap-2 py-3 px-4 border-b text-[11.5px] font-medium', divider, muted)}>
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void fetchTop3(lang, count, true)}
+            className={cn('font-bold underline underline-offset-2 cursor-pointer', isDark ? 'text-sky-300' : 'text-sky-600')}
+          >
+            Retry
+          </button>
+        </div>
       ) : loading && primary.length === 0 ? (
-        <div className="space-y-2.5">
+        <div>
           {[0, 1, 2].map((i) => (
-            <div
-              key={i}
-              className={cn(
-                'h-28 rounded-2xl border animate-pulse',
-                isDark ? 'bg-white/[0.03] border-white/[0.06]' : 'bg-zinc-50 border-black/[0.04]'
-              )}
-            />
+            <div key={i} className={cn('flex gap-2.5 px-3.5 py-2.5 border-b animate-pulse', divider)}>
+              <div className={cn('size-8 rounded-full shrink-0', isDark ? 'bg-white/[0.09]' : 'bg-zinc-200')} />
+              <div className="flex-1 space-y-1.5 pt-0.5">
+                <div className={cn('h-2.5 w-24 rounded-full', isDark ? 'bg-white/[0.08]' : 'bg-zinc-200')} />
+                <div className={cn('h-3 w-4/5 rounded-full', isDark ? 'bg-white/[0.07]' : 'bg-zinc-200')} />
+              </div>
+            </div>
           ))}
         </div>
       ) : (
-        <div className="space-y-2.5">
-          {primary.map((item, idx) => renderCard(item, idx))}
-
-          {showBonus && bonus.length > 0 && (
-            <div className="pt-2 space-y-2.5">
-              <div className={cn('text-[11.5px] font-semibold px-1', muted)}>
-                More Dev &amp; AI Signals
-              </div>
-              {bonus.map((item, idx) => renderCard(item, primary.length + idx))}
-            </div>
-          )}
+        <div>
+          {primary.map((item, idx) => renderPost(item, idx))}
+          {showBonus && bonus.map((item, idx) => renderPost(item, primary.length + idx))}
         </div>
       )}
 
       {formatError && (
-        <p className={cn('text-[12px] px-1', isDark ? 'text-amber-300' : 'text-amber-700')}>
+        <p className={cn('text-[11px] font-medium px-3.5 py-1.5 border-b', divider, isDark ? 'text-amber-300' : 'text-amber-700')}>
           {formatError}
         </p>
       )}
@@ -564,14 +651,13 @@ export const DailyTop3ThreadCard: React.FC<DailyTop3ThreadCardProps> = ({
           type="button"
           onClick={() => setShowBonus((v) => !v)}
           className={cn(
-            'w-full h-9 rounded-xl border text-[12px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors',
-            isDark
-              ? 'border-white/[0.08] text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
-              : 'border-black/[0.06] text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950'
+            'w-full h-8.5 border-b text-[11.5px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors',
+            divider,
+            isDark ? 'text-emerald-300/90 hover:bg-white/[0.03]' : 'text-emerald-700 hover:bg-black/[0.02]'
           )}
         >
-          {showBonus ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-          <span>{showBonus ? 'Hide Lobsters, TLDR & AI' : 'Show Lobsters, TLDR & AI'}</span>
+          {showBonus ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
+          <span>{showBonus ? 'Hide more signals' : 'Show Lobsters, TLDR & AI'}</span>
         </button>
       )}
     </section>

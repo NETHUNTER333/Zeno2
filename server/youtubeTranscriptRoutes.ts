@@ -82,7 +82,12 @@ export function createYouTubeTranscriptRouter(deps: YouTubeTranscriptRouterDeps)
       }
 
       const [monidResult, oembedMeta] = await Promise.all([
-        fetchMonidYouTubeTranscript(videoId, preferredLang, deps.fetchOptions),
+        fetchMonidYouTubeTranscript(videoId, preferredLang, {
+          timeoutMs: 8500,
+          pollIntervalMs: 700,
+          maxPollAttempts: 6,
+          ...deps.fetchOptions,
+        }),
         fetchYouTubeOEmbedMetadata(videoId),
       ]);
 

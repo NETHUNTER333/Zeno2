@@ -292,7 +292,7 @@ export const ThreadVideosView: React.FC<ThreadVideosViewProps> = ({
 
       {/* Active Stage Player */}
       {activeVideo && (
-        <div className={`rounded-2xl border p-4 sm:p-5 space-y-3 ${surfaceBg}`}>
+        <div className={`rounded-[28px] border p-4 sm:p-5 space-y-3 ${surfaceBg}`}>
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="text-[14.5px] font-bold tracking-[-0.015em] leading-snug">
@@ -361,13 +361,13 @@ export const ThreadVideosView: React.FC<ThreadVideosViewProps> = ({
               description="Try another topic, pick All platforms, or paste a direct post URL above."
             />
           ) : (
-            <div className="grid sm:grid-cols-2 gap-3.5">
+            <div className="grid sm:grid-cols-2 gap-2.5 sm:gap-3.5">
               {results.map((item) => {
                 const isActive = activeVideo?.url === item.url;
                 return (
                   <div
                     key={item.id}
-                    className={`rounded-2xl border p-3 flex flex-col gap-2.5 transition-colors ${surfaceBg} ${
+                    className={`rounded-[28px] border p-3 flex flex-col gap-2.5 transition-colors ${surfaceBg} ${
                       isActive
                         ? isDark
                           ? 'border-white/[0.28]'
@@ -466,9 +466,9 @@ export const ThreadVideosView: React.FC<ThreadVideosViewProps> = ({
               description="Search a topic above or paste any video link from Reddit, X, Instagram, Threads, Bilibili, YouTube, or TikTok."
             />
           ) : (
-            <div className="grid sm:grid-cols-2 gap-3.5">
+            <div className="grid sm:grid-cols-2 gap-2.5 sm:gap-3.5">
               {filteredTimelineVideos.map(({ item, entry }) => (
-                <div key={item.id} className={`rounded-2xl border p-3 flex flex-col gap-2.5 ${surfaceBg}`}>
+                <div key={item.id} className={`rounded-[28px] border p-3 flex flex-col gap-2.5 ${surfaceBg}`}>
                   <ThreadVideoPlayer
                     url={item.url}
                     title={item.title}

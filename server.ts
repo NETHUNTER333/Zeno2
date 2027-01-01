@@ -81,6 +81,7 @@ import {
   verifyFirebaseIdToken,
 } from './server/auth';
 import { fetchMonidYouTubeTranscript } from './server/monidYouTubeTranscript';
+import { getNipuxConfig } from './server/nipuxClient';
 import { createYouTubeTranscriptRouter } from './server/youtubeTranscriptRoutes';
 import { createMonidFreeToolsRouter } from './server/monidFreeToolsRoutes';
 import { createAgentSwarmRouter } from './server/agentSwarmRoutes';
@@ -217,8 +218,8 @@ import { registerStudyTopicRoutes } from './server/studyTopicRoutes';
 import { registerYoutubeAndPdfStudyRoutes } from './server/youtubeAndPdfStudyRoutes';
 import {
   registerSearchAndTregRoutes,
-  fetchServerOpenMeteoWeatherSources,
   resolveRequestLocation,
+  fetchServerOpenMeteoWeatherSources,
 } from './server/searchAndTregRoutes';
 import { registerLiveSearchAndSummarizeRoutes } from './server/liveSearchAndSummarizeRoutes';
 import {
@@ -2366,6 +2367,66 @@ async function generateChatCompletion(
     );
   };
 
+  const callNipuxBlitzSingle = async (
+    targetModel: string,
+    msgs = openAiMessages,
+    timeoutMs = 12000
+  ): Promise<RealCompletionMetrics> => {
+    const nipuxCfg = getNipuxConfig();
+    if (!nipuxCfg) throw new Error('NIPUX_API_KEY not configured');
+    const cleanModel =
+      targetModel.replace(/^nipux\//i, '').replace(/^nipux-/, '').trim() || nipuxCfg.model;
+    const isLargeOrAttached =
+      lastUserMsgText.length > 8000 ||
+      /=== USER ATTACHED FILES|<attached_file\b|\[Attached\s+(?:Image|PDF|File|Media)/i.test(lastUserMsgText);
+    const effectiveTimeoutMs = isResearchPaper
+      ? 35000
+      : isLargeOrAttached
+      ? Math.max(timeoutMs, 20000)
+      : timeoutMs;
+    const reasoningEffort = enableModelThinking
+      ? tunedReasoningEffort === 'high'
+        ? 'high'
+        : 'low'
+      : 'none';
+    const t0 = Date.now();
+    const resp = await fetch(`${nipuxCfg.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${nipuxCfg.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(effectiveTimeoutMs),
+      body: JSON.stringify({
+        model: cleanModel,
+        messages: toTextOnlyMessages(msgs),
+        max_tokens: fastMaxTokens,
+        temperature: hasExplicitTemperature ? tunedTemperature : 0.4,
+        reasoning_effort: reasoningEffort,
+      }),
+    });
+    const tHeaders = Date.now();
+    const data: any = await resp.json();
+    const tDone = Date.now();
+
+    if (!resp.ok || data?.error) {
+      throw new Error(data?.error?.message || `Nipux Blitz HTTP ${resp.status}`);
+    }
+
+    const content = extractDirectMessageText(data?.choices?.[0]?.message);
+    if (!content) throw new Error('Empty Nipux Blitz response');
+
+    return buildMetricsFromOpenAiResponse(
+      data,
+      content,
+      data?.model || cleanModel,
+      msgs,
+      t0,
+      tHeaders,
+      tDone
+    );
+  };
+
   const callZroMoonMathSingle = async (
     targetModel: string,
     msgs = openAiMessages,
@@ -2745,11 +2806,25 @@ async function generateChatCompletion(
     requestedModel.startsWith('anyrouter/') ||
     ANYROUTER_SUPPORTED_MODELS.includes(cleanAnyRouterModel);
 
+  const isNipuxBlitzModel =
+    /^nipux\//i.test(requestedModel) ||
+    /^nipux-blitz/i.test(requestedModel) ||
+    /^blitz(-1)?$/i.test(requestedModel);
   const isBeatModel = BEAT_SUPPORTED_MODELS.includes(requestedModel);
   const isFlmSelected =
     requestedModel === 'flm/auto' || requestedModel === 'auto' || requestedModel.startsWith('flm');
 
-  if (isOpenFreeGatewayModel && OPEN_FREE_GATEWAY_API_KEY) {
+  if (isNipuxBlitzModel && getNipuxConfig()) {
+    try {
+      return await tryCallWithTextFallback((m) =>
+        callNipuxBlitzSingle(requestedModel, m, isAnatomyRequest ? 22000 : 12000)
+      );
+    } catch {
+      return await tryCallWithTextFallback((m) =>
+        raceFastestLiveModels(m, requestedModel, false, true)
+      );
+    }
+  } else if (isOpenFreeGatewayModel && OPEN_FREE_GATEWAY_API_KEY) {
     try {
       return await tryCallWithTextFallback((m) =>
         callOpenFreeGatewaySingle(cleanOpenFreeModel, m, true, 12000)
@@ -9050,7 +9125,7 @@ app.post('/api/chat', async (req, res) => {
       searchMode: rawSearchMode = 'organic',
       deepExtract = false,
       systemPrompt,
-      model = 'zro/deepseek-v4.1-flash',
+      model = 'nipux/blitz-1',
       nsfwMode = false,
       personalization,
       modelSettings,

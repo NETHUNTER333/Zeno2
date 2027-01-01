@@ -124,11 +124,11 @@ const CSS = `
 .edr-scroller{width:100%;height:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;touch-action:pan-y;scroll-behavior:auto;outline:0;position:relative;background:var(--paper)}
 .edr-scroller::-webkit-scrollbar{width:3px}
 .edr-scroller::-webkit-scrollbar-thumb{background:var(--line);border-radius:99px}
-.edr-progress-bar{position:sticky;top:0;left:0;right:0;z-index:10;height:36px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--paper);border-bottom:1px solid var(--line);font-size:12px;line-height:1;letter-spacing:-.005em;transition:opacity .18s ease,transform .18s ease;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
-.edr-progress-bar.edr-hidden{opacity:0;transform:translateY(-6px);pointer-events:none;border-bottom-color:transparent}
-.edr-progress-title{font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.edr-progress-bar{position:absolute;top:0;left:0;right:0;z-index:10;height:36px;padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--paper);border-bottom:1px solid var(--line);font-size:12px;line-height:1;letter-spacing:-.005em;overflow:hidden;transition:opacity .18s ease,transform .18s ease}
+.edr-progress-bar.edr-hidden{opacity:0;transform:translateY(-100%);pointer-events:none;border-bottom-color:transparent}
+.edr-progress-title{font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0}
 .edr-progress-time{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0}
-.edr-progress-track{position:absolute;left:0;right:0;bottom:-1px;height:2px;background:transparent;overflow:hidden}
+.edr-progress-track{position:absolute;left:0;right:0;bottom:0;height:2px;background:transparent;overflow:hidden}
 .edr-progress-fill{height:100%;width:100%;background:var(--ink);transform-origin:0 50%;transform:scaleX(0);will-change:transform}
 .edr-inner{width:100%;max-width:var(--max-w,660px);margin:0 auto;padding:0 22px 64px}
 @media(min-width:640px){.edr-inner{padding:0 32px 84px}}
@@ -442,6 +442,17 @@ export default function EditorialReader({
     <div className={`edr ${backdrop ? 'edr-demo' : ''} ${className}`} style={vars}>
       <style>{CSS}</style>
 
+      {/* Quiet reading progress strip anchored cleanly outside scroller */}
+      <div ref={progressBarRef} className="edr-progress-bar edr-hidden" aria-live="off">
+        <span className="edr-progress-title">{headline}</span>
+        <span ref={progressLabelRef} className="edr-progress-time">
+          {T.left(now.minutes)}
+        </span>
+        <div className="edr-progress-track">
+          <div ref={progressFillRef} className="edr-progress-fill" />
+        </div>
+      </div>
+
       <div
         ref={scrollerRef}
         className="edr-scroller"
@@ -450,17 +461,6 @@ export default function EditorialReader({
         aria-label={T.region}
         onScroll={handleScroll}
       >
-        {/* Sticky quiet reading progress strip */}
-        <div ref={progressBarRef} className="edr-progress-bar edr-hidden" aria-live="off">
-          <span className="edr-progress-title">{headline}</span>
-          <span ref={progressLabelRef} className="edr-progress-time">
-            {T.left(now.minutes)}
-          </span>
-          <div className="edr-progress-track">
-            <div ref={progressFillRef} className="edr-progress-fill" />
-          </div>
-        </div>
-
         <article className="edr-inner" style={{ paddingTop: Math.max(8, topInset) }}>
           {/* Cover Header */}
           <header className="edr-cover">

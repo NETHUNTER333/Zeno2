@@ -694,6 +694,11 @@ const SERVER_FREE_MODELS = new Set<string>([
   'liquid/lfm-3-1.7b:free',
   'kinich-auto-free',
   'openrouter/free',
+  // Nipux AI Blitz-1 (default fast parallel text generation model)
+  'nipux/blitz-1',
+  'nipux-blitz-1',
+  'blitz-1',
+  'blitz',
   // Legacy saved-profile aliases
   'zro/deepseek-v4.1-flash',
   'zro-deepseek-v4.1-flash',
@@ -757,6 +762,10 @@ const SERVER_UNLIMITED_MODELS = new Set<string>([
   'pollinations/openai-fast',
   'flm-auto',
   'flm/auto',
+  'nipux/blitz-1',
+  'nipux-blitz-1',
+  'blitz-1',
+  'blitz',
   'zro-deepseek-v4.1-flash',
   'zro/deepseek-v4.1-flash',
   'zro-auto',

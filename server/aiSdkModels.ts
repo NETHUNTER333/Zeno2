@@ -4,6 +4,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel } from 'ai';
 import { isTestRuntime, isUnverifiedCommunityProxyAllowed } from './config';
+import { getNipuxConfig } from './nipuxClient';
 
 interface KeysAndRoutersConfig {
   tokens?: Record<string, string>;
@@ -203,6 +204,27 @@ export function resolveSelectedModelCandidate(
         tier,
         isGemini: true,
         model: google(activeGeminiId),
+      };
+    }
+  }
+
+  // 1b. Direct Nipux AI Blitz-1 parallel text generation model
+  if (/^nipux\//i.test(raw) || /^blitz(-1)?$/i.test(raw)) {
+    const nipuxCfg = getNipuxConfig();
+    if (nipuxCfg) {
+      const modelId = raw.replace(/^nipux\//i, '').trim() || nipuxCfg.model;
+      const nipux = createOpenAICompatible({
+        name: 'nipux',
+        baseURL: nipuxCfg.baseUrl,
+        apiKey: nipuxCfg.apiKey,
+      });
+      return {
+        id: `selected:nipux:${modelId}`,
+        providerName: 'nipux',
+        modelId,
+        tier,
+        isGemini: false,
+        model: nipux.chatModel(modelId),
       };
     }
   }
@@ -461,6 +483,24 @@ export function resolveAiSdkModelCandidates(
     candidates.push(selectedCandidate);
   }
 
+  // 0b. Nipux AI Blitz-1 — ultra-fast parallel text model prioritized for fast agent research
+  const nipuxCfg = getNipuxConfig();
+  if (nipuxCfg && tier === 'fast' && !candidates.some((c) => c.providerName === 'nipux')) {
+    const nipux = createOpenAICompatible({
+      name: 'nipux',
+      baseURL: nipuxCfg.baseUrl,
+      apiKey: nipuxCfg.apiKey,
+    });
+    candidates.push({
+      id: `nipux:${nipuxCfg.model}`,
+      providerName: 'nipux',
+      modelId: nipuxCfg.model,
+      tier,
+      isGemini: false,
+      model: nipux.chatModel(nipuxCfg.model),
+    });
+  }
+
   // 1. Primary Google Gemini via @ai-sdk/google (strictly active models only)
   const geminiKey = getConfiguredGeminiApiKey();
   if (geminiKey && !isGeminiAuthBlocked()) {
@@ -504,6 +544,23 @@ export function resolveAiSdkModelCandidates(
       tier,
       isGemini: false,
       model: openai(modelId),
+    });
+  }
+
+  // 2b. Nipux AI Blitz-1 fallback for balanced / reasoning tiers
+  if (nipuxCfg && !candidates.some((c) => c.providerName === 'nipux')) {
+    const nipux = createOpenAICompatible({
+      name: 'nipux',
+      baseURL: nipuxCfg.baseUrl,
+      apiKey: nipuxCfg.apiKey,
+    });
+    candidates.push({
+      id: `nipux:${nipuxCfg.model}`,
+      providerName: 'nipux',
+      modelId: nipuxCfg.model,
+      tier,
+      isGemini: false,
+      model: nipux.chatModel(nipuxCfg.model),
     });
   }
 

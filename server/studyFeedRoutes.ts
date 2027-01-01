@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import type { Express, Request, Response } from 'express';
 import { YoutubeTranscript } from 'youtube-transcript';
 import { z } from 'zod';
+import { callNipuxJson, isNipuxConfigured } from './nipuxClient';
 import { parseRssOrAtomXml, type ParsedFeedItem } from './rssFeedEngine';
 
 export type StudyTopicId =
@@ -575,11 +576,12 @@ export function registerStudyFeedRoutes(app: Express): void {
       });
     }
 
+    const hasNipux = isNipuxConfigured();
     const ai = getGeminiClient();
-    if (!ai) {
+    if (!hasNipux && !ai) {
       return res.status(503).json({
         ok: false,
-        error: 'Gemini API key is not configured on the server. Check Settings > Secrets.',
+        error: 'No AI key is configured on the server. Add NIPUX_API_KEY or GEMINI_API_KEY in Settings > Secrets.',
       });
     }
 
@@ -609,46 +611,69 @@ export function registerStudyFeedRoutes(app: Express): void {
       : `Create a study-preview guide for this educational YouTube video so a student can skim key concepts before watching.\nTitle: ${title}\nChannel: ${channel}\nDescription: ${snippet || 'No transcript available.'}\n\nReturn 4 concise bullet takeaways focusing on what to pay attention to, and 3-4 logical study checkpoints starting at 0:00 (clearly labeled as preview checkpoints rather than claiming exact transcript quotes).`;
 
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: prompt,
-        system_instruction:
-          'You are a concise study assistant. Produce crisp, accurate, zero-fluff academic bullets and chapter markers strictly grounded in the provided video info.',
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              bullets: {
-                type: 'array',
-                items: { type: 'string' },
-                description: '3 to 5 concise study takeaway bullets.',
-              },
-              chapters: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    time: { type: 'string', description: 'Timestamp formatted like 0:00 or 4:20' },
-                    label: { type: 'string', description: 'Short 3-8 word chapter label' },
-                  },
-                  required: ['time', 'label'],
-                },
-                description: '3 to 5 skimmable chapters.',
-              },
-            },
-            required: ['bullets', 'chapters'],
-          },
-        },
-      });
-
-      const rawText = (interaction.output_text || '').trim();
-      const data = JSON.parse(rawText) as {
+      let data: {
         bullets?: string[];
         chapters?: Array<{ time: string; label: string }>;
-      };
+      } | null = null;
+
+      if (hasNipux) {
+        data = await callNipuxJson<{
+          bullets?: string[];
+          chapters?: Array<{ time: string; label: string }>;
+        }>({
+          systemPrompt:
+            'You are a concise study assistant. Produce crisp, accurate, zero-fluff academic bullets and chapter markers strictly grounded in the provided video info. JSON keys: bullets (string[]), chapters ({time: string, label: string}[]).',
+          prompt,
+          timeoutMs: 11_000,
+          maxTokens: 900,
+          reasoningEffort: 'none',
+        });
+      }
+
+      if (!data && ai) {
+        const interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          input: prompt,
+          system_instruction:
+            'You are a concise study assistant. Produce crisp, accurate, zero-fluff academic bullets and chapter markers strictly grounded in the provided video info.',
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                bullets: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: '3 to 5 concise study takeaway bullets.',
+                },
+                chapters: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      time: { type: 'string', description: 'Timestamp formatted like 0:00 or 4:20' },
+                      label: { type: 'string', description: 'Short 3-8 word chapter label' },
+                    },
+                    required: ['time', 'label'],
+                  },
+                  description: '3 to 5 skimmable chapters.',
+                },
+              },
+              required: ['bullets', 'chapters'],
+            },
+          },
+        });
+        data = JSON.parse((interaction.output_text || '').trim()) as {
+          bullets?: string[];
+          chapters?: Array<{ time: string; label: string }>;
+        };
+      }
+
+      if (!data) {
+        throw new Error('Could not generate video summary right now.');
+      }
 
       const bullets = Array.isArray(data.bullets)
         ? data.bullets.map((b) => String(b).trim()).filter(Boolean).slice(0, 5)
@@ -684,11 +709,12 @@ export function registerStudyFeedRoutes(app: Express): void {
     if (!parsed.success) {
       return res.status(400).json({ ok: false, error: 'Provide at least one headline to summarize.' });
     }
+    const hasNipux = isNipuxConfigured();
     const ai = getGeminiClient();
-    if (!ai) {
+    if (!hasNipux && !ai) {
       return res.status(503).json({
         ok: false,
-        error: 'Gemini API key is not configured on the server. Check Settings > Secrets.',
+        error: 'No AI key is configured on the server. Add NIPUX_API_KEY or GEMINI_API_KEY in Settings > Secrets.',
       });
     }
 
@@ -696,40 +722,57 @@ export function registerStudyFeedRoutes(app: Express): void {
       .map((h, i) => `${i + 1}. [${h.source}] ${h.title}${h.snippet ? ` — ${h.snippet}` : ''}`)
       .join('\n');
 
+    const prompt = `Turn these verified news/exam headlines into a calm, distraction-free "One-Minute Current Affairs" micro-learning thread (3 to 5 connected short posts) focused on ${parsed.data.topicFocus}:\n\n${digestInput}`;
+
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: `Turn these verified news/exam headlines into a calm, distraction-free "One-Minute Current Affairs" micro-learning thread (3 to 5 connected short posts) focused on ${parsed.data.topicFocus}:\n\n${digestInput}`,
-        system_instruction:
-          'Write neutral, exam-ready, zero-clickbait current affairs cards designed for a 5-minute study break. Cite the source names inline.',
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              title: { type: 'string' },
-              readTimeLabel: { type: 'string' },
-              posts: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    heading: { type: 'string' },
-                    body: { type: 'string' },
-                    examNote: { type: 'string' },
+      let data: { title?: string; readTimeLabel?: string; posts?: unknown[] } | null = null;
+      if (hasNipux) {
+        data = await callNipuxJson<{ title?: string; readTimeLabel?: string; posts?: unknown[] }>({
+          systemPrompt:
+            'Write neutral, exam-ready, zero-clickbait current affairs cards designed for a 5-minute study break. Cite the source names inline. JSON keys: title (string), readTimeLabel (string), posts ({heading: string, body: string, examNote?: string}[]).',
+          prompt,
+          timeoutMs: 11_000,
+          maxTokens: 1100,
+          reasoningEffort: 'none',
+        });
+      }
+      if (!data && ai) {
+        const interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          input: prompt,
+          system_instruction:
+            'Write neutral, exam-ready, zero-clickbait current affairs cards designed for a 5-minute study break. Cite the source names inline.',
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                readTimeLabel: { type: 'string' },
+                posts: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      heading: { type: 'string' },
+                      body: { type: 'string' },
+                      examNote: { type: 'string' },
+                    },
+                    required: ['heading', 'body'],
                   },
-                  required: ['heading', 'body'],
                 },
               },
+              required: ['title', 'posts'],
             },
-            required: ['title', 'posts'],
           },
-        },
-      });
-
-      const data = JSON.parse((interaction.output_text || '').trim());
+        });
+        data = JSON.parse((interaction.output_text || '').trim());
+      }
+      if (!data) {
+        throw new Error('Could not generate current affairs digest.');
+      }
       return res.json({
         ok: true,
         title: String(data?.title || 'One-Minute Current Affairs').slice(0, 140),
@@ -748,75 +791,93 @@ export function registerStudyFeedRoutes(app: Express): void {
     if (!parsed.success) {
       return res.status(400).json({ ok: false, error: 'Invalid micro-thread request.' });
     }
+    const hasNipux = isNipuxConfigured();
     const ai = getGeminiClient();
-    if (!ai) {
+    if (!hasNipux && !ai) {
       return res.status(503).json({
         ok: false,
-        error: 'Gemini API key is not configured on the server. Check Settings > Secrets.',
+        error: 'No AI key is configured on the server. Add NIPUX_API_KEY or GEMINI_API_KEY in Settings > Secrets.',
       });
     }
 
     const { format, topic } = parsed.data;
     const isFlashcard = format === 'flashcard';
+    const prompt = isFlashcard
+      ? `Create 1 high-yield exam practice Flashcard Thread on "${topic}". The first card asks a clear, challenging question; include 3 to 4 step-by-step reply cards explaining the solution cleanly, plus a short concise takeaway for the final answer.`
+      : `Create 1 crisp Cheat-Sheet Carousel on "${topic}" broken into 4 to 5 digestible swipeable cards (formulas, key vocabulary, reaction rules, or historical timeline milestones).`;
 
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: isFlashcard
-          ? `Create 1 high-yield exam practice Flashcard Thread on "${topic}". The first card asks a clear, challenging question; include 3 to 4 step-by-step reply cards explaining the solution cleanly, plus a short concise takeaway for the final answer.`
-          : `Create 1 crisp Cheat-Sheet Carousel on "${topic}" broken into 4 to 5 digestible swipeable cards (formulas, key vocabulary, reaction rules, or historical timeline milestones).`,
-        system_instruction:
-          'You create crisp, accurate academic micro-learning threads for focused students. Keep each card under 35 words. Avoid filler.',
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: isFlashcard
-            ? {
-                type: 'object',
-                properties: {
-                  title: { type: 'string' },
-                  question: { type: 'string' },
-                  hint: { type: 'string' },
-                  steps: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        label: { type: 'string' },
-                        text: { type: 'string' },
+      let data: Record<string, unknown> | null = null;
+      if (hasNipux) {
+        data = await callNipuxJson<Record<string, unknown>>({
+          systemPrompt: isFlashcard
+            ? 'You create crisp, accurate academic micro-learning threads for focused students. Keep each card under 35 words. Avoid filler. JSON keys: title (string), question (string), hint (string), steps ({label: string, text: string}[]), answer (string).'
+            : 'You create crisp, accurate academic micro-learning threads for focused students. Keep each card under 35 words. Avoid filler. JSON keys: title (string), subtitle (string), slides ({label: string, formulaOrTerm: string, explanation: string}[]).',
+          prompt,
+          timeoutMs: 11_000,
+          maxTokens: 1100,
+          reasoningEffort: 'none',
+        });
+      }
+      if (!data && ai) {
+        const interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          input: prompt,
+          system_instruction:
+            'You create crisp, accurate academic micro-learning threads for focused students. Keep each card under 35 words. Avoid filler.',
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: isFlashcard
+              ? {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string' },
+                    question: { type: 'string' },
+                    hint: { type: 'string' },
+                    steps: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          label: { type: 'string' },
+                          text: { type: 'string' },
+                        },
+                        required: ['label', 'text'],
                       },
-                      required: ['label', 'text'],
+                    },
+                    answer: { type: 'string' },
+                  },
+                  required: ['title', 'question', 'steps', 'answer'],
+                }
+              : {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string' },
+                    subtitle: { type: 'string' },
+                    slides: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          label: { type: 'string' },
+                          formulaOrTerm: { type: 'string' },
+                          explanation: { type: 'string' },
+                        },
+                        required: ['label', 'formulaOrTerm', 'explanation'],
+                      },
                     },
                   },
-                  answer: { type: 'string' },
+                  required: ['title', 'slides'],
                 },
-                required: ['title', 'question', 'steps', 'answer'],
-              }
-            : {
-                type: 'object',
-                properties: {
-                  title: { type: 'string' },
-                  subtitle: { type: 'string' },
-                  slides: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        label: { type: 'string' },
-                        formulaOrTerm: { type: 'string' },
-                        explanation: { type: 'string' },
-                      },
-                      required: ['label', 'formulaOrTerm', 'explanation'],
-                    },
-                  },
-                },
-                required: ['title', 'slides'],
-              },
-        },
-      });
-
-      const data = JSON.parse((interaction.output_text || '').trim());
+          },
+        });
+        data = JSON.parse((interaction.output_text || '').trim());
+      }
+      if (!data) {
+        throw new Error('Could not generate study micro-thread.');
+      }
       return res.json({ ok: true, format, topic, thread: data });
     } catch (err) {
       const mapped = mapGeminiError(err);

@@ -46,17 +46,49 @@ export const CURATED_RSS_SOURCES: ReadonlyArray<CuratedRssSource> = [
   { id: 'sciencedaily', label: 'ScienceDaily', url: 'https://www.sciencedaily.com/rss/all.xml', topics: ['science', 'health', 'space'], kind: 'rss', isDefault: true },
   { id: 'nature', label: 'Nature', url: 'https://www.nature.com/nature.rss', topics: ['science', 'health'], kind: 'rss', isDefault: true },
   { id: 'nasa', label: 'NASA Breaking News', url: 'https://www.nasa.gov/rss/dyn/breaking_news.rss', topics: ['space', 'science', 'news'], kind: 'rss', isDefault: true },
+  // Medical & Clinical
+  { id: 'medlineplus', label: 'MedlinePlus Health News', url: 'https://medlineplus.gov/feeds/news_en.xml', topics: ['medical', 'health', 'articles'], kind: 'rss', isDefault: true },
+  { id: 'medicalnewstoday', label: 'Medical News Today', url: 'https://rss.medicalnewstoday.com/featurednews.xml', topics: ['medical', 'health', 'news'], kind: 'rss' },
+  { id: 'who-news', label: 'WHO Global Health', url: 'https://www.who.int/rss-feeds/news-english.xml', topics: ['medical', 'health', 'world', 'news'], kind: 'rss' },
+  { id: 'stat-news', label: 'STAT News', url: 'https://www.statnews.com/feed/', topics: ['medical', 'biology', 'health', 'articles'], kind: 'rss' },
+  { id: 'bmj', label: 'The BMJ', url: 'https://www.bmj.com/rss/current.xml', topics: ['medical', 'articles'], kind: 'rss' },
+  { id: 'sd-health', label: 'ScienceDaily Health & Medicine', url: 'https://www.sciencedaily.com/rss/health_medicine.xml', topics: ['medical', 'health', 'science'], kind: 'rss' },
+  // Biology & Biotech
+  { id: 'biorxiv', label: 'bioRxiv Preprints', url: 'https://connect.biorxiv.org/biorxiv_xml.php?subject=all', topics: ['biology', 'medical', 'science'], kind: 'rss' },
+  { id: 'sd-biology', label: 'ScienceDaily Biology', url: 'https://www.sciencedaily.com/rss/plants_animals/biology.xml', topics: ['biology', 'science', 'articles'], kind: 'rss' },
+  { id: 'nature-biotech', label: 'Nature Biotechnology', url: 'https://www.nature.com/nbt.rss', topics: ['biology', 'medical', 'science'], kind: 'rss' },
+  // Chemistry
+  { id: 'chemistryworld', label: 'Chemistry World', url: 'https://www.chemistryworld.com/rss', topics: ['chemistry', 'science', 'articles'], kind: 'rss' },
+  { id: 'sd-chemistry', label: 'ScienceDaily Chemistry', url: 'https://www.sciencedaily.com/rss/matter_energy/chemistry.xml', topics: ['chemistry', 'science'], kind: 'rss' },
+  // Physics
+  { id: 'phys-physics', label: 'Phys.org Physics', url: 'https://phys.org/rss-feed/physics-news/', topics: ['physics', 'science', 'articles'], kind: 'rss' },
+  { id: 'arxiv-physics', label: 'arXiv Physics', url: 'https://rss.arxiv.org/rss/physics.gen-ph', topics: ['physics', 'science'], kind: 'rss' },
+  // Engineering & CS
+  { id: 'ieee-spectrum', label: 'IEEE Spectrum', url: 'https://spectrum.ieee.org/feeds/feed.rss', topics: ['engineering', 'hardware', 'robotics', 'tech', 'articles'], kind: 'rss' },
+  { id: 'engineering-com', label: 'Engineering.com', url: 'https://www.engineering.com/feed', topics: ['engineering', 'hardware', 'articles'], kind: 'rss' },
+  { id: 'lobsters', label: 'Lobsters', url: 'https://lobste.rs/rss', topics: ['tech', 'engineering', 'articles'], kind: 'rss' },
+  // Law & Policy
+  { id: 'scotusblog', label: 'SCOTUSblog', url: 'https://www.scotusblog.com/feed/', topics: ['law', 'news', 'articles'], kind: 'rss' },
+  { id: 'lawfare', label: 'Lawfare', url: 'https://www.lawfaremedia.org/feed', topics: ['law', 'world', 'articles'], kind: 'rss' },
+  // Economics & Finance
+  { id: 'npr-business', label: 'NPR Business & Economy', url: 'https://feeds.npr.org/1006/rss.xml', topics: ['economics', 'markets', 'news', 'articles'], kind: 'rss' },
+  // Exams & Career
+  { id: 'ie-education', label: 'Indian Express Education', url: 'https://indianexpress.com/section/education/feed/', topics: ['exams', 'news', 'articles'], kind: 'rss' },
+  { id: 'hindu-education', label: 'The Hindu Education', url: 'https://www.thehindu.com/education/feeder/default.rss', topics: ['exams', 'news', 'articles'], kind: 'rss' },
+  // Longform Articles
+  { id: 'aeon', label: 'Aeon Essays', url: 'https://aeon.co/feed.rss', topics: ['articles', 'science', 'biology'], kind: 'rss' },
+  { id: 'mit-tr', label: 'MIT Technology Review', url: 'https://www.technologyreview.com/feed/', topics: ['articles', 'ai', 'tech', 'medical', 'engineering'], kind: 'rss' },
   // Additional curated open feeds
   { id: 'arxiv-lg', label: 'arXiv cs.LG', url: 'https://rss.arxiv.org/rss/cs.LG', topics: ['ml', 'math'], kind: 'rss' },
-  { id: 'phys-org', label: 'Phys.org', url: 'https://phys.org/rss-feed/', topics: ['science', 'space', 'hardware'], kind: 'rss' },
-  { id: 'quanta', label: 'Quanta Magazine', url: 'https://www.quantamagazine.org/feed/', topics: ['math', 'science'], kind: 'rss' },
+  { id: 'phys-org', label: 'Phys.org', url: 'https://phys.org/rss-feed/', topics: ['science', 'space', 'hardware', 'physics'], kind: 'rss' },
+  { id: 'quanta', label: 'Quanta Magazine', url: 'https://www.quantamagazine.org/feed/', topics: ['math', 'science', 'physics', 'articles'], kind: 'rss' },
   { id: 'techcrunch', label: 'TechCrunch', url: 'https://techcrunch.com/feed/', topics: ['tech', 'startups', 'ai'], kind: 'rss' },
   { id: 'hnrss', label: 'HN Frontpage RSS', url: 'https://hnrss.org/frontpage', topics: ['tech', 'startups', 'ai'], kind: 'rss' },
-  { id: 'ieee-robotics', label: 'IEEE Spectrum Robotics', url: 'https://spectrum.ieee.org/feeds/topic/robotics.rss', topics: ['robotics', 'hardware'], kind: 'rss' },
+  { id: 'ieee-robotics', label: 'IEEE Spectrum Robotics', url: 'https://spectrum.ieee.org/feeds/topic/robotics.rss', topics: ['robotics', 'hardware', 'engineering'], kind: 'rss' },
   // YouTube official Atom feeds (open zero-key XML, playable embed!)
   { id: 'yt-2mp', label: 'Two Minute Papers', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCbfYPyITQ-7l4upoX8nvctg', topics: ['ai', 'ml', 'science'], kind: 'youtube' },
-  { id: 'yt-3b1b', label: '3Blue1Brown', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCYO_jab_esuFRV4b17AJtAw', topics: ['math', 'ml'], kind: 'youtube' },
-  { id: 'yt-fireship', label: 'Fireship', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCsBjURrPoezykLs9EqgamOA', topics: ['tech', 'startups'], kind: 'youtube' },
+  { id: 'yt-3b1b', label: '3Blue1Brown', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCYO_jab_esuFRV4b17AJtAw', topics: ['math', 'ml', 'physics'], kind: 'youtube' },
+  { id: 'yt-fireship', label: 'Fireship', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCsBjURrPoezykLs9EqgamOA', topics: ['tech', 'startups', 'engineering'], kind: 'youtube' },
   { id: 'yt-lex', label: 'Lex Fridman', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCSHZKyawb77ixDdsGog4iWA', topics: ['ai', 'robotics', 'science'], kind: 'youtube' },
 ];
 

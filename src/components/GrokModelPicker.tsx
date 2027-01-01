@@ -18,6 +18,9 @@ export interface ModelOption {
 type ModelTuple = [string, string, string, string, string, 0 | 1, string, 'free' | 'spark' | 'fire', 1?];
 
 const MODEL_SPECS: ModelTuple[] = [
+  // Nipux AI (live verified HTTP 200 — default fast parallel diffusion model, 1M context)
+  ['nipux-blitz-1', 'Blitz-1', 'Nipux AI', 'Ultra-Fast 1M Parallel Generation', 'nipux/blitz-1', 0, '1M', 'free', 1],
+
   // Zero MoonMath (verified live HTTP 200 via allapikeys.json)
   ['zro-deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', 'Zero MoonMath', 'Fastest Live Free Reasoning', 'zro/deepseek-v4.1-flash', 0, '128K', 'free', 1],
   ['zro-auto', 'Adaptive Auto', 'Zero MoonMath', 'Adaptive Free Router', 'zro/auto', 0, '128K', 'free', 1],

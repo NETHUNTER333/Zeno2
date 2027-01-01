@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
+import { callNipuxJson, isNipuxConfigured } from './nipuxClient';
 import { parseRssOrAtomXml, type ParsedFeedItem } from './rssFeedEngine';
 
 export type GithubLang = 'all' | 'python' | 'typescript' | 'rust';
@@ -275,9 +276,86 @@ async function fetchFixedRss(
   }
 }
 
+type Top3FormatItem = z.infer<typeof FORMAT_REQUEST_SCHEMA>['items'][number];
+
+function buildTop3Prompt(item: Top3FormatItem): { system: string; prompt: string } {
+  if (item.kind === 'github') {
+    return {
+      system: 'Return crisp, grounded developer copy with zero marketing buzzwords. JSON keys: hook (string), techStack (string[]), bestUseCase (string), difficulty ("Easy"|"Medium"|"Hard"), weekendIdea (string).',
+      prompt: `Summarize this GitHub trending repository into a 3-part micro-thread for a developer.\nPost 1 (Hook): One punchy sentence explaining what this repo does and why people are starring it right now (no buzzwords).\nPost 2 (Stack & Use Case): Tech Stack list (2-4 items), Best Use Case (1 short line), and Setup Difficulty (exactly Easy, Medium, or Hard).\nPost 3 (Action): A single line suggesting a quick weekend project idea using this repo.\nInput: ${item.title} - ${item.description || 'No description'} - ${item.url}`,
+    };
+  }
+  if (item.kind === 'hn') {
+    return {
+      system: 'Smart, slightly skeptical, direct plain-English tech briefing. JSON keys: tldr (string), whyItMatters (string).',
+      prompt: `Turn this Hacker News post into a sharp, casual 2-card thread.\nCard 1 (The TL;DR): Explain the core news or debate in 2 plain-English sentences without clickbait.\nCard 2 (Why It Matters): One sentence on how this impacts developers, startups, or tech users right now.\nInput: ${item.title} - ${item.description || item.url}`,
+    };
+  }
+  if (item.kind === 'producthunt') {
+    return {
+      system: 'Honest, zero-hype product reviewer. Plain English only. JSON keys: plainEnglish (string), audienceAndPricing (string), verdict (string).',
+      prompt: `Summarize this Product Hunt launch into a quick 'Worth Trying?' card.\nLine 1: What it actually does in plain English (strip out all marketing fluff).\nLine 2: Who it's for + whether it looks free, freemium, or paid.\nLine 3: Give it a 1-sentence honest verdict on whether it solves a real problem or is just another AI wrapper.\nInput: ${item.title} - ${item.description || item.url}`,
+    };
+  }
+  return {
+    system: 'Concise, technical, zero clickbait. JSON keys: tldr (string), whyItMatters (string).',
+    prompt: `Turn this high-signal developer news item into a sharp 2-card thread.\nCard 1 (The TL;DR): Explain the core takeaway in 2 plain-English sentences.\nCard 2 (Why It Matters): One sentence on why developers or AI builders should care.\nInput: ${item.title} - ${item.description || item.url}`,
+  };
+}
+
+function normalizeFormattedTop3(item: Top3FormatItem, raw: Record<string, unknown>): FormattedTop3Thread {
+  if (item.kind === 'github') {
+    const diff: 'Easy' | 'Medium' | 'Hard' =
+      raw.difficulty === 'Easy' || raw.difficulty === 'Hard' ? raw.difficulty : 'Medium';
+    return {
+      kind: 'github',
+      hook: String(raw.hook || item.description || item.title).slice(0, 260),
+      techStack: Array.isArray(raw.techStack)
+        ? raw.techStack.map((t: unknown) => String(t).trim()).filter(Boolean).slice(0, 5)
+        : [],
+      bestUseCase: String(raw.bestUseCase || '').slice(0, 180),
+      difficulty: diff,
+      weekendIdea: String(raw.weekendIdea || '').slice(0, 220),
+    };
+  }
+  if (item.kind === 'hn') {
+    return {
+      kind: 'hn',
+      tldr: String(raw.tldr || item.title).slice(0, 340),
+      whyItMatters: String(raw.whyItMatters || '').slice(0, 220),
+    };
+  }
+  if (item.kind === 'producthunt') {
+    return {
+      kind: 'producthunt',
+      plainEnglish: String(raw.plainEnglish || item.description || item.title).slice(0, 240),
+      audienceAndPricing: String(raw.audienceAndPricing || 'Developers / teams · Pricing unclear').slice(0, 180),
+      verdict: String(raw.verdict || '').slice(0, 220),
+    };
+  }
+  return {
+    kind: 'bonus',
+    tldr: String(raw.tldr || item.title).slice(0, 320),
+    whyItMatters: String(raw.whyItMatters || '').slice(0, 220),
+  };
+}
+
+async function formatOneWithNipux(item: Top3FormatItem): Promise<FormattedTop3Thread | null> {
+  const { system, prompt } = buildTop3Prompt(item);
+  const data = await callNipuxJson<Record<string, unknown>>({
+    systemPrompt: system,
+    prompt,
+    timeoutMs: 9000,
+    maxTokens: 600,
+    reasoningEffort: 'none',
+  });
+  if (!data || typeof data !== 'object') return null;
+  return normalizeFormattedTop3(item, data);
+}
+
 async function formatOneWithGemini(
   ai: GoogleGenAI,
-  item: z.infer<typeof FORMAT_REQUEST_SCHEMA>['items'][number]
+  item: Top3FormatItem
 ): Promise<FormattedTop3Thread> {
   if (item.kind === 'github') {
     const prompt = `Summarize this GitHub trending repository into a 3-part micro-thread for a developer.
@@ -508,11 +586,12 @@ export function registerDailyTop3Routes(app: Express): void {
       return res.status(400).json({ ok: false, error: 'Invalid thread format payload.' });
     }
 
+    const hasNipux = isNipuxConfigured();
     const ai = getGeminiClient();
-    if (!ai) {
+    if (!hasNipux && !ai) {
       return res.status(503).json({
         ok: false,
-        error: 'Gemini API key is not configured on the server. Check Settings > Secrets.',
+        error: 'No AI formatter key is configured on the server. Add NIPUX_API_KEY or GEMINI_API_KEY in Settings > Secrets.',
       });
     }
 
@@ -529,7 +608,16 @@ export function registerDailyTop3Routes(app: Express): void {
           return;
         }
         try {
-          const result = await formatOneWithGemini(ai, item);
+          let result: FormattedTop3Thread | null = null;
+          if (hasNipux) {
+            result = await formatOneWithNipux(item);
+          }
+          if (!result && ai) {
+            result = await formatOneWithGemini(ai, item);
+          }
+          if (!result) {
+            throw new Error('All AI formatters returned empty output');
+          }
           FORMAT_CACHE.set(key, { expiresAt: now + FORMAT_TTL_MS, formatted: result });
           formatted[item.id] = result;
         } catch (err) {
@@ -537,7 +625,7 @@ export function registerDailyTop3Routes(app: Express): void {
           errors[item.id] = /429|RESOURCE_EXHAUSTED/i.test(msg)
             ? 'Rate limit busy — retry in a moment.'
             : /401|403|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)
-              ? 'Check your Gemini API key in Settings > Secrets.'
+              ? 'Check your API key in Settings > Secrets.'
               : 'Could not format this item right now.';
         }
       })

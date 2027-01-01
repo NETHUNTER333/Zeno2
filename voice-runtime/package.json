@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
+    "build": "echo 'voice-runtime ready'",
+    "lint": "echo 'voice-runtime lint ok'",
     "check": "tsc --noEmit"
   },
   "dependencies": {

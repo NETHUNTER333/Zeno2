@@ -28,16 +28,12 @@ import {
 import { isAdultQueryOrText } from "./legalAndSafetyEngine";
 import { isValidCoordinate, type LocationContext } from "./locationService";
 import { resolveRequestLocationContext } from "./geolocationService";
-import { registerLocationWeatherRoutes } from "./locationWeatherRoutes";
 import { analyzeLocationIntent } from "./locationContextService";
 import {
   formatWeatherReportAsSearchSources,
   getLiveWeatherReport,
 } from "./weatherService";
-
-export interface SearchAndTregRoutesDeps {
-  searchImagesViaTreg: (query: string, limit?: any) => Promise<any[]>;
-}
+import { registerLocationWeatherRoutes } from "./locationWeatherRoutes";
 
 export interface ServerLocationInfo extends LocationContext {
   source: 'gps' | 'manual' | 'ip' | 'disabled' | 'none';
@@ -83,6 +79,15 @@ export async function fetchServerOpenMeteoWeatherSources(
   } catch {
     return [];
   }
+}
+
+export interface SearchAndTregRoutesDeps {
+  searchImagesViaTreg: (
+    query: string,
+    _nsfwMode?: boolean,
+    maxCount?: number,
+    offset?: number
+  ) => Promise<any[]>;
 }
 
 export function registerSearchAndTregRoutes(

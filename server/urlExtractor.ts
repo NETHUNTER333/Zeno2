@@ -106,6 +106,7 @@ export interface ExtractedUrlPayload {
     | 'arxiv_api'
     | 'wikipedia_rest'
     | 'hackernews_api'
+    | 'monid'
     | 'youtube_transcript'
     | 'fxtwitter_api'
     | 'reddit_json'
@@ -839,6 +840,38 @@ function groupTranscriptParagraphs(
   return paragraphs.join('\n\n');
 }
 
+async function withTimeoutFallback<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T
+): Promise<T> {
+  if (timeoutMs <= 0) return fallback;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return fallback;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function isGenericYouTubeTitle(raw: string): boolean {
+  const clean = raw.replace(/\s+/g, ' ').trim().toLowerCase();
+  return (
+    !clean ||
+    clean === 'youtube' ||
+    clean === '- youtube' ||
+    clean === 'sign in to youtube' ||
+    clean === 'before you continue to youtube'
+  );
+}
+
 async function extractYouTubeUrl(
   parsedUrl: URL,
   timeoutMs: number
@@ -846,24 +879,34 @@ async function extractYouTubeUrl(
   const videoId = parseYouTubeIdSafe(parsedUrl);
   if (!videoId) return null;
 
+  const deadline = Date.now() + Math.max(4000, timeoutMs);
+  const remainingMs = () => Math.max(0, deadline - Date.now());
   const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
   const embedUrl = `https://www.youtube.com/embed/${videoId}`;
   const thumbnailUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const monidBudgetMs = Math.min(7000, Math.max(2500, timeoutMs - 2000));
 
   const [oembedRes, watchRes, monidRes] = await Promise.allSettled([
     fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(Math.min(4500, timeoutMs)),
+      headers: {
+        'User-Agent': DEFAULT_BROWSER_UA,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(Math.min(3500, remainingMs())),
     }),
     fetch(canonicalUrl, {
       headers: {
         'User-Agent': DEFAULT_BROWSER_UA,
         'Accept-Language': 'en-US,en;q=0.9',
       },
-      signal: AbortSignal.timeout(Math.min(5500, timeoutMs)),
+      signal: AbortSignal.timeout(Math.min(4000, remainingMs())),
     }),
     getMonidApiKey()
-      ? fetchMonidYouTubeTranscript(videoId, 'en', { timeoutMs: Math.min(7500, timeoutMs) })
+      ? fetchMonidYouTubeTranscript(videoId, 'en', {
+          timeoutMs: monidBudgetMs,
+          pollIntervalMs: 700,
+          maxPollAttempts: 6,
+        })
       : Promise.resolve(null),
   ]);
 
@@ -874,12 +917,18 @@ async function extractYouTubeUrl(
   let views: number | undefined;
   let watchTracks: any[] = [];
   let publishedTime = '';
+  let usedMonid = false;
+  let monidReason = '';
 
   if (oembedRes.status === 'fulfilled' && oembedRes.value.ok) {
     try {
       const oData: any = await oembedRes.value.json();
-      if (typeof oData?.title === 'string' && oData.title.trim()) title = oData.title.trim();
-      if (typeof oData?.author_name === 'string' && oData.author_name.trim()) author = oData.author_name.trim();
+      if (typeof oData?.title === 'string' && !isGenericYouTubeTitle(oData.title)) {
+        title = oData.title.trim();
+      }
+      if (typeof oData?.author_name === 'string' && oData.author_name.trim()) {
+        author = oData.author_name.trim();
+      }
     } catch {}
   }
 
@@ -891,7 +940,9 @@ async function extractYouTubeUrl(
         const pr: any = JSON.parse(playerMatch[1]);
         const vd = pr?.videoDetails;
         if (vd) {
-          if (!title && typeof vd.title === 'string') title = vd.title.trim();
+          if (!title && typeof vd.title === 'string' && !isGenericYouTubeTitle(vd.title)) {
+            title = vd.title.trim();
+          }
           if (!author && typeof vd.author === 'string') author = vd.author.trim();
           if (typeof vd.shortDescription === 'string') description = vd.shortDescription.trim();
           if (vd.lengthSeconds) durationSec = Number(vd.lengthSeconds) || undefined;
@@ -904,11 +955,17 @@ async function extractYouTubeUrl(
       }
       if (!title) {
         const m = html.match(/<meta\s+property=["']og:title["']\s+content=["']([^"']+)["']/i);
-        if (m?.[1]) title = decodeHtmlEntities(m[1]);
+        if (m?.[1]) {
+          const ogTitle = decodeHtmlEntities(m[1]);
+          if (!isGenericYouTubeTitle(ogTitle)) title = ogTitle;
+        }
       }
       if (!description) {
         const m = html.match(/<meta\s+property=["']og:description["']\s+content=["']([^"']+)["']/i);
-        if (m?.[1]) description = decodeHtmlEntities(m[1]);
+        if (m?.[1]) {
+          const ogDesc = decodeHtmlEntities(m[1]);
+          if (!/enjoy the videos and music you love/i.test(ogDesc)) description = ogDesc;
+        }
       }
     } catch {}
   }
@@ -916,16 +973,45 @@ async function extractYouTubeUrl(
   let segments: Array<{ start_s: number; text: string }> = [];
   let captionLang = '';
 
-  if (monidRes.status === 'fulfilled' && monidRes.value && monidRes.value.ok) {
-    segments = monidRes.value.segments.map((s) => ({ start_s: s.start_s, text: s.text }));
-    if (!title && monidRes.value.title) title = monidRes.value.title;
-    if (!author && monidRes.value.author) author = monidRes.value.author;
-    if (!durationSec && monidRes.value.durationSec) durationSec = monidRes.value.durationSec;
-    captionLang = monidRes.value.captionLanguage || '';
+  if (monidRes.status === 'fulfilled' && monidRes.value) {
+    if (monidRes.value.ok) {
+      usedMonid = true;
+      segments = monidRes.value.segments.map((s) => ({ start_s: s.start_s, text: s.text }));
+      if (!title && monidRes.value.title && !isGenericYouTubeTitle(monidRes.value.title)) {
+        title = monidRes.value.title;
+      }
+      if (!author && monidRes.value.author) author = monidRes.value.author;
+      if (!durationSec && monidRes.value.durationSec) durationSec = monidRes.value.durationSec;
+      captionLang = monidRes.value.captionLanguage || '';
+    } else {
+      monidReason = monidRes.value.reason;
+    }
   }
 
-  // Fallback 2: youtube-transcript-plus
-  if (segments.length === 0) {
+  // Secondary metadata fallback if youtube.com/oembed and watch page both lacked a real title
+  if (!title && remainingMs() >= 1000) {
+    try {
+      const noEmbedRes = await fetch(
+        `https://noembed.com/embed?url=${encodeURIComponent(canonicalUrl)}`,
+        {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(Math.min(2000, remainingMs())),
+        }
+      );
+      if (noEmbedRes.ok) {
+        const nData: any = await noEmbedRes.json();
+        if (typeof nData?.title === 'string' && !isGenericYouTubeTitle(nData.title)) {
+          title = nData.title.trim();
+        }
+        if (!author && typeof nData?.author_name === 'string' && nData.author_name.trim()) {
+          author = nData.author_name.trim();
+        }
+      }
+    } catch {}
+  }
+
+  // Fallback 2: youtube-transcript-plus (strictly bounded)
+  if (segments.length === 0 && remainingMs() >= 800) {
     try {
       const ytpMod: any = await import('youtube-transcript-plus');
       const fetchFn =
@@ -933,7 +1019,11 @@ async function extractYouTubeUrl(
         ytpMod.YoutubeTranscript?.fetchTranscript ||
         ytpMod.default?.fetchTranscript;
       if (typeof fetchFn === 'function') {
-        const rawSegs = await fetchFn(videoId, { lang: 'en' }).catch(() => fetchFn(videoId));
+        const rawSegs = await withTimeoutFallback(
+          Promise.resolve().then(() => fetchFn(videoId, { lang: 'en' })),
+          Math.min(2200, remainingMs()),
+          null as any
+        );
         if (Array.isArray(rawSegs) && rawSegs.length > 0) {
           segments = rawSegs
             .map((s: any) => {
@@ -947,16 +1037,23 @@ async function extractYouTubeUrl(
     } catch {}
   }
 
-  // Fallback 3: youtube-transcript
-  if (segments.length === 0) {
+  // Fallback 3: youtube-transcript (preserve `this` binding and strictly bound)
+  if (segments.length === 0 && remainingMs() >= 800) {
     try {
       const ytMod: any = await import('youtube-transcript');
-      const fetchFn =
-        ytMod.YoutubeTranscript?.fetchTranscript ||
-        ytMod.default?.YoutubeTranscript?.fetchTranscript ||
-        ytMod.fetchTranscript;
-      if (typeof fetchFn === 'function') {
-        const rawSegs = await fetchFn(videoId, { lang: 'en' }).catch(() => fetchFn(videoId));
+      const ytClass = ytMod.YoutubeTranscript || ytMod.default?.YoutubeTranscript;
+      const callYt =
+        ytClass && typeof ytClass.fetchTranscript === 'function'
+          ? () => ytClass.fetchTranscript(videoId, { lang: 'en' })
+          : typeof ytMod.fetchTranscript === 'function'
+          ? () => ytMod.fetchTranscript(videoId, { lang: 'en' })
+          : null;
+      if (callYt) {
+        const rawSegs = await withTimeoutFallback(
+          Promise.resolve().then(callYt),
+          Math.min(2000, remainingMs()),
+          null as any
+        );
         if (Array.isArray(rawSegs) && rawSegs.length > 0) {
           segments = rawSegs
             .map((s: any) => {
@@ -970,8 +1067,8 @@ async function extractYouTubeUrl(
     } catch {}
   }
 
-  // Fallback 4: Watch-page caption tracks or Innertube ANDROID player
-  if (segments.length === 0) {
+  // Fallback 4: Watch-page caption tracks or Innertube ANDROID player (strictly bounded)
+  if (segments.length === 0 && remainingMs() >= 800) {
     try {
       if (watchTracks.length === 0) {
         const playerRes = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
@@ -992,13 +1089,15 @@ async function extractYouTubeUrl(
             },
             videoId,
           }),
-          signal: AbortSignal.timeout(Math.min(3500, timeoutMs)),
+          signal: AbortSignal.timeout(Math.min(2200, remainingMs())),
         });
         if (playerRes.ok) {
           const pData: any = await playerRes.json();
           const vd = pData?.videoDetails;
           if (vd) {
-            if (!title && typeof vd.title === 'string') title = vd.title;
+            if (!title && typeof vd.title === 'string' && !isGenericYouTubeTitle(vd.title)) {
+              title = vd.title;
+            }
             if (!author && typeof vd.author === 'string') author = vd.author;
             if (!description && typeof vd.shortDescription === 'string') description = vd.shortDescription;
             if (!durationSec && vd.lengthSeconds) durationSec = Number(vd.lengthSeconds) || undefined;
@@ -1009,13 +1108,13 @@ async function extractYouTubeUrl(
         }
       }
 
-      if (watchTracks.length > 0) {
+      if (watchTracks.length > 0 && remainingMs() >= 500) {
         const chosen =
           watchTracks.find((t: any) => /^en/i.test(String(t?.languageCode || ''))) || watchTracks[0];
         if (chosen?.baseUrl) {
           captionLang = String(chosen.languageCode || '');
           const trackRes = await fetch(`${chosen.baseUrl}&fmt=json3`, {
-            signal: AbortSignal.timeout(3000),
+            signal: AbortSignal.timeout(Math.min(2200, remainingMs())),
           });
           if (trackRes.ok) {
             segments = parseTimedCaptionsXmlOrJson(await trackRes.text());
@@ -1025,10 +1124,8 @@ async function extractYouTubeUrl(
     } catch {}
   }
 
-  if (!title && segments.length === 0 && !description) {
-    return null;
-  }
-
+  // Always return a structured YouTube payload for any valid 11-char videoId
+  // so extractUrlContent never falls back to scraping generic YouTube HTML boilerplate.
   const finalTitle = title || `YouTube Video (${videoId})`;
   const metaParts: string[] = [];
   if (author) metaParts.push(`**Channel**: ${author}`);
@@ -1046,8 +1143,10 @@ async function extractYouTubeUrl(
 
   if (segments.length > 0) {
     md += `## Transcript\n\n${groupTranscriptParagraphs(segments)}`;
+  } else if (monidReason === 'timeout') {
+    md += `## Video Notes\n\nThe video is ready to play above. No spoken captions finished loading in time (music and captionless videos often have no transcript).`;
   } else {
-    md += `## Video Notes\n\nNo spoken captions were returned by upstream caption tracks for this video.`;
+    md += `## Video Notes\n\nThe video is ready to play above. No spoken captions are available for this video.`;
   }
 
   md = md.slice(0, 75_000);
@@ -1077,7 +1176,7 @@ async function extractYouTubeUrl(
       thumbnailUrl,
       embedUrl,
     },
-    provider: segments.length > 0 ? 'youtube_transcript' : 'oembed_api',
+    provider: usedMonid ? 'monid' : segments.length > 0 ? 'youtube_transcript' : 'oembed_api',
     status: 200,
   };
 }

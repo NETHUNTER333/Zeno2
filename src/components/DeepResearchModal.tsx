@@ -1293,31 +1293,6 @@ STRICT RULES:
                 </div>
               </div>
             )}
-
-            {/* Multi-Agent Research Pipeline Card (AgentRuns) */}
-            <div className="pt-2">
-              <AgentRuns
-                isDark={isDark}
-                defaultCollapsed={false}
-                titleOverride={{
-                  value: 'research-pipeline-ready',
-                  node: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="font-semibold">Deep Research Agent Runs</span>
-                      <span className="opacity-60 font-normal text-xs">
-                        · 4 parallel research sub-agents ready
-                      </span>
-                    </span>
-                  ),
-                }}
-                runs={buildResearchAgentRuns({
-                  isStreaming: false,
-                  stage: 'completed',
-                  queries: ['Academic & ArXiv scan', 'Live web grounding', 'Citation verification'],
-                  sourcesCount: 12,
-                })}
-              />
-            </div>
           </div>
         </div>
       ) : (

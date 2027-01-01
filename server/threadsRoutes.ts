@@ -6,6 +6,7 @@ import TurndownService from 'turndown';
 import { z } from 'zod';
 import { callAgentLlm } from './agentFramework';
 import { pullSocialContextForChat } from './chatSocialPuller';
+import { callNipuxChat } from './nipuxClient';
 import { validateSafePublicUrl } from './config';
 import { isMonidConfigured, runMonidFreeTool } from './monidFreeTools';
 import {
@@ -15,6 +16,7 @@ import {
   getCuratedFeedsForTopics,
 } from './rssFeedEngine';
 import { searchWebReliable } from './searchProviders';
+import { extractUrlContent } from './urlExtractor';
 import {
   formatDurationSeconds,
   parseVideoUrl,
@@ -35,6 +37,8 @@ const INGEST_URL_SCHEMA = z.object({
   memoryContext: z.string().trim().max(3000).optional().default(''),
   selectedModel: z.string().trim().max(160).optional(),
   skipSummary: z.boolean().optional().default(false),
+  fallbackTitle: z.string().trim().max(240).optional(),
+  fallbackSnippet: z.string().trim().max(4000).optional(),
 });
 
 const VIDEO_SEARCH_SCHEMA = z.object({
@@ -268,6 +272,28 @@ async function callThreadsLlmWithFallback(opts: {
   isResearch?: boolean;
 }) {
   const perAttemptMs = Math.min(opts.timeoutMs || 12_000, 14_000);
+
+  // 1. Primary fast Threads backend: Nipux AI Blitz-1 (parallel text generation)
+  try {
+    const blitz = await callNipuxChat({
+      systemPrompt: opts.systemPrompt,
+      prompt: opts.prompt,
+      timeoutMs: Math.min(perAttemptMs, 10_000),
+      maxTokens: opts.isResearch ? 2048 : 1200,
+      reasoningEffort: opts.isResearch ? 'low' : 'none',
+    });
+    if (blitz?.text?.trim()) {
+      return {
+        text: blitz.text.trim(),
+        provider: blitz.provider,
+        model: blitz.model,
+        tokensUsed: blitz.totalTokens,
+      };
+    }
+  } catch {
+    // Fall through to existing providers
+  }
+
   const preferred = (opts.selectedModel || '').trim();
   const candidates: string[] = [];
   if (preferred) candidates.push(preferred);
@@ -1244,13 +1270,115 @@ export function registerThreadsRoutes(app: Express): void {
           fetchWarning =
             'This article redirects through Google News — tap Open original to read it on the publisher site.';
         } else if (!videoInfo) {
-          fetchWarning = response
-            ? `Publisher returned HTTP ${response.status} — showing available excerpt.`
-            : 'Too many redirects — showing available excerpt.';
+          // Multi-tier fallback when publisher blocks direct HTTP fetch (403/401/429/503/redirects)
+          let recovered = false;
+
+          // Tier 1: Built-in specialist + Treg cloud extractor
+          const safeCheck = validateSafePublicUrl(resolvedTargetUrl);
+          if (safeCheck.valid && safeCheck.url) {
+            try {
+              const specialist = await withTimeout(
+                extractUrlContent(safeCheck.url.toString(), 8500),
+                9500,
+                null
+              );
+              if (specialist?.ok && specialist.content && specialist.content.trim().length > 140) {
+                const candidate = specialist.content.trim().slice(0, 18_000);
+                if (!isCodeOrCssGarbage(candidate)) {
+                  articleMarkdown = candidate;
+                  bodySnippet = (specialist.plainText || candidate).slice(0, 5000);
+                  if (title === domain && specialist.title) title = specialist.title;
+                  if (!author && specialist.author) author = specialist.author;
+                  if (!siteName && specialist.siteName) siteName = specialist.siteName;
+                  if (!publishedTime && specialist.publishedTime) publishedTime = specialist.publishedTime;
+                  if (!description && specialist.description && !isPublisherBoilerplate(specialist.description)) {
+                    description = specialist.description;
+                  }
+                  readingMinutes = specialist.readingTimeMin || Math.max(1, Math.round(bodySnippet.split(/\s+/).length / 220));
+                  recovered = true;
+                }
+              }
+            } catch {
+              // continue to Tier 2
+            }
+          }
+
+          // Tier 2: Jina Reader markdown mirror (SSRF-guarded public URL only)
+          if (!recovered && safeCheck.valid && safeCheck.url) {
+            try {
+              const jinaUrl = `https://r.jina.ai/${safeCheck.url.toString()}`;
+              const jRes = await fetch(jinaUrl, {
+                method: 'GET',
+                headers: {
+                  Accept: 'text/markdown, text/plain;q=0.9',
+                  'User-Agent': 'KinichReader/1.0',
+                  'X-Return-Format': 'markdown',
+                },
+                signal: AbortSignal.timeout(8000),
+              });
+              if (jRes.ok) {
+                const jText = (await jRes.text()).trim().slice(0, 18_000);
+                const isBlockedText =
+                  /just a moment|enable javascript|access denied|attention required|cloudflare|verify you are human|captcha|403 forbidden|robot check/i.test(
+                    jText.slice(0, 600)
+                  );
+                const cleanedJina = jText
+                  .replace(/^Title:\s*[^\n]*\n?/im, '')
+                  .replace(/^URL Source:\s*[^\n]*\n?/im, '')
+                  .replace(/^Published Time:\s*[^\n]*\n?/im, '')
+                  .replace(/^Markdown Content:\s*\n?/im, '')
+                  .trim();
+                if (!isBlockedText && cleanedJina.length > 220 && !isCodeOrCssGarbage(cleanedJina)) {
+                  const jTitleMatch = jText.match(/^Title:\s*(.+)$/im);
+                  const jPubMatch = jText.match(/^Published Time:\s*(.+)$/im);
+                  if (title === domain && jTitleMatch?.[1]) {
+                    const jt = jTitleMatch[1].trim();
+                    if (jt.length > 3 && jt.length < 220) title = jt;
+                  }
+                  if (!publishedTime && jPubMatch?.[1]) {
+                    publishedTime = jPubMatch[1].trim();
+                  }
+                  articleMarkdown = cleanedJina;
+                  bodySnippet = cleanedJina.slice(0, 5000);
+                  readingMinutes = Math.max(1, Math.round(cleanedJina.split(/\s+/).length / 220));
+                  recovered = true;
+                }
+              }
+            } catch {
+              // continue to Tier 3
+            }
+          }
+
+          // Tier 3: Use caller-provided title/snippet so paywalled/blocked links are still readable
+          if (!recovered) {
+            if (title === domain && parsed.data.fallbackTitle) {
+              title = parsed.data.fallbackTitle;
+            }
+            const fbSnippet = (parsed.data.fallbackSnippet || '').trim();
+            if (fbSnippet && !isCodeOrCssGarbage(fbSnippet)) {
+              if (!description) description = fbSnippet.slice(0, 420);
+              if (!bodySnippet) bodySnippet = fbSnippet.slice(0, 4000);
+              if (!articleMarkdown) articleMarkdown = fbSnippet.slice(0, 4000);
+              fetchWarning = 'Full text is restricted by this publisher — showing the available preview. Tap Open original to read everything.';
+            } else {
+              fetchWarning = 'This publisher restricts automatic reading in-app. Tap Open original above to read the full story.';
+            }
+          }
         }
       } catch {
         if (!videoInfo) {
-          fetchWarning = 'Publisher blocked full page extraction — showing available summary.';
+          const fbSnippet = (parsed.data.fallbackSnippet || '').trim();
+          if (title === domain && parsed.data.fallbackTitle) {
+            title = parsed.data.fallbackTitle;
+          }
+          if (fbSnippet && !isCodeOrCssGarbage(fbSnippet)) {
+            if (!description) description = fbSnippet.slice(0, 420);
+            if (!bodySnippet) bodySnippet = fbSnippet.slice(0, 4000);
+            if (!articleMarkdown) articleMarkdown = fbSnippet.slice(0, 4000);
+            fetchWarning = 'Full text is restricted by this publisher — showing the available preview. Tap Open original to read everything.';
+          } else {
+            fetchWarning = 'This publisher restricts automatic reading in-app. Tap Open original above to read the full story.';
+          }
         }
       }
     }

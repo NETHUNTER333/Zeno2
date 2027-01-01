@@ -13,6 +13,7 @@ import {
   recordProviderSuccess,
 } from './providerHealth';
 import { isGeminiAuthBlocked, recordGeminiAuthFailure } from './aiSdkModels';
+import { callNipuxChat, getNipuxConfig } from './nipuxClient';
 import { runAiSdkQuickAgentReply } from './aiSdkOrchestrator';
 import {
   buildFallbackPhysicsSimulation,
@@ -408,6 +409,17 @@ interface ExternalProviderCandidate {
 export function getExternalLlmProviders(): ExternalProviderCandidate[] {
   const candidates: ExternalProviderCandidate[] = [];
 
+  // 0. Nipux AI Blitz-1 (https://api.nipux.com/v1) — Ultra-fast parallel diffusion model for Threads & agent research
+  const nipuxCfg = getNipuxConfig();
+  if (nipuxCfg) {
+    candidates.push({
+      name: 'nipux',
+      baseUrl: nipuxCfg.baseUrl,
+      apiKey: nipuxCfg.apiKey,
+      model: nipuxCfg.model,
+    });
+  }
+
   // 1. Zero MoonMath (https://zro.moonmath.ai/v1) — High performance deepseek-v4.1-flash
   const zroKey =
     process.env.ZRO_MOONMATH_API_KEY ||
@@ -514,6 +526,38 @@ export function setAgentImageSearchBridge(bridge: ImageSearchBridge) {
 export async function callAgentLlm(options: AgentLlmCallOptions): Promise<AgentLlmCallResult | null> {
   const timeoutMs = options.timeoutMs || 18000;
   let bridgeErrMsg = '';
+
+  // 0. Fast-path: Nipux AI Blitz-1 for fast agent research or explicit nipux/blitz requests
+  const wantsNipux =
+    /^nipux\//i.test(options.preferredProvider || '') ||
+    /^blitz(-1)?$/i.test(options.preferredProvider || '') ||
+    Boolean(options.isResearch);
+  if (wantsNipux && getNipuxConfig()) {
+    try {
+      const nipuxRes = await callNipuxChat({
+        systemPrompt:
+          options.systemPrompt ||
+          (options.responseMimeType === 'application/json'
+            ? 'You are a master STEM educator. Output strict valid JSON only.'
+            : 'You are a helpful assistant.'),
+        prompt: options.prompt,
+        timeoutMs: Math.min(timeoutMs, 14_000),
+        maxTokens: options.isResearch ? 2800 : 2048,
+        jsonMode: options.responseMimeType === 'application/json',
+        reasoningEffort: options.isResearch ? 'low' : 'none',
+      });
+      if (nipuxRes?.text?.trim()) {
+        return {
+          text: nipuxRes.text.trim(),
+          provider: nipuxRes.provider,
+          model: nipuxRes.model,
+          tokensUsed: nipuxRes.totalTokens,
+        };
+      }
+    } catch {
+      // Fall through to bridge / other providers
+    }
+  }
 
   // 1. Primary: Use main server inference engine if bridged
   if (agentLlmBridge) {

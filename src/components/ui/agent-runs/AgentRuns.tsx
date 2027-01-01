@@ -222,7 +222,7 @@ export function AgentRunsCard({
   return (
     <section
       ref={cardRef}
-      className={cx(s.card, focusable && s.focusless, className)}
+      className={cx("w-full", s.card, focusable && s.focusless, className)}
       data-collapsed={collapsed || undefined}
       data-theme={isDark !== undefined ? (isDark ? "dark" : "light") : undefined}
       tabIndex={focusable ? -1 : undefined}

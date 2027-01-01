@@ -3,11 +3,13 @@ import {
   ArrowUpRight,
   Bookmark,
   Download,
+  Heart,
   MessageCircle,
   Play,
   Plus,
   RefreshCw,
   Rss,
+  Send,
   Trash2,
   X,
 } from 'lucide-react';
@@ -50,11 +52,11 @@ export interface DiscoverFeedItem {
 
 const FILTER_TABS: Array<{ id: 'all' | DiscoverPlatform; label: string }> = [
   { id: 'all', label: 'All' },
+  { id: 'news', label: 'News' },
+  { id: 'rss', label: 'Articles' },
   { id: 'youtube', label: 'YouTube' },
   { id: 'x', label: 'X' },
   { id: 'reddit', label: 'Reddit' },
-  { id: 'rss', label: 'RSS' },
-  { id: 'news', label: 'News' },
   { id: 'hn', label: 'HN' },
   { id: 'tiktok', label: 'TikTok' },
   { id: 'instagram', label: 'Instagram' },
@@ -66,6 +68,25 @@ const BUILTIN_DEFAULT_RSS: Array<{ label: string; url: string; category: string 
   { label: 'Al Jazeera English', url: 'https://www.aljazeera.com/xml/rss/all.xml', category: 'World' },
   { label: 'New York Times', url: 'https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml', category: 'News' },
   { label: 'NPR News', url: 'https://feeds.npr.org/1001/rss.xml', category: 'News' },
+  { label: 'MedlinePlus Health', url: 'https://medlineplus.gov/feeds/news_en.xml', category: 'Medical' },
+  { label: 'Medical News Today', url: 'https://rss.medicalnewstoday.com/featurednews.xml', category: 'Medical' },
+  { label: 'WHO Global Health', url: 'https://www.who.int/rss-feeds/news-english.xml', category: 'Medical' },
+  { label: 'STAT News', url: 'https://www.statnews.com/feed/', category: 'Medical' },
+  { label: 'The BMJ', url: 'https://www.bmj.com/rss/current.xml', category: 'Medical' },
+  { label: 'bioRxiv Preprints', url: 'https://connect.biorxiv.org/biorxiv_xml.php?subject=all', category: 'Biology' },
+  { label: 'Nature Biotechnology', url: 'https://www.nature.com/nbt.rss', category: 'Biology' },
+  { label: 'Chemistry World', url: 'https://www.chemistryworld.com/rss', category: 'Chemistry' },
+  { label: 'Phys.org Physics', url: 'https://phys.org/rss-feed/physics-news/', category: 'Physics' },
+  { label: 'Quanta Magazine', url: 'https://www.quantamagazine.org/feed/', category: 'Articles' },
+  { label: 'Aeon Essays', url: 'https://aeon.co/feed.rss', category: 'Articles' },
+  { label: 'MIT Tech Review', url: 'https://www.technologyreview.com/feed/', category: 'Articles' },
+  { label: 'IEEE Spectrum', url: 'https://spectrum.ieee.org/feeds/feed.rss', category: 'Engineering' },
+  { label: 'Engineering.com', url: 'https://www.engineering.com/feed', category: 'Engineering' },
+  { label: 'SCOTUSblog', url: 'https://www.scotusblog.com/feed/', category: 'Law' },
+  { label: 'Lawfare', url: 'https://www.lawfaremedia.org/feed', category: 'Law' },
+  { label: 'NPR Business', url: 'https://feeds.npr.org/1006/rss.xml', category: 'Economics' },
+  { label: 'Indian Express Ed.', url: 'https://indianexpress.com/section/education/feed/', category: 'Exams' },
+  { label: 'The Hindu Education', url: 'https://www.thehindu.com/education/feeder/default.rss', category: 'Exams' },
   { label: 'The Verge', url: 'https://www.theverge.com/rss/index.xml', category: 'Tech' },
   { label: 'Ars Technica', url: 'https://feeds.arstechnica.com/arstechnica/index', category: 'Tech' },
   { label: 'Wired', url: 'https://www.wired.com/feed/rss', category: 'Tech' },
@@ -77,9 +98,6 @@ const BUILTIN_DEFAULT_RSS: Array<{ label: string; url: string; category: string 
   { label: 'Nature', url: 'https://www.nature.com/nature.rss', category: 'Science' },
   { label: 'NASA Breaking News', url: 'https://www.nasa.gov/rss/dyn/breaking_news.rss', category: 'Space' },
   { label: 'GitHub Trending (All)', url: 'https://mshibanami.github.io/GitHubTrendingRSS/daily/all.xml', category: 'GitHub' },
-  { label: 'GitHub Trending (Python)', url: 'https://mshibanami.github.io/GitHubTrendingRSS/daily/python.xml', category: 'GitHub' },
-  { label: 'GitHub Trending (TS)', url: 'https://mshibanami.github.io/GitHubTrendingRSS/daily/typescript.xml', category: 'GitHub' },
-  { label: 'GitHub Trending (Rust)', url: 'https://mshibanami.github.io/GitHubTrendingRSS/daily/rust.xml', category: 'GitHub' },
   { label: 'Hacker News (100+ pts)', url: 'https://hnrss.org/frontpage?points=100', category: 'HN' },
   { label: 'Product Hunt', url: 'https://www.producthunt.com/feed', category: 'Launch' },
   { label: 'Lobsters', url: 'https://lobste.rs/rss', category: 'Dev' },
@@ -149,15 +167,63 @@ function itemToMarkdown(item: DiscoverFeedItem): string {
     .join('\n');
 }
 
-interface SafeFeedThumbnailProps {
-  src: string;
+function avatarColorClass(platform: DiscoverPlatform, isDark: boolean): string {
+  switch (platform) {
+    case 'hn':
+      return 'bg-[#ff6600] text-white border-transparent';
+    case 'youtube':
+      return 'bg-[#ff0033] text-white border-transparent';
+    case 'reddit':
+      return 'bg-[#ff4500] text-white border-transparent';
+    case 'x':
+      return isDark ? 'bg-white text-zinc-950 border-transparent' : 'bg-zinc-950 text-white border-transparent';
+    case 'tiktok':
+      return isDark ? 'bg-zinc-900 text-white border-white/20' : 'bg-zinc-950 text-white border-transparent';
+    case 'instagram':
+      return 'bg-gradient-to-tr from-amber-500 via-pink-500 to-purple-600 text-white border-transparent';
+    case 'news':
+      return isDark ? 'bg-zinc-800 text-zinc-100 border-white/15' : 'bg-zinc-900 text-white border-transparent';
+    default:
+      return isDark ? 'bg-sky-400/20 text-sky-300 border-sky-400/25' : 'bg-sky-100 text-sky-700 border-sky-200';
+  }
 }
 
-const SafeFeedThumbnail: React.FC<SafeFeedThumbnailProps> = ({ src }) => {
+function handleAccentClass(platform: DiscoverPlatform, isDark: boolean): string {
+  switch (platform) {
+    case 'hn':
+      return isDark ? 'text-orange-300' : 'text-orange-600';
+    case 'youtube':
+      return isDark ? 'text-rose-300' : 'text-rose-600';
+    case 'reddit':
+      return isDark ? 'text-orange-300' : 'text-[#e03e00]';
+    case 'x':
+      return isDark ? 'text-sky-300' : 'text-sky-700';
+    case 'tiktok':
+      return isDark ? 'text-fuchsia-300' : 'text-fuchsia-700';
+    case 'instagram':
+      return isDark ? 'text-pink-300' : 'text-pink-600';
+    case 'news':
+      return isDark ? 'text-emerald-300' : 'text-emerald-700';
+    default:
+      return isDark ? 'text-violet-300' : 'text-violet-700';
+  }
+}
+
+interface SafeThreadsMediaProps {
+  src: string;
+  isDark: boolean;
+}
+
+const SafeThreadsMedia: React.FC<SafeThreadsMediaProps> = ({ src, isDark }) => {
   const [hidden, setHidden] = useState(false);
   if (hidden || !src) return null;
   return (
-    <div className="mt-3 overflow-hidden rounded-2xl aspect-[16/9] bg-zinc-100 dark:bg-white/[0.04]">
+    <div
+      className={cn(
+        'mt-2.5 overflow-hidden rounded-[14px] border max-h-[380px]',
+        isDark ? 'border-white/[0.1] bg-white/[0.03]' : 'border-black/[0.08] bg-zinc-100'
+      )}
+    >
       <img
         src={src}
         alt=""
@@ -169,7 +235,7 @@ const SafeFeedThumbnail: React.FC<SafeFeedThumbnailProps> = ({ src }) => {
           }
         }}
         onError={() => setHidden(true)}
-        className="size-full object-cover grayscale contrast-[1.03]"
+        className="w-full h-full max-h-[380px] object-cover"
       />
     </div>
   );
@@ -212,15 +278,18 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
   const [rssUrlDraft, setRssUrlDraft] = useState('');
   const [rssBusy, setRssBusy] = useState(false);
   const [rssErr, setRssErr] = useState<string | null>(null);
+  const [likedIds, setLikedIds] = useState<Set<string>>(() => new Set());
+  const [savedIds, setSavedIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     setVisibleAllLimit(30);
   }, [topicLabel]);
 
-  const muted = isDark ? 'text-zinc-400' : 'text-zinc-500';
-  const cardSurface = isDark
-    ? 'bg-[#111114] border-white/[0.09] hover:border-white/[0.17]'
-    : 'bg-white border-black/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-black/[0.15]';
+  const divider = isDark ? 'border-white/[0.1]' : 'border-black/[0.08]';
+  const muted = isDark ? 'text-[#8e8e93]' : 'text-[#737373]';
+  const iconBtn = isDark
+    ? 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.08]'
+    : 'text-[#52525b] hover:text-black hover:bg-black/[0.05]';
 
   const platformCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -242,10 +311,43 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
 
   const remainingAllCount = platformFilter === 'all' ? Math.max(0, filteredItems.length - visibleItems.length) : 0;
 
+  const handleToggleLike = (id: string) => {
+    setLikedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSave = (item: DiscoverFeedItem) => {
+    setSavedIds((prev) => {
+      const next = new Set(prev);
+      next.add(item.id);
+      return next;
+    });
+    onBookmark(item);
+  };
+
+  const handleShare = async (item: DiscoverFeedItem) => {
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({ title: item.title, url: item.url });
+        return;
+      } catch {}
+    }
+    try {
+      await navigator.clipboard?.writeText(item.url);
+      onDownloaded?.('Link copied');
+    } catch {
+      window.open(item.url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
   const handleDownloadItem = (item: DiscoverFeedItem) => {
     const md = itemToMarkdown(item);
     triggerBlobDownload(`${safeFileSlug(item.title)}.md`, md, 'text/markdown;charset=utf-8');
-    onDownloaded?.(`Downloaded ${item.platformLabel} note`);
+    onDownloaded?.(`Saved ${item.platformLabel} markdown`);
   };
 
   const handleExportFeed = (format: 'md' | 'json') => {
@@ -261,7 +363,7 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
       const md = visibleItems.map(itemToMarkdown).join('\n---\n\n');
       triggerBlobDownload(`threads-feed-${stamp}.md`, md, 'text/markdown;charset=utf-8');
     }
-    onDownloaded?.(`Exported ${visibleItems.length} posts (${format.toUpperCase()})`);
+    onDownloaded?.(`Exported ${visibleItems.length} posts`);
   };
 
   const handleSubscribeRss = async (rawUrl?: string) => {
@@ -298,48 +400,37 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
 
   if (loading && items.length === 0) {
     return (
-      <div className="space-y-4">
-        <div className="flex items-center justify-between px-1">
+      <div>
+        <div className={cn('flex items-center justify-between px-4 py-3 border-b', divider)}>
           <Thinking
             size="sm"
             isDark={isDark}
             words={['Pulling YouTube & TikTok', 'Checking X & Reddit', 'Reading News & RSS', 'Scanning Hacker News']}
           />
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:gap-3.5">
-          {[0, 1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className={cn(
-                'rounded-[28px] border p-4 sm:p-5 min-h-[188px] flex flex-col justify-between animate-pulse',
-                isDark ? 'bg-[#111114] border-white/[0.07]' : 'bg-zinc-50 border-black/[0.05]'
-              )}
-            >
-              <div className="flex items-center gap-2">
-                <div className={cn('size-6 rounded-full', isDark ? 'bg-white/[0.09]' : 'bg-zinc-200')} />
-                <div className={cn('h-3 w-20 rounded-full', isDark ? 'bg-white/[0.08]' : 'bg-zinc-200')} />
-              </div>
-              <div className="space-y-2 my-3">
-                <div className={cn('h-3.5 w-full rounded-full', isDark ? 'bg-white/[0.08]' : 'bg-zinc-200')} />
-                <div className={cn('h-3.5 w-4/5 rounded-full', isDark ? 'bg-white/[0.06]' : 'bg-zinc-200/80')} />
-              </div>
-              <div className={cn('h-3 w-16 rounded-full', isDark ? 'bg-white/[0.05]' : 'bg-zinc-200/60')} />
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className={cn('flex gap-3 px-4 py-3.5 border-b animate-pulse', divider)}>
+            <div className={cn('size-9 rounded-full shrink-0', isDark ? 'bg-white/[0.09]' : 'bg-zinc-200')} />
+            <div className="flex-1 space-y-2 pt-0.5">
+              <div className={cn('h-3 w-28 rounded-full', isDark ? 'bg-white/[0.08]' : 'bg-zinc-200')} />
+              <div className={cn('h-3.5 w-full rounded-full', isDark ? 'bg-white/[0.07]' : 'bg-zinc-200')} />
+              <div className={cn('h-3.5 w-4/5 rounded-full', isDark ? 'bg-white/[0.05]' : 'bg-zinc-200/80')} />
             </div>
-          ))}
-        </div>
+          </div>
+        ))}
       </div>
     );
   }
 
   if (error && items.length === 0) {
     return (
-      <div className={cn('rounded-[28px] border p-6 text-center space-y-3', cardSurface)}>
-        <p className="text-[13.5px] font-semibold">{error}</p>
+      <div className={cn('px-4 py-10 text-center space-y-3 border-b', divider)}>
+        <p className="text-[14px] font-medium">{error}</p>
         <button
           type="button"
           onClick={onRefresh}
           className={cn(
-            'inline-flex items-center gap-1.5 h-9 px-4 rounded-full text-[12.5px] font-bold cursor-pointer',
+            'inline-flex items-center gap-1.5 h-9 px-4 rounded-full text-[13px] font-semibold cursor-pointer',
             isDark ? 'bg-white text-zinc-950' : 'bg-zinc-950 text-white'
           )}
         >
@@ -351,33 +442,31 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
   }
 
   return (
-    <div className="space-y-3.5">
-      {/* Header row with RSS manager, Export & Refresh */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+    <div>
+      {/* Minimal Meta-style stream toolbar */}
+      <div className={cn('flex items-center justify-between gap-2 px-3.5 py-1.5 border-b font-threads', divider)}>
         <div className="flex items-center gap-2 min-w-0">
-          <span className={cn('text-[12px] font-bold truncate', muted)}>{topicLabel}</span>
+          <span className={cn('font-toon text-[12px] font-semibold truncate', isDark ? 'text-sky-300' : 'text-sky-600')}>{topicLabel}</span>
           {loading && <Thinking size="sm" isDark={isDark} words={['Refreshing']} />}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
           {onAddRssFeed && (
             <button
               type="button"
               onClick={() => setRssOpen((v) => !v)}
               className={cn(
-                'inline-flex items-center gap-1 h-7.5 px-2.5 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors',
+                'inline-flex items-center gap-1 h-6.5 px-2 rounded-full text-[10.5px] font-bold cursor-pointer transition-colors',
                 rssOpen
                   ? isDark
-                    ? 'bg-white text-zinc-950'
-                    : 'bg-zinc-950 text-white'
-                  : isDark
-                    ? 'text-zinc-300 hover:bg-white/[0.08]'
-                    : 'text-zinc-600 hover:bg-zinc-100'
+                    ? 'bg-orange-400 text-zinc-950'
+                    : 'bg-orange-500 text-white'
+                  : iconBtn
               )}
               title="Manage RSS feeds"
             >
               <Rss className="size-3" strokeWidth={2.2} />
-              RSS ({BUILTIN_DEFAULT_RSS.length + rssFeeds.length})
+              <span>RSS</span>
             </button>
           )}
           <button
@@ -385,25 +474,26 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
             onClick={() => handleExportFeed('md')}
             disabled={visibleItems.length === 0}
             className={cn(
-              'inline-flex items-center gap-1 h-7.5 px-2.5 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors disabled:opacity-40',
-              isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-600 hover:bg-zinc-100'
+              'inline-flex items-center gap-1 h-7 px-2 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors disabled:opacity-40',
+              iconBtn
             )}
-            title="Download visible feed as Markdown"
+            title="Export feed as Markdown"
+            aria-label="Export feed"
           >
-            <Download className="size-3" strokeWidth={2.2} />
-            Export
+            <Download className="size-3.5" strokeWidth={2} />
           </button>
           <button
             type="button"
             onClick={onRefresh}
             disabled={loading}
             className={cn(
-              'inline-flex items-center gap-1 h-7.5 px-2.5 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors disabled:opacity-50',
-              isDark ? 'text-zinc-300 hover:bg-white/[0.08]' : 'text-zinc-600 hover:bg-zinc-100'
+              'inline-flex items-center gap-1 h-7 px-2 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors disabled:opacity-50',
+              iconBtn
             )}
+            title="Refresh feed"
+            aria-label="Refresh feed"
           >
-            <RefreshCw className={cn('size-3', loading && 'animate-spin')} strokeWidth={2.2} />
-            Refresh
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} strokeWidth={2} />
           </button>
         </div>
       </div>
@@ -415,20 +505,15 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto', transition: { duration: 0.18, ease: EASE_OUT } }}
             exit={{ opacity: 0, height: 0, transition: { duration: 0.13 } }}
-            className="overflow-hidden"
+            className={cn('overflow-hidden border-b', divider)}
           >
-            <div
-              className={cn(
-                'rounded-[24px] border p-4 space-y-3',
-                isDark ? 'bg-[#111114] border-white/[0.1]' : 'bg-zinc-50/90 border-black/[0.08]'
-              )}
-            >
+            <div className="px-4 py-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-[12.5px] font-bold">Subscribe to any RSS / Atom / YouTube feed</div>
+                <span className="text-[13px] font-semibold">Manage RSS &amp; YouTube feeds</span>
                 <button
                   type="button"
                   onClick={() => setRssOpen(false)}
-                  className={cn('size-6.5 rounded-full flex items-center justify-center cursor-pointer', muted)}
+                  className={cn('size-7 rounded-full flex items-center justify-center cursor-pointer', iconBtn)}
                   aria-label="Close RSS panel"
                 >
                   <X className="size-3.5" strokeWidth={2.3} />
@@ -437,8 +522,8 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
 
               <div
                 className={cn(
-                  'flex items-center gap-2 rounded-full border pl-3.5 pr-1.5 h-10',
-                  isDark ? 'bg-[#09090b] border-white/[0.12]' : 'bg-white border-black/[0.09]'
+                  'flex items-center gap-2 rounded-full border pl-3.5 pr-1 h-9.5',
+                  isDark ? 'bg-white/[0.04] border-white/[0.12]' : 'bg-zinc-50 border-black/[0.1]'
                 )}
               >
                 <input
@@ -451,15 +536,15 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
                       void handleSubscribeRss();
                     }
                   }}
-                  placeholder="https://hnrss.org/frontpage or YouTube/Subreddit RSS…"
-                  className="flex-1 min-w-0 bg-transparent outline-none text-[12.5px] font-medium placeholder:text-zinc-400"
+                  placeholder="https://hnrss.org/frontpage or YouTube RSS…"
+                  className="flex-1 min-w-0 bg-transparent outline-none text-[13px] placeholder:text-zinc-400"
                 />
                 <button
                   type="button"
                   onClick={() => void handleSubscribeRss()}
                   disabled={!rssUrlDraft.trim() || rssBusy}
                   className={cn(
-                    'h-7.5 px-3 rounded-full text-[11.5px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40',
+                    'h-7.5 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40',
                     isDark ? 'bg-white text-zinc-950' : 'bg-zinc-950 text-white'
                   )}
                 >
@@ -468,11 +553,11 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
                 </button>
               </div>
 
-              {rssErr && <p className="text-[11.5px] font-semibold text-zinc-500">{rssErr}</p>}
+              {rssErr && <p className={cn('text-[12px] font-medium', muted)}>{rssErr}</p>}
 
-              <div className="space-y-2 pt-1 border-t border-black/[0.06] dark:border-white/[0.08]">
-                <div className={cn('text-[11px] font-bold', muted)}>
-                  Built-in default feeds ({BUILTIN_DEFAULT_RSS.length})
+              <div className="space-y-1.5">
+                <div className={cn('text-[11px] font-semibold', muted)}>
+                  Built-in sources ({BUILTIN_DEFAULT_RSS.length})
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {BUILTIN_DEFAULT_RSS.map((feed) => (
@@ -482,33 +567,31 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       className={cn(
-                        'inline-flex items-center gap-1 h-6.5 px-2.5 rounded-full border text-[11px] font-semibold transition-colors',
+                        'inline-flex items-center gap-1 h-6.5 px-2.5 rounded-full border text-[11px] font-medium transition-colors',
                         isDark
-                          ? 'border-white/[0.1] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
-                          : 'border-black/[0.07] bg-white text-zinc-700 hover:bg-zinc-100'
+                          ? 'border-white/[0.1] text-zinc-200 hover:bg-white/[0.06]'
+                          : 'border-black/[0.08] text-zinc-700 hover:bg-zinc-100'
                       )}
-                      title={feed.url}
                     >
                       <span>{feed.label}</span>
-                      <span className={cn('text-[10px] font-medium', muted)}>{feed.category}</span>
                     </a>
                   ))}
                 </div>
               </div>
 
               {rssFeeds.length > 0 && (
-                <div className="space-y-1.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.08]">
-                  <div className={cn('text-[11px] font-bold', muted)}>Your custom feeds ({rssFeeds.length})</div>
+                <div className={cn('space-y-1.5 pt-2 border-t', divider)}>
+                  <div className={cn('text-[11px] font-semibold', muted)}>Custom ({rssFeeds.length})</div>
                   {rssFeeds.map((feed) => (
-                    <div key={feed.id} className="flex items-center justify-between gap-2 text-[12px]">
+                    <div key={feed.id} className="flex items-center justify-between gap-2 text-[12.5px]">
                       <div className="min-w-0">
                         <span className="font-semibold truncate block">{feed.title}</span>
-                        <span className={cn('text-[10.5px] truncate block', muted)}>{feed.url}</span>
+                        <span className={cn('text-[11px] truncate block', muted)}>{feed.url}</span>
                       </div>
                       <button
                         type="button"
                         onClick={() => onRemoveRssFeed?.(feed.id)}
-                        className={cn('size-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer', muted)}
+                        className={cn('size-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer', iconBtn)}
                         aria-label={`Remove ${feed.title}`}
                       >
                         <Trash2 className="size-3.5" strokeWidth={2} />
@@ -524,7 +607,7 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
 
       {/* Platform filter chips */}
       {availableFilterTabs.length > 2 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-0.5 pb-0.5">
+        <div className={cn('flex items-center gap-1 overflow-x-auto no-scrollbar px-3.5 py-1.5 border-b font-threads', divider)}>
           {availableFilterTabs.map((tab) => {
             const active = platformFilter === tab.id;
             const count = tab.id === 'all' ? items.length : platformCounts.get(tab.id) || 0;
@@ -537,19 +620,19 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
                   if (tab.id === 'all') setVisibleAllLimit(30);
                 }}
                 className={cn(
-                  'shrink-0 h-7.5 px-3 rounded-full text-[11.5px] font-bold border transition-colors cursor-pointer inline-flex items-center gap-1.5',
+                  'shrink-0 h-6.5 px-2.5 rounded-full text-[10.5px] font-bold border transition-colors cursor-pointer inline-flex items-center gap-1',
                   active
                     ? isDark
-                      ? 'bg-white text-zinc-950 border-white'
-                      : 'bg-zinc-950 text-white border-zinc-950'
+                      ? 'bg-sky-400 text-zinc-950 border-sky-400'
+                      : 'bg-sky-600 text-white border-sky-600'
                     : isDark
-                      ? 'bg-transparent text-zinc-400 border-white/[0.1] hover:text-white'
-                      : 'bg-transparent text-zinc-600 border-black/[0.08] hover:text-zinc-950'
+                      ? 'bg-transparent text-zinc-300 border-white/[0.12] hover:bg-white/[0.06]'
+                      : 'bg-transparent text-zinc-700 border-black/[0.1] hover:bg-zinc-100'
                 )}
               >
                 <span>{tab.label}</span>
                 {count > 0 && (
-                  <span className={cn('text-[10.5px] font-semibold tabular-nums', active ? 'opacity-70' : 'opacity-60')}>
+                  <span className={cn('text-[9.5px] tabular-nums', active ? 'opacity-75' : muted)}>
                     {count}
                   </span>
                 )}
@@ -559,18 +642,21 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
         </div>
       )}
 
-      {/* Squarish rounded 2-column feed cards */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-3.5">
+      {/* Authentic Threads by Meta single-column post stream */}
+      <div className="font-threads">
         {visibleItems.map((item, idx) => {
-          const isWide = Boolean(item.video) || item.title.length > 125;
-          const scoreStr = formatCompactCount(item.score);
+          const liked = likedIds.has(item.id);
+          const saved = savedIds.has(item.id);
+          const likeCount = (item.score || 0) + (liked ? 1 : 0);
+          const replyCount = item.comments || 0;
           const timeStr = formatRelativeTime(item.publishedAt);
+          const handle = (item.author || item.platformLabel).replace(/^@/, '');
 
           const badgeNode =
             item.platform === 'x' ? (
               <XGlyph className="size-3" />
             ) : item.platform === 'youtube' ? (
-              <Play className="size-3 fill-current" />
+              <Play className="size-3 fill-current ml-0.5" />
             ) : item.platform === 'rss' ? (
               <Rss className="size-3" strokeWidth={2.2} />
             ) : item.platform === 'reddit' ? (
@@ -582,75 +668,125 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
             ) : item.platform === 'instagram' ? (
               'IG'
             ) : (
-              'N'
+              handle.slice(0, 1).toUpperCase()
             );
 
           return (
             <motion.article
               key={`${item.id}-${item.url || idx}`}
-              initial={{ opacity: 0, y: 8 }}
+              initial={{ opacity: 0, y: 5 }}
               animate={{
                 opacity: 1,
                 y: 0,
-                transition: { duration: 0.2, delay: Math.min(idx * 0.02, 0.14), ease: EASE_OUT },
+                transition: { duration: 0.15, delay: Math.min(idx * 0.012, 0.1), ease: EASE_OUT },
               }}
-              onClick={() => onRead?.(item)}
               className={cn(
-                'rounded-[28px] border p-4 sm:p-5 flex flex-col justify-between transition-colors duration-150 min-h-[176px]',
-                onRead && 'cursor-pointer',
-                isWide ? 'col-span-2' : 'col-span-2 min-[430px]:col-span-1',
-                cardSurface
+                'flex gap-2.5 px-3.5 py-2.5 border-b transition-colors',
+                divider,
+                isDark ? 'hover:bg-white/[0.018]' : 'hover:bg-black/[0.012]'
               )}
             >
-              <div>
+              {/* Left Avatar Column */}
+              <div className="flex flex-col items-center shrink-0 pt-0.5">
+                <a
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className={cn(
+                    'size-8 rounded-full border inline-flex items-center justify-center text-[10.5px] font-bold font-toon select-none',
+                    avatarColorClass(item.platform, isDark)
+                  )}
+                  aria-label={item.platformLabel}
+                >
+                  {badgeNode}
+                </a>
+                {item.video && (
+                  <span
+                    className={cn(
+                      'w-[2px] flex-1 mt-1.5 rounded-full min-h-[14px]',
+                      isDark ? 'bg-white/[0.14]' : 'bg-black/[0.1]'
+                    )}
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
+
+              {/* Right Post Content Column */}
+              <div className="flex-1 min-w-0">
+                {/* Post header: handle + time + open icon */}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 text-[11.5px] leading-tight">
                     <span
                       className={cn(
-                        'size-6 rounded-full border inline-flex items-center justify-center shrink-0 text-[9.5px] font-bold',
-                        isDark
-                          ? 'bg-white/[0.07] border-white/[0.12] text-zinc-100'
-                          : 'bg-zinc-100 border-black/[0.07] text-zinc-900'
+                        'font-extrabold truncate tracking-[-0.01em]',
+                        handleAccentClass(item.platform, isDark)
                       )}
                     >
-                      {badgeNode}
+                      {handle}
                     </span>
-                    <span
-                      className={cn(
-                        'text-[11.5px] font-bold truncate',
-                        isDark ? 'text-zinc-100' : 'text-zinc-900'
-                      )}
-                    >
-                      {item.platformLabel}
-                    </span>
+                    {timeStr && (
+                      <span className={cn('text-[10.5px] font-semibold tabular-nums shrink-0', muted)}>
+                        {timeStr}
+                      </span>
+                    )}
                   </div>
-                  {timeStr && (
-                    <span className={cn('text-[11px] font-medium tabular-nums shrink-0', muted)}>
-                      {timeStr}
-                    </span>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDownloadItem(item);
+                      }}
+                      className={cn('size-6 rounded-full flex items-center justify-center cursor-pointer transition-colors', iconBtn)}
+                      aria-label="Download markdown"
+                      title="Download Markdown"
+                    >
+                      <Download className="size-3" strokeWidth={2} />
+                    </button>
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className={cn('size-6 rounded-full flex items-center justify-center transition-colors', iconBtn)}
+                      aria-label="Open original"
+                      title="Open original"
+                    >
+                      <ArrowUpRight className="size-3.5" strokeWidth={2} />
+                    </a>
+                  </div>
+                </div>
+
+                {/* Clickable headline + snippet body */}
+                <div
+                  onClick={() => onRead?.(item)}
+                  className={cn('mt-0.5 space-y-0.5', onRead && 'cursor-pointer')}
+                >
+                  <p
+                    className={cn(
+                      'text-[13px] leading-[1.35] tracking-[-0.005em] font-bold',
+                      isDark ? 'text-[#f3f5f7]' : 'text-[#111827]'
+                    )}
+                  >
+                    {item.title}
+                  </p>
+                  {item.snippet && !item.video && (
+                    <p className={cn('text-[11.5px] leading-[1.38] line-clamp-3 font-medium', muted)}>
+                      {item.snippet}
+                    </p>
                   )}
                 </div>
 
-                <h3
-                  className={cn(
-                    'mt-3 font-bold leading-[1.35] tracking-[-0.015em]',
-                    isWide ? 'text-[14.5px] line-clamp-3' : 'text-[13.5px] line-clamp-4',
-                    isDark ? 'text-zinc-100' : 'text-zinc-950'
-                  )}
-                >
-                  {item.title}
-                </h3>
-
-                {item.snippet && !item.video && (
-                  <p className={cn('mt-1.5 text-[12px] leading-[1.45] line-clamp-2', muted)}>
-                    {item.snippet}
-                  </p>
+                {/* Media attachment */}
+                {item.thumbnailUrl && !item.video && (
+                  <div onClick={() => onRead?.(item)} className={cn(onRead && 'cursor-pointer')}>
+                    <SafeThreadsMedia src={item.thumbnailUrl} isDark={isDark} />
+                  </div>
                 )}
 
-                {item.thumbnailUrl && !item.video && <SafeFeedThumbnail src={item.thumbnailUrl} />}
-
                 {item.video && (
-                  <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+                  <div className="mt-2" onClick={(e) => e.stopPropagation()}>
                     <ThreadVideoPlayer
                       url={item.url}
                       title={item.title}
@@ -658,76 +794,75 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
                       video={item.video}
                       isDark={isDark}
                       onDiscuss={() => onDiscuss(item)}
-                      onBookmark={() => onBookmark(item)}
+                      onBookmark={() => handleSave(item)}
                     />
                   </div>
                 )}
-              </div>
 
-              {/* Action bar: Discuss, Bookmark, Download (.md), Open */}
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className={cn(
-                  'mt-3.5 pt-2.5 border-t flex items-center justify-between gap-2 text-[11.5px] font-semibold',
-                  isDark ? 'border-white/[0.07]' : 'border-black/[0.06]'
+                {/* Domain subtitle for articles without media */}
+                {!item.video && item.domain && (
+                  <div className={cn('mt-1 text-[10.5px] font-medium truncate', muted)}>{item.domain}</div>
                 )}
-              >
-                <button
-                  type="button"
-                  onClick={() => onDiscuss(item)}
-                  className={cn(
-                    'inline-flex items-center gap-1 h-7 px-2.5 rounded-full cursor-pointer transition-colors',
-                    isDark ? 'text-zinc-200 hover:bg-white/[0.09]' : 'text-zinc-800 hover:bg-zinc-100'
-                  )}
-                >
-                  <MessageCircle className="size-3.5" strokeWidth={2.1} />
-                  <span>Discuss</span>
-                </button>
 
-                <div className="flex items-center gap-0.5 shrink-0">
-                  {scoreStr && (
-                    <span className={cn('text-[11px] tabular-nums mr-1', muted)}>{scoreStr}</span>
-                  )}
+                {/* Signature Threads by Meta Action Row */}
+                <div className="mt-1.5 -ml-1.5 flex items-center gap-0.5">
                   <button
                     type="button"
-                    onClick={() => onBookmark(item)}
-                    aria-label="Bookmark"
-                    title="Bookmark"
+                    onClick={() => handleToggleLike(item.id)}
+                    aria-label={liked ? 'Unlike' : 'Like'}
                     className={cn(
-                      'size-7 rounded-full flex items-center justify-center cursor-pointer transition-colors',
-                      muted,
-                      isDark ? 'hover:bg-white/[0.08] hover:text-white' : 'hover:bg-zinc-100 hover:text-zinc-950'
+                      'h-7 px-1.5 rounded-full inline-flex items-center gap-1 text-[11px] font-bold tabular-nums cursor-pointer transition-colors',
+                      liked ? 'text-[#ff3040]' : iconBtn
                     )}
                   >
-                    <Bookmark className="size-3.5" strokeWidth={2.1} />
+                    <Heart
+                      className={cn('size-[15px]', liked && 'fill-[#ff3040]')}
+                      strokeWidth={1.9}
+                    />
+                    {likeCount > 0 && <span>{formatCompactCount(likeCount)}</span>}
                   </button>
+
                   <button
                     type="button"
-                    onClick={() => handleDownloadItem(item)}
-                    aria-label="Download clipping"
-                    title="Download Markdown clipping"
+                    onClick={() => onDiscuss(item)}
+                    aria-label="Discuss"
                     className={cn(
-                      'size-7 rounded-full flex items-center justify-center cursor-pointer transition-colors',
-                      muted,
-                      isDark ? 'hover:bg-white/[0.08] hover:text-white' : 'hover:bg-zinc-100 hover:text-zinc-950'
+                      'h-7 px-1.5 rounded-full inline-flex items-center gap-1 text-[11px] font-bold tabular-nums cursor-pointer transition-colors',
+                      iconBtn
                     )}
                   >
-                    <Download className="size-3.5" strokeWidth={2.1} />
+                    <MessageCircle className="size-[15px]" strokeWidth={1.9} />
+                    {replyCount > 0 && <span>{formatCompactCount(replyCount)}</span>}
                   </button>
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Open source"
-                    title="Open source"
+
+                  <button
+                    type="button"
+                    onClick={() => handleSave(item)}
+                    aria-label="Save"
+                    title="Save"
                     className={cn(
-                      'size-7 rounded-full flex items-center justify-center transition-colors',
-                      muted,
-                      isDark ? 'hover:bg-white/[0.08] hover:text-white' : 'hover:bg-zinc-100 hover:text-zinc-950'
+                      'h-7 px-1.5 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors',
+                      saved ? (isDark ? 'text-sky-300' : 'text-sky-600') : iconBtn
                     )}
                   >
-                    <ArrowUpRight className="size-3.5" strokeWidth={2.1} />
-                  </a>
+                    <Bookmark
+                      className={cn('size-[15px]', saved && 'fill-current')}
+                      strokeWidth={1.9}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleShare(item)}
+                    aria-label="Share"
+                    title="Share"
+                    className={cn(
+                      'h-7 px-1.5 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors',
+                      iconBtn
+                    )}
+                  >
+                    <Send className="size-[14.5px]" strokeWidth={1.9} />
+                  </button>
                 </div>
               </div>
             </motion.article>
@@ -736,18 +871,18 @@ export const ThreadsDiscoverFeed: React.FC<ThreadsDiscoverFeedProps> = ({
       </div>
 
       {remainingAllCount > 0 && (
-        <div className="flex justify-center pt-1">
+        <div className={cn('flex justify-center py-4 border-b font-threads', divider)}>
           <button
             type="button"
             onClick={() => setVisibleAllLimit((n) => n + 30)}
             className={cn(
-              'h-9 px-5 rounded-full border text-[12px] font-bold transition-colors cursor-pointer',
+              'h-8 px-4 rounded-full border text-[11.5px] font-bold transition-colors cursor-pointer',
               isDark
-                ? 'border-white/[0.14] bg-[#111114] text-zinc-100 hover:bg-white/[0.08]'
-                : 'border-black/[0.1] bg-white text-zinc-900 hover:bg-zinc-100'
+                ? 'border-sky-400/30 text-sky-300 hover:bg-sky-400/10'
+                : 'border-sky-300 text-sky-700 hover:bg-sky-50'
             )}
           >
-            Load more ({remainingAllCount} left)
+            Load more ({remainingAllCount})
           </button>
         </div>
       )}

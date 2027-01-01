@@ -131,7 +131,7 @@ export default defineConfig(() => {
         output: {
           manualChunks(id: string) {
             if (!id.includes('node_modules')) return undefined;
-            if (/[\\/]node_modules[\\/](react|react-dom|scheduler|clsx|tailwind-merge|class-variance-authority)[\\/]/.test(id)) {
+            if (/[\\/]node_modules[\\/](react|react-dom|react-is|scheduler|clsx|tailwind-merge|class-variance-authority)[\\/]/.test(id)) {
               return 'react-vendor';
             }
             if (/[\\/]node_modules[\\/](firebase|@firebase)[\\/]/.test(id)) {

@@ -4162,6 +4162,29 @@ export default function App() {
                     }
                     setCurrentView('chat');
                   }}
+                  onChatWithPage={(_url, title, extractedMarkdown, userQuestion) => {
+                    if (typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/threads')) {
+                      window.history.pushState({}, '', '/');
+                    }
+                    setCurrentView('chat');
+                    handleSend(
+                      userQuestion
+                        ? `${userQuestion}\n\nContext from "${title}":\n${extractedMarkdown.slice(0, 4000)}`
+                        : `Summarize and analyze "${title}":\n${extractedMarkdown.slice(0, 4000)}`
+                    );
+                  }}
+                  onStudyPage={(pageUrl, title, extractedMarkdown) => {
+                    setActiveStudyVideo(null);
+                    setActiveStudySource({
+                      pdfName: title || pageUrl,
+                      extractedText: extractedMarkdown,
+                      pdfUrl: pageUrl,
+                    });
+                    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/study')) {
+                      window.history.pushState({}, '', '/study');
+                    }
+                    setCurrentView('study');
+                  }}
                 />
               </Suspense>
             </div>
@@ -4283,36 +4306,41 @@ export default function App() {
                     ) : (
                       <div className="w-full max-w-2xl px-2 sm:px-4 text-center flex flex-col items-center">
                         <h1
-                          className={`text-[clamp(1.85rem,4vw,2.85rem)] font-semibold tracking-[-0.035em] leading-[1.1] ${
-                            isDark ? 'text-zinc-50' : 'text-zinc-950'
+                          className={`font-toon text-[clamp(1.6rem,3.6vw,2.45rem)] font-semibold tracking-[-0.015em] leading-[1.16] ${
+                            isDark ? 'text-zinc-50' : 'text-zinc-900'
                           }`}
                           style={{ textWrap: 'balance' }}
                         >
-                          Research, learn, and synthesize in one place.
+                          <span className={isDark ? 'text-sky-300' : 'text-sky-600'}>Research</span>
+                          <span>, </span>
+                          <span className={isDark ? 'text-amber-300' : 'text-orange-500'}>learn</span>
+                          <span>, and </span>
+                          <span className={isDark ? 'text-emerald-300' : 'text-emerald-600'}>synthesize</span>
+                          <span> in one place.</span>
                         </h1>
                         <p
-                          className={`mt-3 text-[15px] sm:text-[15.5px] leading-relaxed max-w-xl ${
+                          className={`font-threads mt-2.5 text-[13px] sm:text-[13.5px] font-medium leading-[1.5] max-w-md ${
                             isDark ? 'text-zinc-400' : 'text-zinc-600'
                           }`}
                         >
                           Live-sourced answers, YouTube and PDF study bundles, and focused daily briefs without the noise.
                         </p>
-                        <div className="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2.5 text-[13.5px] font-medium">
+                        <div className="font-threads mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[12.5px] font-bold">
                           <button
                             type="button"
                             onClick={() =>
                               setDeepResearchState({ isOpen: true, initialTopic: '' })
                             }
-                            className={`whitespace-nowrap shrink-0 underline underline-offset-4 decoration-1 transition-colors cursor-pointer ${
+                            className={`whitespace-nowrap shrink-0 underline underline-offset-4 decoration-2 transition-colors cursor-pointer ${
                               isDark
-                                ? 'text-zinc-200 decoration-zinc-700 hover:text-white hover:decoration-white'
-                                : 'text-zinc-900 decoration-zinc-300 hover:text-black hover:decoration-zinc-900'
+                                ? 'text-sky-300 decoration-sky-400/50 hover:text-sky-200 hover:decoration-sky-300'
+                                : 'text-sky-600 decoration-sky-400/70 hover:text-sky-700 hover:decoration-sky-600'
                             }`}
                           >
                             Deep Research
                           </button>
                           <span aria-hidden="true" className={isDark ? 'text-zinc-700' : 'text-zinc-300'}>
-                            ·
+                            •
                           </span>
                           <button
                             type="button"
@@ -4322,16 +4350,16 @@ export default function App() {
                               }
                               setCurrentView('study');
                             }}
-                            className={`whitespace-nowrap shrink-0 underline underline-offset-4 decoration-1 transition-colors cursor-pointer ${
+                            className={`whitespace-nowrap shrink-0 underline underline-offset-4 decoration-2 transition-colors cursor-pointer ${
                               isDark
-                                ? 'text-zinc-200 decoration-zinc-700 hover:text-white hover:decoration-white'
-                                : 'text-zinc-900 decoration-zinc-300 hover:text-black hover:decoration-zinc-900'
+                                ? 'text-amber-300 decoration-amber-400/50 hover:text-amber-200 hover:decoration-amber-300'
+                                : 'text-orange-500 decoration-orange-400/70 hover:text-orange-600 hover:decoration-orange-500'
                             }`}
                           >
                             Study Workspace
                           </button>
                           <span aria-hidden="true" className={isDark ? 'text-zinc-700' : 'text-zinc-300'}>
-                            ·
+                            •
                           </span>
                           <button
                             type="button"
@@ -4341,10 +4369,10 @@ export default function App() {
                               }
                               setCurrentView('threads');
                             }}
-                            className={`whitespace-nowrap shrink-0 underline underline-offset-4 decoration-1 transition-colors cursor-pointer ${
+                            className={`whitespace-nowrap shrink-0 underline underline-offset-4 decoration-2 transition-colors cursor-pointer ${
                               isDark
-                                ? 'text-zinc-200 decoration-zinc-700 hover:text-white hover:decoration-white'
-                                : 'text-zinc-900 decoration-zinc-300 hover:text-black hover:decoration-zinc-900'
+                                ? 'text-violet-300 decoration-violet-400/50 hover:text-violet-200 hover:decoration-violet-300'
+                                : 'text-violet-600 decoration-violet-400/70 hover:text-violet-700 hover:decoration-violet-600'
                             }`}
                           >
                             Daily Threads
@@ -4482,9 +4510,6 @@ export default function App() {
                             initialTopic: topic,
                           });
                         }}
-                        onOpenUrlReader={(url) =>
-                          setUrlReaderState({ isOpen: true, initialUrl: url })
-                        }
                         onOpenArxivReader={(payload) => {
                           UserAccountStore.recordPdfStudySession();
                           setPdfStudioState({
@@ -4714,9 +4739,6 @@ export default function App() {
                             initialTopic: topic,
                           });
                         }}
-                        onOpenUrlReader={(url) =>
-                          setUrlReaderState({ isOpen: true, initialUrl: url })
-                        }
                         onOpenArxivReader={(payload) => {
                           UserAccountStore.recordPdfStudySession();
                           setPdfStudioState({

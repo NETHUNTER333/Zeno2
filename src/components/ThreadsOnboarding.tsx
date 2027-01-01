@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  Atom,
+  BookOpenText,
   Bot,
   Brain,
   Check,
@@ -7,13 +9,20 @@ import {
   Cpu,
   Dna,
   FlaskConical,
+  GraduationCap,
+  Landmark,
+  Microscope,
   Newspaper,
   Orbit,
   PenTool,
   Plus,
   Rocket,
+  Scale,
   Sigma,
+  Stethoscope,
+  TestTube2,
   TrendingUp,
+  Wrench,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -26,6 +35,16 @@ const TOPIC_ICON_MAP: Record<string, React.ComponentType<{ className?: string; s
   ml: Brain,
   science: FlaskConical,
   tech: Newspaper,
+  world: Newspaper,
+  articles: BookOpenText,
+  medical: Stethoscope,
+  biology: Microscope,
+  chemistry: TestTube2,
+  physics: Atom,
+  engineering: Wrench,
+  law: Scale,
+  economics: Landmark,
+  exams: GraduationCap,
   robotics: Bot,
   startups: Rocket,
   hardware: CircuitBoard,
@@ -101,7 +120,7 @@ export const ThreadsOnboarding: React.FC<ThreadsOnboardingProps> = ({
             {mode === 'onboarding' ? 'Pick what fills your feed' : 'Your feed topics'}
           </h2>
           <p className={cn('text-[13.5px] mt-1.5 leading-snug', muted)}>
-            We pull fresh posts from X, Reddit, Hacker News, and tech news for everything you pick.
+            We pull fresh news, in-depth articles, and discussions across medical, science, engineering, law, exams, and more.
           </p>
         </div>
         {onClose && (
@@ -293,7 +312,7 @@ export const ThreadsOnboarding: React.FC<ThreadsOnboardingProps> = ({
   }
 
   return (
-    <div className="w-full flex items-center justify-center py-4 sm:py-8 px-1">
+    <div className="w-full flex items-center justify-center py-2 sm:py-6">
       {inner}
     </div>
   );

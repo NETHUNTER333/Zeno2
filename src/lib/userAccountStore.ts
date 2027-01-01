@@ -429,7 +429,7 @@ export const DEFAULT_PERSONALIZATION: UserPersonalization = {
   customInstructionsEnabled: true,
   voicePersona: 'Puck',
   voiceSpeed: 1.0,
-  defaultModelId: 'zro-deepseek-v4.1-flash',
+  defaultModelId: 'nipux-blitz-1',
   defaultVisionModelId: 'beat-gemini-3.8-flash-free',
   temperature: 0.5,
   reasoningEffort: 'medium',
@@ -774,7 +774,20 @@ export const UserAccountStore = {
       STORAGE_KEYS.PERSONALIZATION,
       DEFAULT_PERSONALIZATION
     );
-    return { ...DEFAULT_PERSONALIZATION, ...(stored || {}) };
+    const merged = { ...DEFAULT_PERSONALIZATION, ...(stored || {}) };
+    if (typeof window !== 'undefined') {
+      try {
+        const migratedKey = 'kinich_blitz_default_v1';
+        if (!localStorage.getItem(migratedKey)) {
+          localStorage.setItem(migratedKey, '1');
+          if (!merged.defaultModelId || merged.defaultModelId === 'zro-deepseek-v4.1-flash') {
+            merged.defaultModelId = 'nipux-blitz-1';
+            saveToStorage(STORAGE_KEYS.PERSONALIZATION, merged);
+          }
+        }
+      } catch {}
+    }
+    return merged;
   },
   savePersonalization(p: UserPersonalization): void {
     saveToStorage(STORAGE_KEYS.PERSONALIZATION, p);

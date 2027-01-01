@@ -174,6 +174,9 @@ function AgentModeIcon({
 
 export function resolveModelIcon(nameOrId: string): { icon: string; invertDark: boolean } {
   const key = nameOrId.toLowerCase();
+  if (key.includes("blitz") || key.includes("nipux")) {
+    return { icon: "/model-icons/blitz.svg", invertDark: false };
+  }
   if (key.includes("vision")) {
     return { icon: "/model-icons/vision.svg", invertDark: true };
   }
@@ -1760,29 +1763,6 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
                             <span className="block leading-tight font-semibold">Study Space</span>
                             <span className="block text-[10.5px] text-muted-foreground">
                               Open notes, videos & PDF studio
-                            </span>
-                          </span>
-                        </button>
-                      )}
-
-                      {onOpenUrlReader && (
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setIsPlusMenuOpen(false);
-                            onOpenUrlReader();
-                          }}
-                          className="flex items-center gap-2.5 w-full rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.98]"
-                        >
-                          <span className="size-6 rounded-md bg-amber-500/12 text-amber-500 flex items-center justify-center shrink-0">
-                            <Globe className="size-3" />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block leading-tight font-semibold">Web Page URL</span>
-                            <span className="block text-[10.5px] text-muted-foreground">
-                              Extract any link into context
                             </span>
                           </span>
                         </button>

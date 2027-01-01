@@ -200,6 +200,8 @@ export const ThreadsReaderView: React.FC<ThreadsReaderViewProps> = ({
             url: item.url,
             skipSummary: true,
             selectedModel,
+            fallbackTitle: item.title,
+            fallbackSnippet: item.snippet || item.summary || '',
           }),
         });
         const json = await res.json().catch(() => null);
